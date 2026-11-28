@@ -32,6 +32,10 @@ return [
         'maintenance.delete'   => 'Delete maintenance jobs',
         'maintenance.settings' => 'Manage maintenance statuses',
     ],
+    'operations' => [
+        'operations.view' => 'View show operations and receipts',
+        'operations.manage' => 'Prepare, pick, dispatch, return and QC stock',
+    ],
     'people' => [
         'people.view'     => 'View the people directory',
         'cms.view'        => 'Read wiki pages',

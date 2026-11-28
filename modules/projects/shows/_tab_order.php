@@ -13,12 +13,12 @@ $packages = projects_order_packages();
         <div class="col-md-4"><label class="form-label" for="orderSearch">Search products in this category / order</label><input class="form-control" id="orderSearch" type="search" placeholder="Product name or description"></div>
         <div class="col-md-3"><label class="form-label" for="orderCategory">Category</label><select id="orderCategory" class="form-select"><option value="">All categories</option><?php foreach (array_unique(array_column($catalog,'category_name')) as $category): ?><option value="<?= e($category ?? '') ?>"><?= e($category ?: 'Uncategorised') ?></option><?php endforeach; ?></select></div>
         <div class="col-md-2"><label class="form-label" for="orderScope">Context</label><select id="orderScope" class="form-select"><option value="all">All products</option><option value="order">On this order</option><option value="available">Available stock</option></select></div>
-        <div class="col-md-3"><span id="orderSaveStatus" role="status" aria-live="polite">Latest revision <?= (int)$orderHeader['version'] ?> · Saved</span></div>
+        <div class="col-md-3"><span id="orderSaveStatus" role="status" aria-live="polite"><?= $orderHeader['created_at'] ? 'Order created · Draft saved' : 'Draft only · Create initial order when ready' ?></span></div>
     </div>
     <div class="d-flex flex-wrap gap-2 mt-3 align-items-center">
         <label for="orderRevision">Revision</label>
         <select id="orderRevision" class="form-select w-auto"><option value="">Track latest</option><?php foreach ($revisions as $revision): ?><option value="<?= (int)$revision['id'] ?>">Revision <?= (int)$revision['revision_number'] ?> · <?= e($revision['created_at']) ?></option><?php endforeach; ?></select>
-        <?php if ($canOrder): ?><button class="btn btn-sm" id="orderFork" type="button" disabled>Create new revision from selected</button><button class="btn btn-sm" id="orderSave" type="button">Save now</button><?php endif; ?>
+        <?php if ($canOrder): ?><button class="btn btn-primary btn-sm" id="orderSnapshot" type="button"><?= $orderHeader['created_at'] ? 'Create manual revision' : 'Create initial order' ?></button><button class="btn btn-sm" id="orderSave" type="button">Save draft now</button><?php endif; ?>
         <button class="btn btn-sm" id="orderExport" type="button">Download displayed order JSON</button>
         <a class="btn btn-sm" href="<?= e(url('projects/shows/'.$pid,['tab'=>'order'])) ?>">Reload latest</a>
         <strong class="ms-auto" id="orderRentalTotal"></strong>
@@ -31,7 +31,7 @@ $packages = projects_order_packages();
         <button class="btn btn-sm" type="button" id="orderAddPackage">Add package contents</button>
     </div>
     <?php endif; ?>
-    <p class="text-secondary small mb-0 mt-2">Every save creates an immutable snapshot. Earlier revisions are read-only: track latest or explicitly create a new revision. Availability excludes this show and maintenance-blocked stock, reserves overlapping shows conservatively, and is advisory until physical preparation. Rental is the unit price for the entire show period. Accessory inclusion multiplies recipes by required/spare quantities and preserves extras; package addition adds declared contents × package count. Tagged accessory links are shown for physical selection.</p>
+    <p class="text-secondary small mb-0 mt-2">Edits autosave only the draft. Explicitly create the initial order before any revision or stock operation. Only the manual revision button captures a new immutable snapshot of the current draft; initial and historical snapshots never change. Availability is advisory until physical preparation. Return releases stock; QC records a post-return check. Rental is the unit price for the entire show period. Accessories multiply required/spare quantities; packages add declared contents × count.</p>
 </div>
 <div class="table-responsive">
     <table class="table table-vcenter" id="productOrder"><thead><tr><th>Include</th><th>Product / description</th><th>Shop total</th><th>Available</th><th>Required</th><th>Spare</th><th>Total</th><?php if ($canPrice): ?><th>Unit rental</th><th>Line rental</th><?php endif; ?><th>Notes</th></tr></thead><tbody></tbody></table>
@@ -43,14 +43,14 @@ $packages = projects_order_packages();
     const packages = <?= json_encode($packages, JSON_HEX_TAG|JSON_HEX_AMP|JSON_HEX_APOS|JSON_HEX_QUOT) ?>;
     const canEdit = <?= $canOrder ? 'true' : 'false' ?>, canPrice = <?= $canPrice ? 'true' : 'false' ?>;
     const endpoint = <?= json_encode(url('projects/shows/'.$pid), JSON_HEX_TAG) ?>, csrf = <?= json_encode(csrf_token()) ?>;
-    let version = <?= (int)$orderHeader['version'] ?>, draft = initial.lines, latest = structuredClone(draft), timer, dirty = false, busy = false, conflict = false, generation = 0, historical = false, revisionLoading = false, revisionRequest = 0, displayedRevision = '';
+    let created = <?= $orderHeader['created_at'] ? 'true' : 'false' ?>, version = <?= (int)$orderHeader['version'] ?>, draft = initial.lines, latest = structuredClone(draft), timer, dirty = false, busy = false, conflict = false, generation = 0, historical = false, revisionLoading = false, revisionRequest = 0, displayedRevision = '';
     const status = document.getElementById('orderSaveStatus'), body = document.querySelector('#productOrder tbody'), revision = document.getElementById('orderRevision');
     const msg = (text, error = false) => { status.textContent = text; status.className = error ? 'text-danger' : 'text-secondary'; };
     function selectRevision(value) {
         if(revision.tomselect) revision.tomselect.setValue(value,true); else revision.value=value;
     }
     function addRevision(result) {
-        const value=String(result.revision_id), text='Revision '+result.version;
+        const value=String(result.revision_id), text='Revision '+result.revision_number;
         if(revision.tomselect) { revision.tomselect.addOption({value,text}); revision.tomselect.refreshOptions(false); }
         else { const option=document.createElement('option');option.value=value;option.textContent=text;revision.insertBefore(option,revision.options[1]||null); }
     }
@@ -126,16 +126,16 @@ $packages = projects_order_packages();
         if(!response.ok) { const error = new Error(result.error || 'Save failed'); error.status = response.status; throw error; }
         return result;
     }
-    async function save() {
-        if(!canEdit || historical || revisionLoading || conflict || busy || !dirty) return;
+    async function save(action='order_save') {
+        if(!canEdit || historical || revisionLoading || conflict || busy || (!dirty && action==='order_save')) return;
         if([...body.querySelectorAll('input')].some(el => !el.checkValidity())) { msg('Not saved: fix invalid quantities or prices.',true); return; }
         busy = true; const captured = generation, saved = collect(); msg('Saving…');
         try {
-            const result = await post('order_save',{lines:JSON.stringify(saved)}); version = result.version; latest = structuredClone(saved);
-            if(captured === generation) { dirty = false; msg('Saved · Revision ' + version); } else { msg('Unsaved changes…'); }
-            addRevision(result);
-        } catch(error) { conflict = error.status === 409; msg(error.message + (conflict ? ' Download your edits before reloading.' : ' Click Save now to retry.'),true); }
-        finally { busy = false; if(dirty && captured !== generation && !conflict) timer = setTimeout(save,800); }
+            const result = await post(action,{lines:JSON.stringify(saved)}); version = result.version; latest = structuredClone(saved);
+            if(captured === generation) { dirty = false; msg(result.revision_id ? 'Immutable snapshot '+result.revision_number+' created' : 'Draft saved · No revision created'); } else { msg('Unsaved changes…'); }
+            if(result.revision_id) { addRevision(result); created=true; document.getElementById('orderSnapshot').textContent='Create manual revision'; }
+        } catch(error) { conflict = error.status === 409; msg(error.message + (conflict ? ' Download your edits before reloading.' : ' Click Save draft now to retry.'),true); }
+        finally { busy = false; if(dirty && captured !== generation && !conflict) timer = setTimeout(()=>save(),800); }
     }
     body.addEventListener('input', event => {
         if(!canEdit || historical || revisionLoading) return;
@@ -143,10 +143,14 @@ $packages = projects_order_packages();
         if(event.target.dataset.field === 'include' && event.target.checked) {
             const required = event.target.closest('tr').querySelector('[data-field=required_quantity]'); if(Number(required.value) === 0) required.value = '1';
         }
-        draft = collect(); dirty = true; generation++; totals(); filter(); msg('Unsaved changes…'); clearTimeout(timer); timer = setTimeout(save,800);
+        draft = collect(); dirty = true; generation++; totals(); filter(); msg('Unsaved changes…'); clearTimeout(timer); timer = setTimeout(()=>save(),800);
     });
     ['orderSearch','orderCategory','orderScope'].forEach(id => { document.getElementById(id).addEventListener('input', filter); document.getElementById(id).addEventListener('change', filter); });
-    document.getElementById('orderSave')?.addEventListener('click',save);
+    document.getElementById('orderSave')?.addEventListener('click',()=>save());
+    document.getElementById('orderSnapshot')?.addEventListener('click',() => {
+        clearTimeout(timer);
+        save(created ? 'order_revision' : 'order_create');
+    });
     document.getElementById('orderAddPackage')?.addEventListener('click',() => {
         if(historical || revisionLoading || busy || conflict) { msg('Track latest and resolve pending saves before adding a package.',true); return; }
         const chosen = packages.find(p=>String(p.id)===document.getElementById('orderPackage').value), count=Number(document.getElementById('orderPackageQuantity').value);
@@ -160,7 +164,7 @@ $packages = projects_order_packages();
         }
         if(!updates.length) { msg('This package has no active contents.',true); return; }
         for(const [row,el,next] of updates) { el.value=next; row.querySelector('[data-field=include]').checked=true; const notes=row.querySelector('[data-field=notes]'); if(!notes.value) notes.value='Package: '+chosen.name; }
-        draft=collect(); dirty=true; generation++; totals(); filter(); msg('Package added · Unsaved changes…'); clearTimeout(timer); timer=setTimeout(save,800);
+        draft=collect(); dirty=true; generation++; totals(); filter(); msg('Package added · Unsaved changes…'); clearTimeout(timer); timer=setTimeout(()=>save(),800);
     });
     document.getElementById('orderAccessories')?.addEventListener('click',async () => {
         if(historical || revisionLoading || busy || conflict) { msg('Track latest and resolve pending saves before including accessories.',true); return; }
@@ -168,14 +172,14 @@ $packages = projects_order_packages();
         busy=true; dirty=true; generation++; clearTimeout(timer); body.querySelectorAll('input').forEach(el=>el.disabled=true); msg('Including accessories and saving…');
         try {
             const result=await post('order_save',{lines:JSON.stringify(collect()),include_components:'1'}); version=result.version; draft=result.snapshot.lines; latest=structuredClone(draft); dirty=false; render(draft);
-            addRevision(result); msg('Accessories included · Saved revision '+version);
+            msg('Accessories included · Draft saved; no revision created');
         } catch(error) { conflict=error.status===409; msg(error.message,true); body.querySelectorAll('input').forEach(el=>el.disabled=false); } finally { busy=false; }
     });
     revision.addEventListener('change',async () => {
         if(dirty || busy) { selectRevision(displayedRevision); msg('Save or download/reload your edits before selecting a revision.',true); return; }
         if(!revisionLoading && revision.value===displayedRevision) return;
         const request = ++revisionRequest, requestedRevision = revision.value;
-        revisionLoading = true; document.getElementById('orderFork')?.toggleAttribute('disabled',true);
+        revisionLoading = true; document.getElementById('orderSnapshot')?.toggleAttribute('disabled',true);
         body.querySelectorAll('input').forEach(el=>el.disabled=true); msg('Loading revision…');
         try {
             const res = await fetch(endpoint + (endpoint.includes('?')?'&':'?') + new URLSearchParams({order_api:requestedRevision?'revision':'latest',revision_id:requestedRevision}),{headers:{Accept:'application/json'}}); const data = await res.json();
@@ -183,16 +187,11 @@ $packages = projects_order_packages();
             if(!res.ok) throw new Error(data.error);
             historical = Boolean(requestedRevision); displayedRevision = requestedRevision; draft = data.lines;
             if(!historical) { version = data.version; latest = structuredClone(draft); conflict = false; }
-            render(draft); document.getElementById('orderFork')?.toggleAttribute('disabled',!historical); msg(historical ? 'Earlier revision · Read-only' : 'Tracking latest · Revision ' + version);
+            render(draft); document.getElementById('orderSnapshot')?.toggleAttribute('disabled',historical); msg(historical ? 'Earlier revision · Read-only' : 'Tracking current draft');
         } catch(error) {
             if(request !== revisionRequest) return;
-            selectRevision(displayedRevision); render(draft); document.getElementById('orderFork')?.toggleAttribute('disabled',!historical); msg(error.message,true);
+            selectRevision(displayedRevision); render(draft); document.getElementById('orderSnapshot')?.toggleAttribute('disabled',historical); msg(error.message,true);
         } finally { if(request === revisionRequest) revisionLoading=false; }
-    });
-    document.getElementById('orderFork')?.addEventListener('click',async () => {
-        if(!historical || revisionLoading || revision.value !== displayedRevision || busy || !confirm('Create a new latest revision from this snapshot? Earlier snapshots remain unchanged.')) return;
-        busy = true;
-        try { const result = await post('order_revision',{revision_id:displayedRevision}); version = result.version; window.location.reload(); } catch(error) { conflict = error.status === 409; msg(error.message,true); } finally { busy = false; }
     });
     document.getElementById('orderExport').addEventListener('click',() => {
         const blob = new Blob([JSON.stringify({project:initial.project,version,lines:collect()},null,2)],{type:'application/json'}), a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = 'show-order-<?= $pid ?>.json'; a.click(); URL.revokeObjectURL(a.href);

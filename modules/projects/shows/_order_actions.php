@@ -1,11 +1,11 @@
 <?php
 defined('APP_ROOT') || exit;
 require_once __DIR__ . '/_order.php';
-require_perm('projects.assets');
+require_perm(input('action') === 'order_scan' ? 'operations.manage' : 'projects.assets');
 if (!csrf_valid()) {
     json_response(['error'=>'Your session token expired. Reload before saving.'], 419);
 }
-if (!$project['uses_assets']) {
+if (!$project['uses_assets'] && !(input('action') === 'order_scan' && in_array(input('operation'),['return','qc'],true))) {
     json_response(['error'=>'This project does not use assets.'], 400);
 }
 projects_order_header($pid, true);
@@ -32,13 +32,11 @@ try {
             throw new InvalidArgumentException('Order is too large.');
         }
         $lines = json_decode($raw, true, 32, JSON_THROW_ON_ERROR);
-        if (input('action') === 'order_revision') {
-            $revisionId = id_in('revision_id');
-            $revision = DB::one('SELECT snapshot_json FROM project_order_revisions WHERE id=? AND project_id=?', [$revisionId,$pid]);
-            if (!$revision) {
-                throw new InvalidArgumentException('Revision not found.');
-            }
-            $lines = json_decode($revision['snapshot_json'], true, 32, JSON_THROW_ON_ERROR)['lines'];
+        if (input('action') === 'order_create' && !empty($header['created_at'])) {
+            throw new InvalidArgumentException('The initial order already exists.');
+        }
+        if (input('action') === 'order_revision' && empty($header['created_at'])) {
+            throw new InvalidArgumentException('Create the initial order before creating a revision.');
         }
         if (!is_array($lines) || count($lines) > 1000) {
             throw new InvalidArgumentException('Order must contain at most 1000 products.');
@@ -92,12 +90,17 @@ try {
         foreach ($validated as $line) {
             DB::insert('project_order_lines', $line);
         }
-        return projects_order_record_revision($project,$header);
+        $header['version'] = $version + 1;
+        DB::update('project_orders',['version'=>$header['version']],['project_id'=>$pid]);
+        if (in_array(input('action'),['order_create','order_revision'],true)) {
+            return projects_order_record_revision($project,$header,input('action') === 'order_create');
+        }
+        return ['version'=>$header['version'],'created'=>!empty($header['created_at'])];
     });
     if (input('include_components') === '1') {
         $result['snapshot'] = projects_order_public_snapshot(projects_order_snapshot($project));
     }
-    json_response($result + ['level'=>'success','message'=>'Saved immutable revision ' . $result['version']]);
+    json_response($result + ['level'=>'success','message'=>isset($result['revision_id']) ? 'Created immutable snapshot '.$result['revision_number'] : 'Draft saved']);
 } catch (InvalidArgumentException | JsonException $e) {
     json_response(['error'=>$e->getMessage(),'level'=>'error'], 422);
 } catch (RuntimeException $e) {

@@ -3,8 +3,8 @@ SET NAMES utf8mb4;
 
 INSERT INTO roles (name, description, color, permissions, is_system, sort_order) VALUES
  ('Administrator', 'Full access to everything', '#d63939', '["*"]', 1, 1),
- ('Manager', 'Runs projects, assets and maintenance', '#066fd1', '["projects.view","projects.create","projects.edit","projects.delete","projects.assets","projects.finance","projects.settings","clients.manage","locations.manage","assets.view","assets.create","assets.edit","assets.delete","assets.settings","maintenance.view","maintenance.create","maintenance.edit","maintenance.settings","people.view","cms.view","cms.edit","reports.view","reports.export"]', 0, 2),
- ('Staff', 'Standard team member', '#2fb344', '["projects.view","assets.view","maintenance.view","maintenance.create","people.view","cms.view"]', 0, 3);
+ ('Manager', 'Runs projects, assets and maintenance', '#066fd1', '["projects.view","projects.create","projects.edit","projects.delete","projects.assets","projects.finance","projects.settings","clients.manage","locations.manage","assets.view","assets.create","assets.edit","assets.delete","assets.settings","maintenance.view","maintenance.create","maintenance.edit","maintenance.settings","operations.view","operations.manage","people.view","cms.view","cms.edit","reports.view","reports.export"]', 0, 2),
+ ('Staff', 'Standard team member', '#2fb344', '["projects.view","assets.view","maintenance.view","maintenance.create","operations.view","people.view","cms.view"]', 0, 3);
 
 INSERT INTO project_statuses (name, description, color, assets_released, is_cancelled, sort_order) VALUES
  ('Enquiry',     'Initial enquiry from a client', '#868e96', 1, 0, 1),

@@ -43,7 +43,7 @@ switch ($action) {
             return true;
         });
         if (!$changedStatus) {
-            flash('warning','Pick and return all prepared stock before releasing this show.');
+            flash('warning','Complete pick, dispatch and return for all prepared stock before releasing this show.');
             $back();
         }
         audit('project.status', 'project', $pid, ['from' => $project['status_name'], 'to' => $status['name']]);
@@ -69,7 +69,7 @@ switch ($action) {
             return true;
         });
         if (!$deleted) {
-            flash('warning','Pick and return all prepared stock before deleting this show.');
+            flash('warning','Complete pick, dispatch and return for all prepared stock before deleting this show.');
             $back();
         }
         audit('project.delete', 'project', $pid, ['name' => $project['name']]);
@@ -103,7 +103,6 @@ switch ($action) {
                     $line['project_id'] = $newId;
                     DB::insert('project_order_lines',$line);
                 }
-                projects_order_record_revision(projects_load($newId),$header);
             }
             return $newId;
         });

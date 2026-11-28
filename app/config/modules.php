@@ -52,15 +52,22 @@ return [
             ['label' => 'Settings', 'path' => 'settings', 'icon' => 'adjustments', 'permission' => 'maintenance.settings'],
         ],
     ],
-    'people' => [
-        'label'      => 'People',
-        'icon'       => 'users',
+    'operations' => [
+        'label'      => 'Operations',
+        'icon'       => 'barcode',
         'color'      => '#d6336c',
-        'permission' => 'people.view',
+        'permission' => 'operations.view',
         'menu'       => [
-            ['label' => 'Directory', 'path' => 'directory', 'icon' => 'address-book'],
-            ['label' => 'Wiki',      'path' => 'wiki',      'icon' => 'book', 'permission' => 'cms.view'],
+            ['label'=>'Prepare','path'=>'prep','icon'=>'package'],
+            ['label'=>'Pick','path'=>'pick','icon'=>'list-check'],
+            ['label'=>'Dispatch','path'=>'dispatch','icon'=>'truck'],
+            ['label'=>'Return','path'=>'return','icon'=>'package-import'],
+            ['label'=>'QC','path'=>'qc','icon'=>'checklist'],
         ],
+    ],
+    'people' => [
+        'label'=>'People', 'icon'=>'users', 'color'=>'#d6336c',
+        'permission'=>'people.view', 'hidden'=>true, 'menu'=>[],
     ],
     'reports' => [
         'label'      => 'Reports',

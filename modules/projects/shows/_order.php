@@ -1,33 +1,11 @@
 <?php
 defined('APP_ROOT') || exit;
 
-/** Code 128-B symbol widths, including the mandatory checksum and quiet zones. */
+/** Shared PDF417 show label renderer. */
 function projects_order_barcode_svg(string $value): string
 {
-    if (!preg_match('/^[ -~]{1,60}$/D',$value)) {
-        throw new InvalidArgumentException('Show barcode must contain printable ASCII.');
-    }
-    $patterns = explode(' ', '212222 222122 222221 121223 121322 131222 122213 122312 132212 221213 221312 231212 112232 122132 122231 113222 123122 123221 223211 221132 221231 213212 223112 312131 311222 321122 321221 312212 322112 322211 212123 212321 232121 111323 131123 131321 112313 132113 132311 211313 231113 231311 112133 112331 132131 113123 113321 133121 313121 211331 231131 213113 213311 213131 311123 311321 331121 312113 312311 332111 314111 221411 431111 111224 111422 121124 121421 141122 141221 112214 112412 122114 122411 142112 142211 241211 221114 413111 241112 134111 111242 121142 121241 114212 124112 124211 411212 421112 421211 212141 214121 412121 111143 111341 131141 114113 114311 411113 411311 113141 114131 311141 411131 211412 211214 211232 2331112');
-    $codes = [104];
-    $checksum = 104;
-    foreach (str_split($value) as $index => $character) {
-        $code = ord($character)-32;
-        $codes[] = $code;
-        $checksum += $code * ($index+1);
-    }
-    $codes[] = $checksum % 103;
-    $codes[] = 106;
-    $x = 10;
-    $bars = '';
-    foreach ($codes as $code) {
-        foreach (str_split($patterns[$code]) as $index => $width) {
-            if ($index % 2 === 0) {
-                $bars .= '<rect x="'.$x.'" y="0" width="'.$width.'" height="45" fill="black"/>';
-            }
-            $x += (int)$width;
-        }
-    }
-    return '<svg xmlns="http://www.w3.org/2000/svg" role="img" aria-label="'.e('Show barcode '.$value).'" viewBox="0 0 '.($x+10).' 65" width="'.(($x+10)*2).'" height="100"><rect width="100%" height="100%" fill="white"/>'.$bars.'<text x="'.(($x+10)/2).'" y="60" text-anchor="middle" fill="black" font-size="10">'.e($value).'</text></svg>';
+    require_once APP_ROOT . '/app/lib/ShowBarcode.php';
+    return ShowBarcode::svg($value);
 }
 
 function projects_order_categories(): array
@@ -187,7 +165,7 @@ function projects_order_header(int $pid, bool $create = false): array
         }
         throw new RuntimeException('Could not generate a unique show barcode.');
     }
-    return DB::one('SELECT * FROM project_orders WHERE project_id = ?', [$pid]) ?: ['project_id'=>$pid,'version'=>0,'latest_revision_id'=>null,'barcode'=>'SHOW-' . $pid];
+    return DB::one('SELECT * FROM project_orders WHERE project_id = ?', [$pid]) ?: ['project_id'=>$pid,'version'=>0,'created_at'=>null,'initial_revision_id'=>null,'latest_revision_id'=>null,'barcode'=>'SHOW-' . $pid];
 }
 
 function projects_order_has_outstanding(int $pid): bool
@@ -203,11 +181,12 @@ function projects_order_transaction(callable $fn): mixed
 
 function projects_order_stock_hold(array $allocation,?string $start,?string $end): int
 {
-    $physical = max(0,(int)$allocation['prepared_quantity']-(int)$allocation['returned_quantity']);
+    $released = (int)$allocation['returned_quantity'];
+    $physical = max(0,(int)$allocation['prepared_quantity']-$released);
     $overlaps = (!$end || !$allocation['start_at'] || $allocation['start_at']<=$end)
         && (!$start || !$allocation['end_at'] || $allocation['end_at']>=$start);
     $reserved = !$allocation['deleted_at'] && !$allocation['assets_released'] && $overlaps
-        ? max(0,(int)$allocation['quantity']-(int)$allocation['returned_quantity']) : 0;
+        ? max(0,(int)$allocation['quantity']-$released) : 0;
     return max($physical,$reserved);
 }
 
@@ -216,7 +195,7 @@ function projects_order_occupied_stock(int $assetId,array $project): int
 {
     $occupied = 0;
     foreach (DB::all(
-        'SELECT pa.quantity,pa.prepared_quantity,pa.returned_quantity,p.start_at,p.end_at,p.deleted_at,COALESCE(s.assets_released,0) AS assets_released
+        'SELECT pa.quantity,pa.prepared_quantity,pa.returned_quantity,pa.qc_quantity,p.start_at,p.end_at,p.deleted_at,COALESCE(s.assets_released,0) AS assets_released
          FROM project_assets pa JOIN projects p ON p.id=pa.project_id LEFT JOIN project_statuses s ON s.id=p.status_id WHERE pa.asset_id=? AND p.id<>?',
         [$assetId,$project['id']]
     ) as $allocation) {
@@ -257,7 +236,7 @@ function projects_order_catalog(array $project): array
     }
     $allocated = [];
     foreach (DB::all(
-        'SELECT pa.project_id,a.asset_type_id,pa.quantity,pa.prepared_quantity,pa.returned_quantity,p.start_at,p.end_at,p.deleted_at,COALESCE(s.assets_released,0) AS assets_released
+        'SELECT pa.project_id,a.asset_type_id,pa.quantity,pa.prepared_quantity,pa.returned_quantity,pa.qc_quantity,p.start_at,p.end_at,p.deleted_at,COALESCE(s.assets_released,0) AS assets_released
          FROM project_assets pa JOIN assets a ON a.id=pa.asset_id JOIN projects p ON p.id=pa.project_id
          LEFT JOIN project_statuses s ON s.id=p.status_id WHERE p.id<>? AND (
            pa.prepared_quantity>pa.returned_quantity OR
@@ -319,17 +298,24 @@ function projects_order_public_snapshot(array $snapshot): array
     return $snapshot;
 }
 
-function projects_order_record_revision(array $project, array $header): array
+function projects_order_record_revision(array $project, array $header, bool $initial = false): array
 {
-    $version = (int) $header['version'] + 1;
+    if ($initial === !empty($header['created_at'])) {
+        throw new InvalidArgumentException($initial ? 'The initial order already exists.' : 'Create the initial order before creating a revision.');
+    }
+    $revisionNumber = (int)DB::value('SELECT COALESCE(MAX(revision_number),0)+1 FROM project_order_revisions WHERE project_id=?',[$project['id']]);
     $id = DB::insert('project_order_revisions', [
-        'project_id' => $project['id'], 'revision_number' => $version,
+        'project_id' => $project['id'], 'revision_number' => $revisionNumber,
         'snapshot_json' => json_encode(projects_order_snapshot($project), JSON_THROW_ON_ERROR),
         'created_by' => auth_id(),
     ]);
-    DB::update('project_orders', ['version' => $version, 'latest_revision_id' => $id], ['project_id' => $project['id']]);
-    audit('project.order_revision', 'project', (int) $project['id'], ['revision' => $version]);
-    return ['version' => $version, 'revision_id' => $id];
+    $update = ['latest_revision_id'=>$id];
+    if ($initial) {
+        $update += ['initial_revision_id'=>$id,'created_at'=>date('Y-m-d H:i:s')];
+    }
+    DB::update('project_orders', $update, ['project_id' => $project['id']]);
+    audit($initial ? 'project.order_create' : 'project.order_revision', 'project', (int) $project['id'], ['revision' => $revisionNumber]);
+    return ['version'=>(int)$header['version'],'revision_id'=>$id,'revision_number'=>$revisionNumber,'created'=>true];
 }
 
 /** A one-way lifecycle; counters never reset, including after a return. */
@@ -340,24 +326,30 @@ function projects_order_transition(array $line, string $operation, int $quantity
     }
     $prepared = (int) $line['prepared_quantity'];
     $picked = (int) $line['picked_quantity'];
+    $dispatched = (int)($line['dispatched_quantity'] ?? 0);
     $returned = (int) $line['returned_quantity'];
+    $qc = (int)($line['qc_quantity'] ?? 0);
     if ($operation === 'prep') {
         $prepared += $quantity;
     } elseif ($operation === 'pick' && $picked + $quantity <= $prepared) {
         $picked += $quantity;
-    } elseif ($operation === 'return' && $returned + $quantity <= $picked) {
+    } elseif ($operation === 'dispatch' && $dispatched + $quantity <= $picked) {
+        $dispatched += $quantity;
+    } elseif ($operation === 'return' && $returned + $quantity <= $dispatched) {
         $returned += $quantity;
+    } elseif ($operation === 'qc' && $qc + $quantity <= $returned) {
+        $qc += $quantity;
     } else {
-        throw new InvalidArgumentException($operation === 'return' ? 'Cannot return more than was picked (or return an item twice).' : 'Prepare this quantity before picking; duplicate picks are not allowed.');
+        throw new InvalidArgumentException('Follow prep → pick → dispatch → return → QC; this quantity exceeds the previous stage or was already processed.');
     }
-    return ['quantity' => max((int) $line['quantity'], $prepared), 'prepared_quantity' => $prepared, 'picked_quantity' => $picked, 'returned_quantity' => $returned];
+    return ['quantity' => max((int) $line['quantity'], $prepared), 'prepared_quantity' => $prepared, 'picked_quantity' => $picked, 'dispatched_quantity'=>$dispatched,'returned_quantity' => $returned,'qc_quantity'=>$qc];
 }
 
 function projects_order_scan(array $project): array
 {
     $pid = (int) $project['id'];
     $barcode = str_in('barcode', 190);
-    $operation = enum_in('operation', ['prep','pick','return'], '');
+    $operation = enum_in('operation', ['prep','pick','dispatch','return','qc'], '');
     $quantity = projects_order_quantity(input('quantity', '1'));
     $key = str_in('request_key', 64);
     if (!$barcode || !$operation || !preg_match('/^[a-zA-Z0-9-]{16,64}$/D', $key)) {
@@ -374,7 +366,7 @@ function projects_order_scan(array $project): array
         );
     }
     if ($show) {
-        return ['level' => 'success', 'message' => 'Selected show: ' . $show['name'], 'redirect_url' => url('projects/shows/' . $show['project_id'], ['tab' => 'scan'])];
+        return ['level' => 'success', 'message' => 'Selected show: ' . $show['name'], 'redirect_url' => url('operations/'.$operation, ['show_id' => $show['project_id']])];
     }
     return projects_order_transaction(function () use ($project, $pid, $barcode, $operation, $quantity, $key) {
         DB::one('SELECT id FROM projects WHERE id=? FOR UPDATE',[$pid]);
@@ -382,13 +374,20 @@ function projects_order_scan(array $project): array
         if (!$project) {
             throw new InvalidArgumentException('This show was deleted. Reload before continuing.');
         }
-        if (!$project['uses_assets'] && $operation !== 'return') {
+        if (!$project['uses_assets'] && !in_array($operation,['return','qc'],true)) {
             throw new InvalidArgumentException('This project no longer uses assets.');
         }
-        DB::one('SELECT project_id FROM project_orders WHERE project_id=? FOR UPDATE', [$pid]);
+        $header = DB::one('SELECT * FROM project_orders WHERE project_id=? FOR UPDATE', [$pid]);
+        if (empty($header['created_at']) && !in_array($operation,['return','qc'],true)) {
+            throw new InvalidArgumentException('Create the initial order before processing stock.');
+        }
         $previous = DB::one('SELECT * FROM project_asset_operations WHERE project_id=? AND request_key=?', [$pid, $key]);
         if ($previous) {
             $receipt = json_decode($previous['receipt_json'], true);
+            if ($previous['operation'] !== $operation || (int)$previous['quantity'] !== $quantity || !in_array($barcode,[$receipt['tag'] ?? '',DB::value('SELECT serial FROM assets WHERE id=?',[$previous['asset_id']])],true)
+                && !DB::value('SELECT 1 FROM asset_barcodes WHERE asset_id=? AND value=?',[$previous['asset_id'],$barcode])) {
+                throw new InvalidArgumentException('Request key was already used for a different operation.');
+            }
             if (!can('projects.finance')) {
                 unset($receipt['unit_cost']);
             }
@@ -409,7 +408,7 @@ function projects_order_scan(array $project): array
         if ($asset['tracking_mode'] === 'serial' && ($quantity !== 1 || $state['prepared_quantity'] > 1)) {
             throw new InvalidArgumentException('Serial items can be prepared, picked and returned only once.');
         }
-        if ($operation !== 'return') {
+        if (!in_array($operation,['return','qc'],true)) {
             if ($project['assets_released']) {
                 throw new InvalidArgumentException('This show has released its stock. Change its status before preparing or picking.');
             }

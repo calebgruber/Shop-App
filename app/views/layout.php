@@ -70,6 +70,7 @@ $navStyle = (string) setting('appearance.navbar', 'light');
                 </a>
             </div>
             <div class="navbar-nav flex-row app-nav-actions align-items-center">
+                <button type="button" class="btn btn-icon btn-ghost-secondary" id="app-search-toggle" aria-label="Open search" aria-controls="app-nav-search" aria-expanded="false"><?= icon('search', 'icon') ?></button>
                 <?php if (can('admin.access')): ?>
                     <a href="<?= e(url('admin')) ?>" class="nav-link px-2<?= $currentModule === 'admin' ? ' active' : '' ?>" title="Administration" aria-label="Administration"><?= icon('settings', 'icon') ?></a>
                 <?php endif; ?>
@@ -86,7 +87,6 @@ $navStyle = (string) setting('appearance.navbar', 'light');
                     </a>
                     <div class="dropdown-menu dropdown-menu-end dropdown-menu-arrow">
                         <a href="<?= e(url('account')) ?>" class="dropdown-item"><?= icon('user-circle', 'dropdown-item-icon') ?> My account</a>
-                        <a href="<?= e(url('people/directory/' . (int) $user['id'])) ?>" class="dropdown-item"><?= icon('id', 'dropdown-item-icon') ?> My profile</a>
                         <div class="dropdown-divider"></div>
                         <form method="post" action="<?= e(url('logout')) ?>" class="m-0">
                             <?= csrf_field() ?>
@@ -95,11 +95,11 @@ $navStyle = (string) setting('appearance.navbar', 'light');
                     </div>
                 </div>
             </div>
-            <form action="<?= e(url('search')) ?>" method="get" class="app-nav-search" role="search">
+            <form action="<?= e(url('search')) ?>" method="get" class="app-nav-search" id="app-nav-search" role="search" hidden>
                 <div class="input-icon">
                     <span class="input-icon-addon"><?= icon('search') ?></span>
                     <input type="search" id="app-global-search" name="q" class="form-control" placeholder="Search or scan barcode…" aria-label="Search or scan barcode (Command or Control K)" aria-keyshortcuts="Meta+k Control+k /" value="<?= e(query('q', '')) ?>">
-                    <span class="app-search-shortcut text-secondary small" aria-hidden="true">⌘ / Ctrl K</span>
+                    <button type="button" class="btn btn-icon btn-ghost-secondary app-search-close" id="app-search-close" aria-label="Close search"><?= icon('x', 'icon') ?></button>
                 </div>
             </form>
             <div class="collapse navbar-collapse app-module-row" id="navbar-modules">

@@ -18,6 +18,7 @@ $_SESSION = ['user_id'=>$user['id'],'pw_fingerprint'=>password_fingerprint($user
 $projects = [];
 $types = [];
 $assets = [];
+$projectTypes = [];
 $children = [];
 $checks = 0;
 $assert = function (bool $ok,string $name) use (&$checks): void {
@@ -40,7 +41,57 @@ $reject = function (callable $fn,string $name) use ($assert): void {
     }
     $assert(false,$name);
 };
+$save = function (int $pid,string $action,int $version,array $lines,array $extra=[]) use ($user): array {
+    $post = $extra + ['action'=>$action,'version'=>(string)$version,'lines'=>json_encode($lines),'_csrf'=>'regression-token'];
+    $code = 'require '.var_export(APP_ROOT.'/app/bootstrap.php',true).';require '.var_export(__DIR__.'/../_lib.php',true).';'
+        .'$u=DB::one("SELECT id,password_hash FROM users WHERE id=?",['.(int)$user['id'].']);'
+        .'$_SESSION=["user_id"=>$u["id"],"pw_fingerprint"=>password_fingerprint($u["password_hash"]),"_csrf"=>"regression-token"];'
+        .'$_POST='.var_export($post,true).';$pid='.$pid.';$project=projects_load($pid);require '.var_export(__DIR__.'/_order_actions.php',true).';';
+    $process = proc_open([PHP_BINARY,'-r',$code],[0=>['pipe','r'],1=>['pipe','w'],2=>['pipe','w']],$pipes,APP_ROOT);
+    if (!is_resource($process)) {
+        throw new RuntimeException('Could not start draft regression worker.');
+    }
+    fclose($pipes[0]);
+    $output = stream_get_contents($pipes[1]);
+    $error = stream_get_contents($pipes[2]);
+    fclose($pipes[1]);
+    fclose($pipes[2]);
+    if (proc_close($process)!==0) {
+        throw new RuntimeException('Draft worker failed: '.$error);
+    }
+    return json_decode($output,true,32,JSON_THROW_ON_ERROR);
+};
 try {
+    $draftPid = DB::insert('projects',['name'=>'Manual order regression '.bin2hex(random_bytes(4))]);
+    $projects[] = $draftPid;
+    $draftType = DB::insert('asset_types',['name'=>'Zero-stock catalogue regression '.bin2hex(random_bytes(4)),'tracking_mode'=>'bulk']);
+    $types[] = $draftType;
+    projects_order_header($draftPid,true);
+    $draftLines = [['asset_type_id'=>$draftType,'required_quantity'=>2,'spare_quantity'=>0]];
+    $assert(in_array($draftType,array_column(projects_order_catalog(projects_load($draftPid)),'id')),'initial catalogue includes zero-stock products');
+    $assert($save($draftPid,'order_save',0,$draftLines)['version']===1,'autosave advances draft concurrency');
+    $assert((int)DB::value('SELECT COUNT(*) FROM project_order_revisions WHERE project_id=?',[$draftPid])===0,'autosave creates no revisions');
+    $assert(empty(projects_order_header($draftPid)['created_at']),'autosaved draft is not an initial order');
+    $draftAsset = DB::insert('assets',['asset_type_id'=>$draftType,'tag'=>'DRAFT-REGRESSION-'.bin2hex(random_bytes(8)),'quantity'=>5]);
+    $assets[] = $draftAsset;
+    $reject(fn()=>$scan($draftPid,$draftAsset,'prep',1),'fresh prep request on draft-only order rejected');
+    $assert((int)DB::value('SELECT COUNT(*) FROM project_asset_operations WHERE project_id=?',[$draftPid])===0,'draft-only scan creates no receipt or stock movement');
+    $assert(isset($save($draftPid,'order_revision',1,$draftLines)['error']),'manual revision before initial order rejected');
+    $initial = $save($draftPid,'order_create',1,$draftLines);
+    $assert($initial['version']===2 && $initial['revision_number']===1,'initial snapshot has separate human and concurrency versions');
+    $initialJson = DB::value('SELECT snapshot_json FROM project_order_revisions WHERE id=?',[$initial['revision_id']]);
+    $draftLines[0]['required_quantity']=3;
+    $assert($save($draftPid,'order_save',2,$draftLines)['version']===3,'post-initial edits autosave draft only');
+    $assert((int)DB::value('SELECT COUNT(*) FROM project_order_revisions WHERE project_id=?',[$draftPid])===1,'post-initial autosave creates no revision');
+    $assert(isset($save($draftPid,'order_save',2,$draftLines)['error']),'stale draft concurrency rejected');
+    $assert(isset($save($draftPid,'order_create',3,$draftLines)['error']),'duplicate initial order rejected');
+    $manual = $save($draftPid,'order_revision',3,$draftLines);
+    $assert($manual['revision_number']===2 && $manual['version']===4,'manual button captures current draft as next human revision');
+    $assert(DB::value('SELECT snapshot_json FROM project_order_revisions WHERE id=?',[$initial['revision_id']])===$initialJson,'initial snapshot immutable after autosave and manual revision');
+    $assert((int)projects_order_header($draftPid)['initial_revision_id']===$initial['revision_id'],'initial snapshot pointer remains fixed');
+    $assert((int)json_decode(DB::value('SELECT snapshot_json FROM project_order_revisions WHERE id=?',[$manual['revision_id']]),true)['lines'][0]['required_quantity']===3,'manual snapshot contains current draft');
+    $noAssetType = DB::insert('project_types',['name'=>'No-assets regression '.bin2hex(random_bytes(4)),'uses_assets'=>0]);
+    $projectTypes[] = $noAssetType;
     foreach (['serial'=>1,'bulk'=>5] as $mode => $quantity) {
         $type = DB::insert('asset_types',['name'=>'Order regression '.bin2hex(random_bytes(4)),'tracking_mode'=>$mode]);
         $types[] = $type;
@@ -53,6 +104,11 @@ try {
             $pair[] = $pid;
             projects_order_header($pid,true);
             DB::insert('project_order_lines',['project_id'=>$pid,'asset_type_id'=>$type,'required_quantity'=>$quantity]);
+            projects_order_transaction(function () use ($pid): void {
+                DB::one('SELECT id FROM projects WHERE id=? FOR UPDATE',[$pid]);
+                $header = DB::one('SELECT * FROM project_orders WHERE project_id=? FOR UPDATE',[$pid]);
+                projects_order_record_revision(projects_load($pid),$header,true);
+            });
         }
         DB::pdo()->beginTransaction();
         DB::one('SELECT id FROM assets WHERE id=? FOR UPDATE',[$asset]);
@@ -98,8 +154,23 @@ try {
         $reject(fn()=>$scan($loser,$asset,'prep',$quantity),$mode.' nonoverlapping prepared stock unavailable');
         $scan($winner,$asset,'pick',$quantity);
         $reject(fn()=>$scan($loser,$asset,'prep',$quantity),$mode.' nonoverlapping picked stock unavailable');
-        $scan($winner,$asset,'return',$quantity);
+        $reject(fn()=>$scan($winner,$asset,'return',$quantity),$mode.' undispatched return rejected');
+        $scan($winner,$asset,'dispatch',$quantity);
+        $firstRequest = $_POST;
+        $assert(projects_order_scan(projects_load($winner))['level']==='warning',$mode.' retry is idempotent');
+        $_POST['operation']='qc';
+        $reject(fn()=>projects_order_scan(projects_load($winner)),$mode.' reused key with another operation rejected');
+        $_POST=$firstRequest;
+        $reject(fn()=>$scan($winner,$asset,'dispatch',1),$mode.' duplicate dispatch rejected');
+        $reject(fn()=>$scan($winner,$asset,'qc',1),$mode.' QC before return rejected');
+        DB::update('projects',['type_id'=>$noAssetType],['id'=>$winner]);
+        $returnPost = ['barcode'=>DB::value('SELECT tag FROM assets WHERE id=?',[$asset]),'operation'=>'return','quantity'=>(string)$quantity,'request_key'=>bin2hex(random_bytes(16))];
+        $assert(($save($winner,'order_scan',0,[],$returnPost)['level'] ?? '')==='success',$mode.' endpoint return allowed after project type disables assets');
         $assert($scan($loser,$asset,'prep',$quantity)['level']==='success',$mode.' stock available only after return');
+        $qcPost = ['barcode'=>$returnPost['barcode'],'operation'=>'qc','quantity'=>(string)$quantity,'request_key'=>bin2hex(random_bytes(16))];
+        $assert(($save($winner,'order_scan',0,[],$qcPost)['level'] ?? '')==='success',$mode.' endpoint QC allowed after project type disables assets');
+        $reject(fn()=>$scan($winner,$asset,'qc',1),$mode.' duplicate QC rejected');
+        $assert((int)DB::value('SELECT qc_quantity FROM project_assets WHERE project_id=? AND asset_id=?',[$winner,$asset])===$quantity,$mode.' QC counter persisted');
     }
 } finally {
     if (DB::pdo()->inTransaction()) {
@@ -128,6 +199,9 @@ try {
     }
     foreach ($types as $id) {
         DB::delete('asset_types',['id'=>$id]);
+    }
+    foreach ($projectTypes as $id) {
+        DB::delete('project_types',['id'=>$id]);
     }
 }
 echo 'All '.$checks." MySQL order concurrency tests passed\n";

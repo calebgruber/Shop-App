@@ -77,11 +77,20 @@
 /* ---------- Sortable ---------- */
 .app-topbar > .container-xl { flex-wrap: wrap; gap: .5rem; }
 .app-nav-search { flex: 1 1 18rem; min-width: 0; margin: 0 .75rem; order: 1; }
-.app-nav-actions { order: 2; flex-shrink: 0; }
-.app-nav-search .form-control { padding-right: 6rem; }
+.app-nav-search[hidden] { display: none !important; }
+.app-nav-actions { order: 3; flex-shrink: 0; margin-left: auto; }
+.app-nav-search .form-control { padding-right: 3rem; }
+.app-search-close { position: absolute; right: .15rem; top: 50%; transform: translateY(-50%); }
+.app-topbar.is-searching .app-module-row, .app-topbar.is-searching .navbar-toggler { display: none !important; }
 .app-search-shortcut { position: absolute; right: .75rem; top: 50%; transform: translateY(-50%); pointer-events: none; }
-.app-module-row { flex-basis: 100% !important; order: 5; border-top: 1px solid var(--tblr-border-color); }
-.app-modules { width: 100%; justify-content: center; gap: .5rem; }
+.app-module-row { flex: 1 1 auto; order: 1; min-width: 0; }
+.app-modules { width: 100%; justify-content: center; gap: .25rem; }
+.app-module-row .nav-link { padding-left: .5rem; padding-right: .5rem; }
+@media (min-width: 768px) {
+    .app-topbar > .container-xl { flex-wrap: nowrap; }
+    .app-module-row { flex-basis: 0; overflow-x: auto; }
+    .app-modules { width: max-content; min-width: 100%; }
+}
 .app-neutral-modules .app-module-icon { background: transparent; }
 .app-topbar { box-shadow: 0 1px 8px rgba(0, 0, 0, .03); }
 .app-submenu .navbar { border-top-width: 1px; }
@@ -97,12 +106,13 @@
     .app-nav-search { order: 4; flex-basis: 100%; margin: 0 0 .5rem; }
     .app-topbar .navbar-nav.flex-row { margin-left: auto; }
     .app-modules { gap: 0; align-items: stretch; }
+    .app-module-row { flex-basis: 100%; order: 5; }
     .app-module-row .nav-link { padding: .65rem .5rem; }
     .app-submenu .navbar-nav { flex-wrap: nowrap !important; overflow-x: auto; width: 100%; }
     .app-submenu .nav-link { white-space: nowrap; }
     .page-header .btn-list { flex-wrap: wrap; }
     .app-search-shortcut { display: none; }
-    .app-nav-search .form-control { padding-right: .75rem; }
+    .app-nav-search .form-control { padding-right: 3rem; }
 }
 
 .sortable-handle {

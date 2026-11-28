@@ -6,7 +6,8 @@ function document_kinds(): array
     return [
         'pull-sheet' => 'Pull sheet', 'shop-order' => 'Shop order',
         'prep-receipt' => 'Prep receipt', 'pick-receipt' => 'Pick receipt',
-        'return-receipt' => 'Return receipt', 'invoice' => 'Invoice',
+        'dispatch-receipt' => 'Dispatch receipt', 'return-receipt' => 'Return receipt',
+        'qc-receipt' => 'QC receipt', 'invoice' => 'Invoice',
         'rental-receipt' => 'Rental receipt',
     ];
 }
@@ -18,10 +19,10 @@ function document_defaults(string $kind): array
     $note = match ($kind) {
         'invoice' => 'Rental line summary only; taxes, payment terms and invoice numbering are not calculated.',
         'rental-receipt' => 'Rental equipment receipt. This is not proof of payment.',
-        'prep-receipt', 'pick-receipt', 'return-receipt' => 'Recorded equipment operation receipt.',
+        'prep-receipt', 'pick-receipt', 'dispatch-receipt', 'return-receipt', 'qc-receipt' => 'Recorded equipment operation receipt.',
         default => 'Equipment quantities include all planned units.',
     };
-    return ['styles' => ['font' => 'sans-serif', 'size' => 12, 'accent' => '#066fd1', 'align' => 'left'],
+    return ['styles' => ['font' => 'sans-serif', 'size' => 12, 'accent' => '#066fd1', 'align' => 'left'] + document_style_defaults(true),
         'blocks' => [
             ['type' => 'heading', 'text' => $title],
             ['type' => 'details', 'text' => ''],
@@ -31,6 +32,19 @@ function document_defaults(string $kind): array
             ['type' => 'text', 'text' => $note],
             ['type' => 'signature', 'text' => 'Received by / signature'],
         ]];
+}
+
+/** Missing fields retain the original saved-template appearance. */
+function document_style_defaults(bool $modern = false): array
+{
+    return [
+        'column_widths' => [50, 14, 18, 18], 'cell_padding' => 8, 'cell_spacing' => 0,
+        'row_height' => 0, 'alternate_rows' => $modern, 'row_background' => '#ffffff',
+        'alternate_background' => '#f3f6fa', 'category_background' => '#f0f2f5',
+        'category_color' => '#066fd1', 'table_header_background' => $modern ? '#182433' : '#ffffff',
+        'table_header_color' => $modern ? '#ffffff' : '#182433',
+        'header_box' => $modern, 'header_background' => '#edf4fc', 'header_color' => '#066fd1',
+    ];
 }
 
 function document_definition(mixed $data): array
@@ -48,6 +62,43 @@ function document_definition(mixed $data): array
     if (count($data['blocks']) < 1 || count($data['blocks']) > 30) {
         throw new InvalidArgumentException('Templates need between 1 and 30 blocks.');
     }
+    $extra = array_intersect_key($s, document_style_defaults()) + document_style_defaults();
+    foreach (['cell_padding' => 24, 'cell_spacing' => 16, 'row_height' => 100] as $field => $max) {
+        if (!is_numeric($extra[$field]) || (float) $extra[$field] != (int) $extra[$field] || (int) $extra[$field] < 0 || (int) $extra[$field] > $max) {
+            throw new InvalidArgumentException('Cell padding, spacing and row height must be whole numbers within the displayed limits.');
+        }
+        $extra[$field] = (int) $extra[$field];
+    }
+    foreach (['alternate_rows', 'header_box'] as $field) {
+        if (!is_bool($extra[$field])) {
+            throw new InvalidArgumentException('Row striping and header box must be on or off.');
+        }
+    }
+    foreach (['row_background', 'alternate_background', 'category_background', 'category_color', 'table_header_background', 'table_header_color', 'header_background', 'header_color'] as $field) {
+        if (!is_string($extra[$field]) || !preg_match('/^#[0-9a-fA-F]{6}$/D', $extra[$field])) {
+            throw new InvalidArgumentException('Choose supported six-digit colours.');
+        }
+        $extra[$field] = strtolower($extra[$field]);
+    }
+    $widths = $extra['column_widths'];
+    if (!is_array($widths) || !array_is_list($widths) || count($widths) !== 4) {
+        throw new InvalidArgumentException('Provide all four column widths.');
+    }
+    foreach ($widths as $width) {
+        if (!is_numeric($width) || (float) $width != (int) $width || (int) $width < 5 || (int) $width > 85) {
+            throw new InvalidArgumentException('Column widths must be whole percentages between 5 and 85.');
+        }
+    }
+    $extra['column_widths'] = array_map('intval', $widths);
+    if (array_sum($extra['column_widths']) !== 100) {
+        throw new InvalidArgumentException('Column widths must total 100%.');
+    }
+    if (!array_key_exists('category_color', $s)) {
+        $extra['category_color'] = strtolower($s['accent']);
+    }
+    if (!array_key_exists('header_color', $s)) {
+        $extra['header_color'] = strtolower($s['accent']);
+    }
     $blocks = [];
     $items = 0;
     foreach ($data['blocks'] as $block) {
@@ -61,7 +112,7 @@ function document_definition(mixed $data): array
     if ($items !== 1) {
         throw new InvalidArgumentException('Keep exactly one equipment block so every document includes grouped quantities.');
     }
-    return ['styles' => ['font' => $s['font'], 'size' => (int) $s['size'], 'accent' => strtolower($s['accent']), 'align' => $s['align']], 'blocks' => $blocks];
+    return ['styles' => ['font' => $s['font'], 'size' => (int) $s['size'], 'accent' => strtolower($s['accent']), 'align' => $s['align']] + $extra, 'blocks' => $blocks];
 }
 
 function document_template(string $key): array
@@ -126,14 +177,33 @@ function document_rows(array $rows, array $categories, bool $finance): array
     return $out;
 }
 
+function document_operation_kind(string $kind): ?string
+{
+    return match ($kind) {
+        'prep-receipt' => 'prep', 'pick-receipt' => 'pick', 'dispatch-receipt' => 'dispatch',
+        'return-receipt' => 'return', 'qc-receipt' => 'qc', default => null,
+    };
+}
+
+function document_can_view(string $kind): bool
+{
+    if (!can('reports.view')) {
+        return false;
+    }
+    if (document_operation_kind($kind)) {
+        return can('operations.view') || can('operations.manage');
+    }
+    return can('projects.view')
+        && can(in_array($kind, ['invoice', 'rental-receipt'], true) ? 'projects.finance' : 'projects.assets');
+}
+
 function document_data(int $projectId, string $kind, int $revisionId = 0, int $operationId = 0): array
 {
-    if (!can('reports.view') || !can('projects.view')
-        || !can(in_array($kind, ['invoice', 'rental-receipt'], true) ? 'projects.finance' : 'projects.assets')) {
+    if (!document_can_view($kind)) {
         abort(403);
     }
     $project = DB::one('SELECT p.*, c.name AS client_name FROM projects p LEFT JOIN clients c ON c.id=p.client_id WHERE p.id=? AND p.deleted_at IS NULL', [$projectId]) ?? abort(404);
-    $order = DB::one('SELECT version,barcode FROM project_orders WHERE project_id=?', [$projectId]);
+    $order = DB::one('SELECT * FROM project_orders WHERE project_id=?', [$projectId]);
     $categories = [];
     foreach (DB::all('SELECT * FROM asset_categories') as $c) {
         $categories[(int) $c['id']] = $c;
@@ -141,9 +211,15 @@ function document_data(int $projectId, string $kind, int $revisionId = 0, int $o
     $finance = can('projects.finance');
     $reference = 'Show #' . $projectId . ' · current order';
     $rows = [];
-    $operation = match ($kind) {
-        'prep-receipt' => 'prep', 'pick-receipt' => 'pick', 'return-receipt' => 'return', default => null,
-    };
+    $operation = document_operation_kind($kind);
+    if (!$operation && $order && array_key_exists('created_at', $order)) {
+        if (!$order['created_at'] || !$order['initial_revision_id']) {
+            abort(422, 'Create the shop order before publishing an order document.');
+        }
+        if (!$revisionId) {
+            $revisionId = (int) ($order['latest_revision_id'] ?? $order['initial_revision_id']);
+        }
+    }
     if ($operation) {
         $params = [$projectId, $operation];
         $where = '';
@@ -249,9 +325,9 @@ function document_barcode_uri(string $value): string
     if ($value === '') {
         return '';
     }
-    require_once APP_ROOT . '/modules/projects/shows/_order.php';
-    $svg = projects_order_barcode_svg($value);
-    return 'data:image/svg+xml;base64,' . base64_encode($svg);
+    require_once APP_ROOT . '/app/lib/ShowBarcode.php';
+    $svg = ShowBarcode::svg($value);
+    return $svg === '' ? '' : 'data:image/svg+xml;base64,' . base64_encode($svg);
 }
 
 function document_render(array $definition, array $data): string
@@ -268,7 +344,11 @@ function document_render(array $definition, array $data): string
     foreach ($definition['blocks'] as $b) {
         $text = e(document_text($b['text'], $data));
         switch ($b['type']) {
-            case 'heading': $html .= '<h1>' . $text . '</h1>'; break;
+            case 'heading':
+                $html .= '<h1 style="color:' . $s['header_color'] . ';'
+                    . ($s['header_box'] ? 'background:' . $s['header_background'] . ';border:1px solid ' . $s['accent'] . ';border-radius:8px;padding:16px 20px;' : '')
+                    . '">' . $text . '</h1>';
+                break;
             case 'text': $html .= '<p class="document-text">' . nl2br($text) . '</p>'; break;
             case 'details':
                 $html .= '<p><strong>' . e($data['business']) . '</strong><br>' . e($data['show']) . '<br>' . e($data['client']) . '<br>' . e($data['dates']) . '<br>' . e($data['reference']) . '</p>';
@@ -277,22 +357,37 @@ function document_render(array $definition, array $data): string
                 $value = (string) ($data['barcode'] ?? '');
                 $uri = document_barcode_uri($value);
                 $html .= '<div class="document-barcode"><strong>' . $text . '</strong><br>'
-                    . ($uri !== '' ? '<img src="' . e($uri) . '" alt="' . e('Show barcode ' . $value) . '" style="max-width:100%;height:100px"><br><span>' . e($value) . '</span>' : 'Show barcode is not assigned.')
+                    . ($uri !== '' ? '<img src="' . e($uri) . '" alt="' . e('PDF417 show barcode ' . $value) . '" style="max-width:100%;height:100px"><br><span>' . e($value) . '</span>' : ($value === '' ? 'Show barcode is not assigned.' : 'PDF417 is unavailable. Install the locked Composer dependencies.'))
                     . '</div>';
                 break;
             case 'items':
-                $html .= '<h2>' . $text . '</h2><table><thead><tr><th>Equipment</th><th>Total qty</th><th>Unit cost</th><th>Line total</th></tr></thead><tbody>';
+                $cell = 'padding:' . $s['cell_padding'] . 'px;height:' . $s['row_height'] . 'px;';
+                $html .= '<h2>' . $text . '</h2><table style="table-layout:fixed;border-collapse:' . ($s['cell_spacing'] ? 'separate' : 'collapse') . ';border-spacing:' . $s['cell_spacing'] . 'px"><colgroup>';
+                foreach ($s['column_widths'] as $width) {
+                    $html .= '<col style="width:' . $width . '%">';
+                }
+                $html .= '</colgroup><thead><tr>';
+                foreach (['Equipment', 'Total qty', 'Unit cost', 'Line total'] as $label) {
+                    $html .= '<th style="' . $cell . 'background:' . $s['table_header_background'] . ';color:' . $s['table_header_color'] . '">' . $label . '</th>';
+                }
+                $html .= '</tr></thead><tbody>';
                 $category = null;
+                $rowIndex = 0;
                 foreach ($data['rows'] as $r) {
                     if ($category !== $r['category']) {
                         $category = $r['category'];
-                        $html .= '<tr class="document-category"><th colspan="4">' . e($category) . '</th></tr>';
+                        $html .= '<tr class="document-category"><th colspan="4" style="' . $cell . 'background:' . $s['category_background'] . ';color:' . $s['category_color'] . '">' . e($category) . '</th></tr>';
                     }
                     $details = empty($r['details']) ? '' : '<br><small>' . implode('<br>', array_map('e', $r['details'])) . '</small>';
-                    $html .= '<tr><td>' . e($r['name']) . $details . '</td><td>' . $r['quantity'] . '</td><td>' . ($r['unit_cost'] === null ? 'Restricted' : e(money($r['unit_cost']))) . '</td><td>' . ($r['unit_cost'] === null ? 'Restricted' : e(money($r['unit_cost'] * $r['quantity']))) . '</td></tr>';
+                    $background = $s['alternate_rows'] && $rowIndex++ % 2 ? $s['alternate_background'] : $s['row_background'];
+                    $html .= '<tr class="document-item">';
+                    foreach ([e($r['name']) . $details, (string) $r['quantity'], $r['unit_cost'] === null ? 'Restricted' : e(money($r['unit_cost'])), $r['unit_cost'] === null ? 'Restricted' : e(money($r['unit_cost'] * $r['quantity']))] as $value) {
+                        $html .= '<td style="' . $cell . 'background:' . $background . '">' . $value . '</td>';
+                    }
+                    $html .= '</tr>';
                 }
                 if (!$data['rows']) {
-                    $html .= '<tr><td colspan="4">No equipment recorded.</td></tr>';
+                    $html .= '<tr><td colspan="4" style="' . $cell . 'background:' . $s['row_background'] . '">No equipment recorded.</td></tr>';
                 }
                 $html .= '</tbody></table>';
                 break;
@@ -364,11 +459,10 @@ function document_pdf_bytes(array $definition, array $data): string
     $font = match ($definition['styles']['font']) {
         'serif' => 'DejaVu Serif', 'monospace' => 'DejaVu Sans Mono', default => 'DejaVu Sans',
     };
-    $color = $definition['styles']['accent'];
-    $css = '@page{margin:15mm}body{color:#182433}.document-paper{font-family:"' . $font . '"!important;line-height:1.4}'
-        . 'h1,h2{color:' . $color . '}h1{font-size:2em}h2{font-size:1.3em}table{width:100%;border-collapse:collapse;text-align:left;font-size:.85em}'
-        . 'td,th{padding:6px;border-bottom:1px solid #ddd}.document-category th{background:#f0f2f5;color:' . $color . '}'
-        . 'tr{page-break-inside:avoid}thead{display:table-header-group}.document-signature{margin-top:30px}';
+    $css = file_get_contents(__DIR__ . '/documents.css')
+        . '@page{margin:15mm}body{margin:0}.document-paper{font-family:"' . $font . '"!important;border:0;padding:0}'
+        . '.document-paper h2{color:' . $definition['styles']['accent'] . '}'
+        . '.document-paper tr{page-break-inside:avoid}.document-paper thead{display:table-header-group}';
     $html = '<!doctype html><html><head><meta charset="UTF-8"><style>' . $css . '</style></head><body>'
         . document_render($definition, $data) . '</body></html>';
     $pdf->loadHtml($html, 'UTF-8');

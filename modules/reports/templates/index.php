@@ -23,7 +23,7 @@ if (is_post()) {
 $templates = DB::all('SELECT id,name,kind,version,updated_at FROM document_templates ORDER BY name');
 page(['title' => 'Templates', 'pretitle' => 'Reports', 'menu' => 'templates', 'actions' => btn('Documents', url('reports/documents'), 'files') . (can('reports.templates') ? ' ' . btn('New template', url('reports/templates/edit'), 'plus', 'btn-primary') : '')]);
 ?>
-<div class="alert alert-info">Built-in templates are always available. Customize a built-in to save your own copy. The visual editor uses safe text and structured blocks, never executable PHP or HTML.</div>
+<div class="alert alert-info">Built-in templates include boxed headings and PDF417 show barcodes. Customize a copy to adjust column widths, spacing, row height and colours with a live preview. Existing saved templates retain their original styling until changed. The editor uses safe text and structured blocks, never executable PHP or HTML.</div>
 <div class="card mb-3"><div class="card-header"><h3 class="card-title">Built-in templates</h3></div><div class="list-group list-group-flush">
 <?php foreach (document_kinds() as $kind => $label): ?><div class="list-group-item d-flex align-items-center"><span class="flex-fill"><?= e($label) ?></span><?= btn('Use', url('reports/documents', ['template' => 'builtin:' . $kind]), 'eye', 'btn btn-sm') ?><?php if (can('reports.templates')): ?> <?= btn('Customize copy', url('reports/templates/edit', ['template' => 'builtin:' . $kind]), 'edit', 'btn btn-sm ms-2') ?><?php endif; ?></div><?php endforeach; ?>
 </div></div>

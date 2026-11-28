@@ -7,7 +7,7 @@ $pid = (int) $project['id'];
 require_once __DIR__ . '/_order.php';
 
 if (is_post()) {
-    if (in_array(input('action'), ['order_save','order_revision','order_scan'], true)) {
+    if (in_array(input('action'), ['order_save','order_create','order_revision','order_scan'], true)) {
         require __DIR__ . '/_order_actions.php';
     }
     require __DIR__ . '/_actions.php';
@@ -29,7 +29,7 @@ if (in_array(query('order_api'),['revision','latest'],true)) {
 $tabs = ['overview' => ['label' => 'Overview', 'icon' => 'layout-dashboard']];
 if ($project['uses_assets']) {
     $tabs['order'] = ['label' => 'Product order', 'icon' => 'table'];
-    $tabs['scan'] = ['label' => 'Prep / pick / return', 'icon' => 'barcode'];
+    $tabs['scan'] = ['label' => 'Operations', 'icon' => 'barcode'];
     $tabs['assets'] = ['label' => 'Assets', 'icon' => 'packages', 'badge' => (string) (int) DB::value('SELECT COUNT(*) FROM project_assets WHERE project_id = ?', [$pid])];
 }
 if ($project['uses_finance'] && can('projects.finance')) {
@@ -45,6 +45,9 @@ foreach ($tabs as $k => &$t) {
 }
 unset($t);
 $tab = enum_in('tab', array_keys($tabs), 'overview', 'get');
+if ($tab === 'scan') {
+    redirect('operations/prep',['show_id'=>$pid]);
+}
 
 // Header actions
 $here = url('projects/shows/' . $pid);

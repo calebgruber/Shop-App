@@ -23,8 +23,23 @@
         paper.style.fontSize = definition.styles.size + 'pt';
         paper.style.textAlign = definition.styles.align;
         paper.style.setProperty('--doc-accent', definition.styles.accent);
+        const s = definition.styles;
+        const cellStyle = cell => {
+            cell.style.padding = s.cell_padding + 'px';
+            cell.style.height = s.row_height + 'px';
+        };
         for (const b of definition.blocks) {
-            if (b.type === 'heading') paper.append(node('h1', text(b.text)));
+            if (b.type === 'heading') {
+                const heading = node('h1', text(b.text));
+                heading.style.color = s.header_color;
+                if (s.header_box) {
+                    heading.style.backgroundColor = s.header_background;
+                    heading.style.border = '1px solid ' + s.accent;
+                    heading.style.borderRadius = '8px';
+                    heading.style.padding = '16px 20px';
+                }
+                paper.append(heading);
+            }
             if (b.type === 'text') {
                 const p = node('p', text(b.text), 'document-text');
                 p.style.whiteSpace = 'pre-line';
@@ -32,7 +47,10 @@
             }
             if (b.type === 'details') {
                 const p = node('p');
-                for (const value of [data.business, data.show, data.client, data.dates, data.reference]) p.append(node('span', value), node('br'));
+                for (const [i, value] of [data.business, data.show, data.client, data.dates, data.reference].entries()) {
+                    p.append(node(i === 0 ? 'strong' : 'span', value));
+                    if (i < 4) p.append(node('br'));
+                }
                 paper.append(p);
             }
             if (b.type === 'barcode') {
@@ -41,34 +59,60 @@
                 const generatedImage = document.getElementById('document-example-barcode')?.content.querySelector('img');
                 if (generatedImage) {
                     const image = generatedImage.cloneNode(true);
-                    image.alt = 'Show barcode ' + data.barcode;
+                    image.alt = 'PDF417 show barcode ' + data.barcode;
                     panel.append(image, node('br'), node('span', data.barcode));
-                } else panel.append(node('span', 'Show barcode is not assigned.'));
+                } else panel.append(node('span', data.barcode ? 'PDF417 is unavailable. Install the locked Composer dependencies.' : 'Show barcode is not assigned.'));
                 paper.append(panel);
             }
             if (b.type === 'items') {
                 paper.append(node('h2', text(b.text)));
                 const table = node('table');
+                table.style.tableLayout = 'fixed';
+                table.style.borderCollapse = s.cell_spacing ? 'separate' : 'collapse';
+                table.style.borderSpacing = s.cell_spacing + 'px';
+                const columns = node('colgroup');
+                for (const width of s.column_widths) {
+                    const col = node('col'); col.style.width = width + '%'; columns.append(col);
+                }
+                table.append(columns);
                 const head = node('thead');
                 const header = node('tr');
-                for (const label of ['Equipment', 'Total qty', 'Unit cost', 'Line total']) header.append(node('th', label));
+                for (const label of ['Equipment', 'Total qty', 'Unit cost', 'Line total']) {
+                    const th = node('th', label); cellStyle(th);
+                    th.style.backgroundColor = s.table_header_background; th.style.color = s.table_header_color; header.append(th);
+                }
                 head.append(header); table.append(head);
                 const body = node('tbody');
                 let category;
+                let rowIndex = 0;
                 for (const row of data.rows) {
                     if (category !== row.category) {
                         category = row.category;
                         const tr = node('tr', undefined, 'document-category');
-                        const th = node('th', category); th.colSpan = 4; tr.append(th); body.append(tr);
+                        const th = node('th', category); th.colSpan = 4; cellStyle(th);
+                        th.style.backgroundColor = s.category_background; th.style.color = s.category_color;
+                        tr.append(th); body.append(tr);
                     }
-                    const tr = node('tr');
-                    for (const value of [row.name, row.quantity, currency(row.unit_cost), currency(row.quantity * row.unit_cost)]) tr.append(node('td', String(value)));
+                    const tr = node('tr', undefined, 'document-item');
+                    const background = s.alternate_rows && rowIndex++ % 2 ? s.alternate_background : s.row_background;
+                    for (const [i, value] of [row.name, row.quantity, row.unit_cost === null ? 'Restricted' : currency(row.unit_cost), row.unit_cost === null ? 'Restricted' : currency(row.quantity * row.unit_cost)].entries()) {
+                        const td = node('td', String(value)); cellStyle(td); td.style.backgroundColor = background;
+                        if (i === 0 && row.details?.length) {
+                            td.append(node('br'));
+                            const details = node('small');
+                            row.details.forEach((detail, j) => { if (j) details.append(node('br')); details.append(document.createTextNode(detail)); });
+                            td.append(details);
+                        }
+                        tr.append(td);
+                    }
                     body.append(tr);
                 }
                 table.append(body); paper.append(table);
             }
             if (b.type === 'totals') {
-                paper.append(node('p', 'Total quantity: ' + data.rows.reduce((sum, r) => sum + r.quantity, 0) + ' · Line total: ' + currency(data.rows.reduce((sum, r) => sum + r.quantity * r.unit_cost, 0))));
+                const p = node('p');
+                p.append(node('strong', 'Total quantity: ' + data.rows.reduce((sum, r) => sum + r.quantity, 0) + (data.finance ? ' · Line total: ' + currency(data.rows.reduce((sum, r) => sum + r.quantity * r.unit_cost, 0)) : '')));
+                paper.append(p);
             }
             if (b.type === 'signature') paper.append(node('p', text(b.text) + ' __________________________________', 'document-signature'));
         }
@@ -102,15 +146,31 @@
             blocks.append(panel);
         });
     }
-    for (const field of ['font', 'size', 'accent', 'align']) {
+    for (const field of Object.keys(definition.styles).filter(key => key !== 'column_widths')) {
         const control = document.getElementById('style-' + field);
-        control.value = definition.styles[field];
-        control.addEventListener('input', () => {
-            if (field === 'size' && (!control.checkValidity() || !control.value)) return;
-            definition.styles[field] = field === 'size' ? Number(control.value) : control.value;
+        if (!control) continue;
+        if (control.type === 'checkbox') control.checked = definition.styles[field];
+        else control.value = definition.styles[field];
+        const update = () => {
+            if (control.type === 'number' && (!control.checkValidity() || !control.value)) return;
+            definition.styles[field] = control.type === 'checkbox' ? control.checked : control.type === 'number' ? Number(control.value) : control.value;
             renderPreview();
-        });
+        };
+        control.addEventListener('input', update);
+        control.addEventListener('change', update);
     }
+    const widthControls = definition.styles.column_widths.map((width, i) => {
+        const control = document.getElementById('style-column-' + i); control.value = width;
+        return control;
+    });
+    const updateWidths = () => {
+        const total = widthControls.reduce((sum, control) => sum + Number(control.value), 0);
+        const valid = total === 100 && widthControls.every(control => control.value && control.validity.rangeUnderflow === false && control.validity.rangeOverflow === false && control.validity.stepMismatch === false);
+        widthControls[0].setCustomValidity(valid ? '' : 'Column widths must total 100%.');
+        document.getElementById('document-width-warning').textContent = valid ? '' : 'Column widths total ' + total + '%; use 100% to save.';
+        if (valid) { definition.styles.column_widths = widthControls.map(control => Number(control.value)); renderPreview(); }
+    };
+    widthControls.forEach(control => control.addEventListener('input', updateWidths));
     document.getElementById('add-block').addEventListener('click', () => {
         if (definition.blocks.length >= 30) return;
         const type = document.getElementById('add-block-type').value;

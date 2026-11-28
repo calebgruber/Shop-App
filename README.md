@@ -12,10 +12,10 @@ own sub-menu, and pages inside a module use tabs.
 
 | Module | Colour | What's inside |
 | --- | --- | --- |
-| **Projects** | Blue | Shows, autosaved shop orders and revisions, prep/pick/return scanning, receipts, finance, calendar, clients and locations |
+| **Projects** | Blue | Shows, autosaved shop order drafts, manually created initial orders/revisions, finance, calendar, clients and locations |
 | **Assets** | Green | Products/models, serial/bulk/untracked stock, packages, components, hierarchical categories, barcodes and availability |
 | **Maintenance** | Orange | Maintenance jobs with message threads, asset flagging and blocking, priorities, statuses |
-| **People** | Pink | Team directory and wiki (CMS) |
+| **Operations** | Pink | Show-first prep, pick, dispatch, return and QC scanning, counters and operation receipts |
 | **Reports** | Purple | Reports with filters/charts/CSV; documents and visual templates with live preview and PDF downloads |
 | **Admin** | Dark | Users, roles and permissions, business, appearance and module settings, audit log, system info |
 
@@ -33,8 +33,9 @@ own sub-menu, and pages inside a module use tabs.
 * **Branding & theme** (Admin › Settings › Appearance): upload your logo and a sign-in background photo, edit the
   footer text, switch module colour coding off, pick the Tabler background base (**Slate** by default),
   and set the corner radius (0px, 3px or 6px). A logo replaces the business name in the navbar.
-* **Responsive navigation**: a wide search/scan field with **⌘K / Ctrl+K** or **/** shortcuts; Escape leaves the
-  search field. Administration is a permission-checked gear at the top right, rather than a module tab.
+* **Responsive navigation**: compact module navigation with a search icon that expands the search/scan field and
+  hides the modules. **⌘K / Ctrl+K** or **/** opens it; Escape or the close button restores the modules.
+  Administration remains a permission-checked gear at the top right.
 * **Passkey sign-in**: users type their username or email first. Sign-in options appear automatically after a brief
   pause; no Continue button is needed. If that account has a passkey, the form animates
   to a *Sign in with passkey* button; otherwise it slides open the password box. Passkeys are added, renamed and
@@ -44,6 +45,7 @@ own sub-menu, and pages inside a module use tabs.
 1. Create a **Product / model**, choose serial, bulk or untracked inventory, and add its stock quantity.
    Serial stock generates individual items; bulk stock uses quantity-bearing records; untracked products do not
    enforce a finite stock limit. Set the universal barcode format in **Admin › Settings › Business**.
+   **Assets › Barcodes** also provides a searchable advanced barcode-type selector when registering a label.
 2. Arrange categories and subcategories with drag-and-drop. Each has an editable short name, generated when blank.
    Paperwork uses the full category hierarchy joined by hyphens. Define packages containing products, and component
    recipes for accessories such as safety cables or adapters.
@@ -51,16 +53,20 @@ own sub-menu, and pages inside a module use tabs.
    allocations without counting both twice, and excludes maintenance-blocked stock. Planning can show overbooking;
    physical preparation enforces available stock.
 4. On a show, use the **Shop order** spreadsheet to enter required/spare quantities, notes and unit rental prices.
-   Changes autosave with version checks and immutable revisions. Older revisions are read-only until you explicitly
-   track the latest order or create a new revision. Package and accessory controls expand product quantities.
-5. Scan a show's barcode in the global search field to open its **Scan** tab. Choose prep, pick or return, then scan
+   All products are shown initially, including products without stock. Draft changes autosave with version checks,
+   but do not automatically create revisions. Create the initial order explicitly before creating any revision;
+   each revision is a separate manual action and preserves an immutable snapshot.
+   Package and accessory controls expand product quantities.
+5. Open **Operations** and scan or select the show **before** choosing prep, pick, dispatch, return or QC, then scan
    stock using a keyboard-wedge scanner or enter its tag/serial/barcode manually. Fullscreen mode provides large
    counters and distinct success/warning/error sounds. Every operation creates a logged receipt; safe retries do not
-   record an operation twice.
+   record an operation twice. Show labels and paperwork always use **PDF417**, independently of the product barcode
+   setting; a 2D scanner that supports PDF417 is required to scan them.
 6. Open **Reports › Documents** to select the show, revision or operation and export paperwork. **Templates** provides
-   a visual block editor, drag ordering and live preview. Starter templates cover pull sheets, shop orders, prep/pick/
-   return receipts, invoices and rental receipts. Customer-facing quantities combine required and spare, grouped by
-   category with unit prices and totals.
+   a visual block editor, drag ordering and live preview, modern boxed headers and detailed equipment-table controls:
+   column widths, cell padding, row height, alternating backgrounds and header/category colours.
+   Starter templates cover pull sheets, shop orders, operation receipts, invoices and rental receipts.
+   Customer-facing quantities combine required and spare, grouped by category with unit prices and totals.
 
 ## Security
 * All SQL goes through PDO prepared statements, with native prepares and no emulation.
@@ -116,7 +122,9 @@ Back up your database, then upload the new files over the old ones. Database cha
 **Admin › System** lists pending/applied updates and lets administrators run them manually or toggle automatic
 updates (enabled by default). When automatic updates are off, normal pages wait until an administrator applies
 the pending schema changes. Failed migrations can be retried from System; detailed errors stay in server logs.
-Updates include crew removal, passkeys, product tracking, show order history and document templates.
+Updates include crew removal, passkeys, product tracking, show order history, manual snapshots and dispatch/QC counters.
+Existing order history is retained, with its first snapshot treated as the initial order. Reprint show labels for
+the PDF417 format; their lookup values stay unchanged.
 
 ### Tabler assets (local or CDN)
 By default Tabler, its libraries and Tabler Icons load from the jsDelivr CDN. To self-host them, copy:

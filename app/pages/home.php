@@ -25,8 +25,8 @@ if (isset($mods['maintenance'])) {
           WHERE j.deleted_at IS NULL AND COALESCE(s.is_closed, 0) = 0'
     ), $mods['maintenance']['icon'], $mods['maintenance']['color'], url('maintenance/jobs')];
 }
-if (isset($mods['people'])) {
-    $stats[] = ['Team members', (int) DB::value('SELECT COUNT(*) FROM users WHERE deleted_at IS NULL AND is_active = 1'), $mods['people']['icon'], $mods['people']['color'], url('people/directory')];
+if (isset($mods['operations'])) {
+    $stats[] = ['Awaiting QC', (int) DB::value('SELECT COALESCE(SUM(returned_quantity-qc_quantity),0) FROM project_assets'), $mods['operations']['icon'], $mods['operations']['color'], url('operations/qc')];
 }
 
 $upcoming = isset($mods['projects']) ? DB::all(

@@ -1,11 +1,14 @@
 <?php
 defined('APP_ROOT') || exit;
 require_once __DIR__ . '/../_documents.php';
-if (!can('reports.view') || !can('projects.view')) {
+if (!can('reports.view')) {
     abort(403);
 }
 $key = str_in('template', 80, 'get') ?: 'builtin:pull-sheet';
 $template = document_template($key);
+if (!document_can_view($template['kind'])) {
+    abort(403);
+}
 $projectId = int_in('project_id', 0, 'get');
 $revisionId = int_in('revision_id', 0, 'get');
 $operationId = int_in('operation_id', 0, 'get');
@@ -37,7 +40,7 @@ if (is_post()) {
 $projects = DB::all('SELECT id,name FROM projects WHERE deleted_at IS NULL AND archived=0 ORDER BY name LIMIT 500');
 $custom = DB::all('SELECT id,name,kind FROM document_templates ORDER BY name');
 $revisions = $projectId ? DB::all('SELECT id,revision_number,created_at FROM project_order_revisions WHERE project_id=? ORDER BY revision_number DESC', [$projectId]) : [];
-$operationKind = match ($template['kind']) {'prep-receipt' => 'prep', 'pick-receipt' => 'pick', 'return-receipt' => 'return', default => null};
+$operationKind = document_operation_kind($template['kind']);
 $operations = $projectId && $operationKind ? DB::all('SELECT id,created_at,quantity FROM project_asset_operations WHERE project_id=? AND operation=? ORDER BY id DESC LIMIT 500', [$projectId, $operationKind]) : [];
 page(['title' => 'Documents', 'pretitle' => 'Reports', 'actions' => btn('Templates', url('reports/templates'), 'template'), 'menu' => 'documents']);
 ?>
@@ -50,9 +53,9 @@ page(['title' => 'Documents', 'pretitle' => 'Reports', 'actions' => btn('Templat
             <optgroup label="Custom templates"><?php foreach ($custom as $t): ?><option value="<?= (int) $t['id'] ?>" <?= $key === (string) $t['id'] ? 'selected' : '' ?>><?= e($t['name']) ?></option><?php endforeach; ?></optgroup>
         </select></div>
         <div class="col-md-4"><?php if ($operationKind): ?><label class="form-label" for="document-operation">Recorded operation</label><select class="form-select" id="document-operation" name="operation_id"><option value="0">All <?= e($operationKind) ?> operations (cumulative)</option><?php foreach ($operations as $op): ?><option value="<?= (int) $op['id'] ?>" <?= $operationId === (int) $op['id'] ? 'selected' : '' ?>>#<?= (int) $op['id'] ?> · <?= e($op['created_at']) ?> · <?= (int) $op['quantity'] ?> units</option><?php endforeach; ?></select>
-        <?php else: ?><label class="form-label" for="document-revision">Order version</label><select class="form-select" id="document-revision" name="revision_id"><option value="0">Current order / physical allocation fallback</option><?php foreach ($revisions as $r): ?><option value="<?= (int) $r['id'] ?>" <?= $revisionId === (int) $r['id'] ? 'selected' : '' ?>>Revision <?= (int) $r['revision_number'] ?> · <?= e($r['created_at']) ?></option><?php endforeach; ?></select><?php endif; ?></div>
+        <?php else: ?><label class="form-label" for="document-revision">Order version</label><select class="form-select" id="document-revision" name="revision_id"><option value="0">Latest created revision / physical allocation fallback</option><?php foreach ($revisions as $r): ?><option value="<?= (int) $r['id'] ?>" <?= $revisionId === (int) $r['id'] ? 'selected' : '' ?>>Revision <?= (int) $r['revision_number'] ?> · <?= e($r['created_at']) ?></option><?php endforeach; ?></select><?php endif; ?></div>
     </div>
-    <p class="text-secondary small mt-3">Quantities are combined totals; required/spare breakdown is never exported. Cost requires finance permission. Invoice is a rental line summary, not a tax/accounting invoice; rental receipt is not proof of payment.</p>
+    <p class="text-secondary small mt-3">Order documents use the latest explicitly created revision, not unsaved draft edits. Quantities are combined totals; required/spare breakdown is never exported. Cost requires finance permission. Invoice is a rental line summary, not a tax/accounting invoice; rental receipt is not proof of payment.</p>
     <button class="btn btn-primary" type="submit">Preview document</button>
 </div></form></div>
 <?php if ($data): ?>

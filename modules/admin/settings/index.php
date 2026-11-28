@@ -116,6 +116,9 @@ if (is_post()) {
             }
         }
         foreach ($defaults as $key => $def) {
+            if (!empty($def['hidden'])) {
+                continue;
+            }
             $label = str_in("module_{$key}_label", 40);
             $color = color_in("module_{$key}_color", $def['color']);
             $icon = icon_in("module_{$key}_icon", $def['icon']);
@@ -199,7 +202,7 @@ $cfg = (array) config('security', []);
                     <?= form_input('business_email', 'Email', setting('business.email', ''), ['type' => 'email', 'icon' => 'mail', 'maxlength' => 190]) ?>
                     <?= form_input('business_phone', 'Phone', setting('business.phone', ''), ['icon' => 'phone', 'maxlength' => 50]) ?>
                     <?= form_textarea('business_address', 'Address', setting('business.address', ''), ['rows' => 4, 'maxlength' => 500]) ?>
-                    <?= form_select('assets_barcode_format', 'Universal product barcode format', assets_barcode_types(), assets_barcode_format(), ['hint' => 'Applied to newly generated stock barcodes. Existing labels retain their format; show labels use Code 128.']) ?>
+                    <?= form_select('assets_barcode_format', 'Universal product barcode format', assets_barcode_types(), assets_barcode_format(), ['hint' => 'Applied to newly generated stock barcodes. Existing stock labels retain their format; show labels always use PDF417.']) ?>
                 </div>
             </div>
         </div>
@@ -276,7 +279,7 @@ $cfg = (array) config('security', []);
             <p class="text-secondary">Rename, recolour or hide modules. Leave a field at its default to follow future updates. The Admin module cannot be disabled.</p>
         </div>
         <div class="list-group list-group-flush">
-            <?php foreach (modules() as $key => $m): $def = $defaults[$key]; ?>
+            <?php foreach (modules() as $key => $m): if (!empty($m['hidden'])) { continue; } $def = $defaults[$key]; ?>
                 <div class="list-group-item" data-module-row data-default-label="<?= e($def['label']) ?>">
                     <div class="row align-items-start">
                         <div class="col-lg-3 mb-3">

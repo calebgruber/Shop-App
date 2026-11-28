@@ -11,13 +11,13 @@ $like = DB::like($q);
 $results = [];
 
 if ($q !== '') {
-    if ($type === 'all' && can('projects.view') && query('format') !== 'json') {
+    if ($type === 'all' && can('operations.view') && query('format') !== 'json') {
         $show = DB::value(
             'SELECT p.id FROM project_orders o JOIN projects p ON p.id=o.project_id WHERE o.barcode=? AND p.deleted_at IS NULL',
             [$q]
         );
         if ($show) {
-            redirect('projects/shows/' . (int) $show, ['tab' => 'scan']);
+            redirect('operations/prep', ['show_id' => (int)$show]);
         }
     }
     if (($type === 'all' || $type === 'assets') && can('assets.view')) {
@@ -55,7 +55,7 @@ if ($q !== '') {
             $results['clients'][] = ['value' => (int) $r['id'], 'text' => $r['name'], 'sub' => (string) $r['email'], 'icon' => 'building', 'url' => url('projects/clients/' . (int) $r['id'])];
         }
     }
-    if (($type === 'all' || $type === 'users') && can('people.view')) {
+    if ($type === 'users' && (can('admin.users') || can('people.view'))) {
         foreach (DB::all(
             "SELECT id, first_name, last_name, job_title, color FROM users
               WHERE deleted_at IS NULL AND (CONCAT(first_name, ' ', last_name) LIKE :q1 OR email LIKE :q2) ORDER BY first_name LIMIT 25",
@@ -83,7 +83,7 @@ $labels = ['assets' => ['Assets', 'packages'], 'projects' => ['Projects', 'calen
     <div class="card-body">
         <div class="input-group input-group-flat">
             <span class="input-group-text"><?= icon('search') ?></span>
-            <input type="search" name="q" class="form-control" value="<?= e($q) ?>" placeholder="Search projects, assets, clients, people… or scan a barcode" autofocus>
+            <input type="search" name="q" class="form-control" value="<?= e($q) ?>" placeholder="Search shows, assets, clients… or scan a show barcode" autofocus>
             <button class="btn btn-primary" type="submit">Search</button>
         </div>
     </div>

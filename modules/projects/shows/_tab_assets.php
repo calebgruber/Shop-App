@@ -117,7 +117,7 @@ $days = hire_days($project['start_at'], $project['end_at']);
                                     <a href="<?= e(url('assets/items/' . $l['asset_id'])) ?>" class="fw-medium text-reset"><?= e($l['tag']) ?></a>
                                     <span class="text-secondary ms-1"><?= e($l['type_name']) ?></span>
                                     <?php if ($l['serial']): ?><div class="small text-secondary">S/N <?= e($l['serial']) ?></div><?php endif; ?>
-                                    <div class="small text-secondary">Allocated <?= (int)$l['quantity'] ?> · Prepared <?= (int)$l['prepared_quantity'] ?> · Picked <?= (int)$l['picked_quantity'] ?> · Returned <?= (int)$l['returned_quantity'] ?></div>
+                                    <div class="small text-secondary">Allocated <?= (int)$l['quantity'] ?> · Prepared <?= (int)$l['prepared_quantity'] ?> · Picked <?= (int)$l['picked_quantity'] ?> · Dispatched <?= (int)$l['dispatched_quantity'] ?> · Returned <?= (int)$l['returned_quantity'] ?> · QC <?= (int)$l['qc_quantity'] ?></div>
                                 </div>
                                 <?php foreach ($warn[$l['id']] ?? [] as [$wi, $wc, $wt, $wu]): ?>
                                     <a href="<?= e($wu) ?>" class="ms-2" style="color:<?= e($wc) ?>" title="<?= e($wt) ?>" data-bs-toggle="tooltip"><?= icon($wi) ?></a>

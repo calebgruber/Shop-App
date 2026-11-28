@@ -30,26 +30,42 @@ foreach ([-1,100001,'1.5','2e2','','12abc',[],null,true] as $value) {
 }
 $empty = ['quantity'=>0,'prepared_quantity'=>0,'picked_quantity'=>0,'returned_quantity'=>0];
 $prepared = projects_order_transition($empty,'prep',5);
-$assert($prepared===['quantity'=>5,'prepared_quantity'=>5,'picked_quantity'=>0,'returned_quantity'=>0],'bulk preparation allocates quantity');
+$assert($prepared===['quantity'=>5,'prepared_quantity'=>5,'picked_quantity'=>0,'dispatched_quantity'=>0,'returned_quantity'=>0,'qc_quantity'=>0],'bulk preparation allocates quantity');
 $picked = projects_order_transition($prepared,'pick',3);
 $assert($picked['picked_quantity']===3,'partial pick');
-$returned = projects_order_transition($picked,'return',2);
+$dispatched = projects_order_transition($picked,'dispatch',2);
+$returned = projects_order_transition($dispatched,'return',2);
 $assert($returned['returned_quantity']===2 && $returned['picked_quantity']===3,'partial return retains picked history');
+$checked = projects_order_transition($returned,'qc',1);
+$assert($checked['qc_quantity']===1 && $checked['returned_quantity']===2,'QC records a partial post-return check');
+$reject(fn()=>projects_order_transition($checked,'qc',2),'QC greater than returned rejected');
+$reject(fn()=>projects_order_transition($picked,'return',1),'return before dispatch rejected');
+$reject(fn()=>projects_order_transition($dispatched,'dispatch',2),'overdispatch rejected');
+$reject(fn()=>projects_order_transition($empty,'qc',1),'QC before return rejected');
 $reject(fn()=>projects_order_transition($picked,'pick',3),'overpick rejected');
 $reject(fn()=>projects_order_transition($returned,'return',2),'overreturn rejected');
 $reject(fn()=>projects_order_transition($empty,'return',1),'unpicked return rejected');
 $reject(fn()=>projects_order_transition($empty,'pick',1),'unprepared pick rejected');
 $reject(fn()=>projects_order_transition($empty,'prep',0),'zero operation rejected');
 $reject(fn()=>projects_order_transition($empty,'delete',1),'unknown operation rejected');
-$serial = projects_order_transition(projects_order_transition(projects_order_transition($empty,'prep',1),'pick',1),'return',1);
+$serial = $empty;
+foreach (['prep','pick','dispatch','return','qc'] as $operation) {
+    $serial = projects_order_transition($serial,$operation,1);
+}
 $reject(fn()=>projects_order_transition($serial,'pick',1),'duplicate serial pick rejected');
 $reject(fn()=>projects_order_transition($serial,'return',1),'duplicate serial return rejected');
+$reject(fn()=>projects_order_transition($serial,'dispatch',1),'duplicate serial dispatch rejected');
+$reject(fn()=>projects_order_transition($serial,'qc',1),'duplicate serial QC rejected');
 $parts = DB::splitSql(file_get_contents(APP_ROOT.'/database/migrations/0004_show_orders.sql'));
 $assert(count($parts)===21,'migration contains four independently guarded columns, four tables and show barcode backfill');
 $barcode = projects_order_barcode_svg('SHOW-1');
-$assert(str_contains($barcode,'viewBox="0 0 121 65"'),'Code 128 symbol includes start, checksum, stop and quiet zones');
-$assert(str_contains($barcode,'Show barcode SHOW-1'),'barcode accessible label');
-$reject(fn()=>projects_order_barcode_svg("\n"),'non-printable barcode rejected');
+if (is_file(APP_ROOT.'/vendor/autoload.php')) {
+    $assert(str_contains($barcode,'<svg') && str_contains($barcode,'<rect'),'PDF417 show label renders');
+    $assert(str_contains($barcode,'PDF417 show barcode SHOW-1'),'barcode accessible label');
+} else {
+    $assert($barcode==='','missing PDF417 dependency safely returns no SVG');
+}
+$assert(projects_order_barcode_svg('')==='','blank barcode does not render');
 $recipes = [1=>[['asset_type_id'=>3,'quantity'=>2,'name'=>'Cable']],2=>[['asset_type_id'=>3,'quantity'=>1,'name'=>'Cable']],3=>[['asset_type_id'=>4,'quantity'=>3,'name'=>'Connector']]];
 $expanded = array_column(projects_order_expand_lines([
     ['asset_type_id'=>1,'required_quantity'=>2,'spare_quantity'=>1],

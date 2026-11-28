@@ -581,16 +581,29 @@
     App.initSearchShortcuts = function () {
         var search = doc.getElementById('app-global-search');
         if (!search) { return; }
+        var form = doc.getElementById('app-nav-search');
+        var toggle = doc.getElementById('app-search-toggle');
+        var close = doc.getElementById('app-search-close');
+        var navbar = search.closest('.app-topbar');
+        function expanded(open, restoreFocus) {
+            form.hidden = !open;
+            navbar.classList.toggle('is-searching', open);
+            toggle.setAttribute('aria-expanded', open ? 'true' : 'false');
+            toggle.setAttribute('aria-label', open ? 'Close search' : 'Open search');
+            if (open) { search.focus(); search.select(); }
+            else if (restoreFocus) { toggle.focus(); }
+        }
+        toggle.addEventListener('click', function () { expanded(form.hidden, true); });
+        close.addEventListener('click', function () { expanded(false, true); });
         doc.addEventListener('keydown', function (event) {
             var target = event.target;
             var editing = target && (target.closest('input, textarea, select, [contenteditable="true"]') || target.isContentEditable);
             if (((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'k') ||
                 (event.key === '/' && !editing && !event.metaKey && !event.ctrlKey && !event.altKey)) {
                 event.preventDefault();
-                search.focus();
-                search.select();
-            } else if (event.key === 'Escape' && target === search) {
-                search.blur();
+                expanded(true, false);
+            } else if (event.key === 'Escape' && !form.hidden) {
+                expanded(false, true);
             }
         });
     };

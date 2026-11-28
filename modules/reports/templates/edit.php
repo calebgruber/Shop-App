@@ -47,8 +47,9 @@ if (is_post()) {
         $error = $ex->getMessage();
     }
 }
+$definition = document_definition($definition);
 $sample = ['show' => 'Example show', 'client' => 'Example client', 'business' => setting('business.name', 'RMS'), 'dates' => 'Show start – show end', 'reference' => 'Preview · sample data', 'barcode' => 'SHOW-EXAMPLE', 'finance' => true, 'currency' => setting('business.currency_symbol', '£'),
-    'rows' => [['category' => 'Lighting - Fixtures - LED', 'name' => 'Example wash light', 'quantity' => 6, 'unit_cost' => 25], ['category' => 'Sound - Speakers', 'name' => 'Example speaker', 'quantity' => 2, 'unit_cost' => 40]]];
+    'rows' => [['category' => 'Lighting - Fixtures - LED', 'name' => 'Example wash light', 'quantity' => 6, 'unit_cost' => 25, 'details' => ['Includes 2 × Power cable']], ['category' => 'Lighting - Fixtures - LED', 'name' => 'Example spot light', 'quantity' => 3, 'unit_cost' => 30], ['category' => 'Sound - Speakers', 'name' => 'Example speaker', 'quantity' => 2, 'unit_cost' => 40]]];
 page(['title' => $id ? 'Edit template' : 'New template', 'pretitle' => 'Reports · Templates', 'back' => url('reports/templates'), 'menu' => 'templates']);
 ?>
 <style><?= file_get_contents(__DIR__ . '/../documents.css') ?></style>
@@ -59,11 +60,31 @@ page(['title' => $id ? 'Edit template' : 'New template', 'pretitle' => 'Reports 
     <label class="form-label" for="template-name">Template name</label><input class="form-control mb-3" id="template-name" name="name" value="<?= e($name) ?>" maxlength="190" required>
     <label class="form-label" for="template-kind">Document type</label><select class="form-select mb-3" id="template-kind" name="kind"><?php foreach (document_kinds() as $k => $label): ?><option value="<?= e($k) ?>" <?= $kind === $k ? 'selected' : '' ?>><?= e($label) ?></option><?php endforeach; ?></select>
     <div class="row g-2 mb-3"><div class="col-6"><label class="form-label" for="style-font">Font</label><select class="form-select" id="style-font"><option value="sans-serif">Sans serif</option><option value="serif">Serif</option><option value="monospace">Monospace</option></select></div><div class="col-6"><label class="form-label" for="style-size">Size (pt)</label><input class="form-control" id="style-size" type="number" min="9" max="20"></div><div class="col-6"><label class="form-label" for="style-accent">Accent</label><input class="form-control form-control-color" id="style-accent" type="color"></div><div class="col-6"><label class="form-label" for="style-align">Alignment</label><select class="form-select" id="style-align"><option value="left">Left</option><option value="center">Center</option><option value="right">Right</option></select></div></div>
+    <fieldset class="mb-3"><legend class="h3">Equipment table layout</legend>
+        <p class="small text-secondary">Column widths are percentages and must total 100%. Row height is a minimum; 0 fits content. Dimensions use pixels in preview and PDF.</p>
+        <div class="row g-2">
+        <?php foreach (['Equipment', 'Total quantity', 'Unit cost', 'Line total'] as $i => $label): ?>
+            <div class="col-6"><label class="form-label" for="style-column-<?= $i ?>"><?= e($label) ?> width (%)</label><input class="form-control" id="style-column-<?= $i ?>" type="number" min="5" max="85" step="1" required></div>
+        <?php endforeach; ?>
+        <?php foreach (['cell_padding' => ['Cell padding (px)', 24], 'cell_spacing' => ['Cell spacing (px)', 16], 'row_height' => ['Minimum row height (px)', 100]] as $field => [$label, $max]): ?>
+            <div class="col-6"><label class="form-label" for="style-<?= e($field) ?>"><?= e($label) ?></label><input class="form-control" id="style-<?= e($field) ?>" type="number" min="0" max="<?= $max ?>" step="1" required></div>
+        <?php endforeach; ?>
+        </div><p id="document-width-warning" class="small text-danger mt-2" role="status"></p>
+    </fieldset>
+    <fieldset class="mb-3"><legend class="h3">Rows and header colours</legend>
+        <label class="form-check mb-2"><input class="form-check-input" id="style-alternate_rows" type="checkbox"><span class="form-check-label">Alternate equipment row backgrounds</span></label>
+        <label class="form-check mb-3"><input class="form-check-input" id="style-header_box" type="checkbox"><span class="form-check-label">Boxed document heading</span></label>
+        <div class="row g-2">
+        <?php foreach (['row_background' => 'Row background', 'alternate_background' => 'Alternate row background', 'category_background' => 'Category background', 'category_color' => 'Category text', 'table_header_background' => 'Table header background', 'table_header_color' => 'Table header text', 'header_background' => 'Document heading background', 'header_color' => 'Document heading text'] as $field => $label): ?>
+            <div class="col-6"><label class="form-label" for="style-<?= e($field) ?>"><?= e($label) ?></label><input class="form-control form-control-color" id="style-<?= e($field) ?>" type="color"></div>
+        <?php endforeach; ?>
+        </div>
+    </fieldset>
     <h3>Blocks</h3><p class="small text-secondary">Drag block handles to reorder, or use move buttons. Keep one equipment block. Text tokens: {{show}}, {{client}}, {{business}}, {{dates}}, {{reference}}. HTML is displayed as text.</p>
     <div id="document-blocks"></div><div class="d-flex gap-2 mb-3"><select class="form-select" id="add-block-type" aria-label="New block type"><option value="text">Text</option><option value="heading">Heading</option><option value="details">Show details</option><option value="barcode">Show barcode</option><option value="totals">Totals</option><option value="signature">Signature</option></select><button class="btn" type="button" id="add-block">Add block</button></div>
     <button class="btn btn-primary" type="submit">Save template</button><noscript><p class="text-danger">JavaScript is required for this visual editor. Existing templates remain usable from Documents.</p></noscript>
 </div></div></div><div class="col-lg-7"><div class="document-preview-label">Live preview · example data · final documents use selected show</div><div id="document-live-preview" aria-live="polite"><?= document_render($definition, $sample) ?></div></div></div>
 </form>
-<template id="document-example-barcode"><img src="<?= e(document_barcode_uri('SHOW-EXAMPLE')) ?>" alt="Example show barcode" style="max-width:100%;height:100px"></template>
+<template id="document-example-barcode"><?php if ($barcodeUri = document_barcode_uri('SHOW-EXAMPLE')): ?><img src="<?= e($barcodeUri) ?>" alt="Example PDF417 show barcode" style="max-width:100%;height:100px"><?php endif; ?></template>
 <script nonce="<?= e(csp_nonce()) ?>" type="application/json" id="document-editor-data"><?= json_encode(['definition' => $definition, 'data' => $sample], JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT | JSON_THROW_ON_ERROR) ?></script>
 <script nonce="<?= e(csp_nonce()) ?>"><?= file_get_contents(__DIR__ . '/../editor.js') ?></script>

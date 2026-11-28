@@ -33,7 +33,7 @@ if (is_post()) {
         case 'add':
             $data = [
                 'value'       => str_in('value', 190),
-                'type'        => assets_barcode_format(),
+                'type'        => enum_in('barcode_format', array_keys($types), assets_barcode_format()),
                 'asset_id'    => id_in('asset_id'),
                 'location_id' => id_in('location_id'),
                 'notes'       => str_in('notes', 255) ?: null,
@@ -150,7 +150,7 @@ $filterLink = fn (string $key, string $label, int $n) => '<a href="' . e(url_wit
                 <div class="card-body">
                     <div class="row">
                         <div class="col-md-7"><?= form_input('value', 'Value', '', ['required' => true, 'maxlength' => 190, 'icon' => 'barcode', 'placeholder' => 'Scan or type…']) ?></div>
-                        <div class="col-md-5"><?= form_input('barcode_format', 'Universal barcode format', $types[assets_barcode_format()], ['attrs' => ['readonly' => true], 'hint' => 'Configured in organisation settings. Existing barcodes retain their format.']) ?></div>
+                        <div class="col-md-5"><?= form_select('barcode_format', 'Barcode type', $types, assets_barcode_format(), ['hint' => 'Defaults to the organisation barcode format. Existing labels retain their format.']) ?></div>
                         <div class="col-md-6"><?= form_select('asset_id', 'Asset', $preAsset, null, ['empty' => '— None —', 'remote' => assets_remote_url(), 'placeholder' => 'Search assets…']) ?></div>
                         <div class="col-md-6"><?= form_select('location_id', 'or Location', assets_location_options(), null, ['empty' => '— None —']) ?></div>
                         <div class="col-12"><?= form_input('notes', 'Notes', '', ['maxlength' => 255, 'wrap_class' => 'mb-0', 'hint' => 'Leave asset and location empty to pre-register spare labels.']) ?></div>

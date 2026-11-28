@@ -31,9 +31,9 @@ CREATE TABLE roles(id INTEGER PRIMARY KEY,name TEXT,permissions TEXT,color TEXT)
 CREATE TABLE users(id INTEGER PRIMARY KEY,role_id INTEGER,is_active INTEGER,deleted_at TEXT,password_hash TEXT);
 INSERT INTO roles VALUES(1,'Tester','[\"*\"]','#066fd1');
 INSERT INTO users VALUES(1,1,1,NULL,'fixture');
-CREATE TABLE projects(id INTEGER PRIMARY KEY,name TEXT,client_id INTEGER,start_at TEXT,end_at TEXT,deleted_at TEXT);
+CREATE TABLE projects(id INTEGER PRIMARY KEY,name TEXT,client_id INTEGER,start_at TEXT,end_at TEXT,deleted_at TEXT,archived INTEGER DEFAULT 0);
 CREATE TABLE clients(id INTEGER PRIMARY KEY,name TEXT);
-INSERT INTO projects VALUES(1,'Live show',1,'2026-01-01','2026-01-03',NULL);
+INSERT INTO projects(id,name,client_id,start_at,end_at,deleted_at) VALUES(1,'Live show',1,'2026-01-01','2026-01-03',NULL);
 INSERT INTO clients VALUES(1,'Example client');
 CREATE TABLE asset_categories(id INTEGER PRIMARY KEY,name TEXT,parent_id INTEGER);
 INSERT INTO asset_categories VALUES(1,'Lighting',NULL),(2,'Fixtures',1),(3,'LED',2);
@@ -51,6 +51,50 @@ CREATE TABLE project_order_revisions(id INTEGER PRIMARY KEY,project_id INTEGER,r
 CREATE TABLE project_asset_operations(id INTEGER PRIMARY KEY,project_id INTEGER,asset_id INTEGER,operation TEXT,quantity INTEGER,receipt_json TEXT,created_at TEXT);
 CREATE TABLE document_templates(id INTEGER PRIMARY KEY,name TEXT,kind TEXT,definition_json TEXT,version INTEGER);");
 $_SESSION = ['user_id' => 1, 'pw_fingerprint' => password_fingerprint('fixture')];
+if (in_array('--operations-only', $argv, true) || in_array('--operations-manage-only', $argv, true)) {
+    $permission = in_array('--operations-manage-only', $argv, true) ? 'operations.manage' : 'operations.view';
+    DB::update('roles', ['permissions' => json_encode(['reports.view', 'reports.export', $permission])], ['id' => 1]);
+    foreach (['prep', 'pick', 'dispatch', 'return', 'qc'] as $i => $operation) {
+        DB::insert('project_asset_operations', ['id' => $i + 1, 'project_id' => 1, 'asset_id' => 1, 'operation' => $operation, 'quantity' => 1, 'receipt_json' => json_encode(['product' => 'Recorded equipment', 'unit_cost' => 17])]);
+        $receipt = document_data(1, $operation . '-receipt', 0, $i + 1);
+        doc_check($permission . ' receipt without legacy project permissions ' . $operation, $receipt['rows'][0]['quantity'] === 1 && $receipt['rows'][0]['unit_cost'] === null);
+        $_SERVER['REQUEST_METHOD'] = 'GET';
+        $_GET = ['template' => 'builtin:' . $operation . '-receipt'];
+        ob_start();
+        require __DIR__ . '/documents/index.php';
+        $routeHtml = ob_get_clean();
+        doc_check('document route allows operations-only ' . $operation, str_contains($routeHtml, 'Preview document'));
+    }
+    foreach (['shop-order', 'pull-sheet', 'invoice', 'rental-receipt'] as $kind) {
+        try {
+            document_data(1, $kind);
+            doc_check('operations-only cannot read non-receipt ' . $kind, false);
+        } catch (HttpException $ex) {
+            doc_check('operations-only cannot read non-receipt ' . $kind, $ex->status === 403);
+        }
+    }
+    exit($fail ? 1 : 0);
+}
+if (in_array('--receipt-denied', $argv, true)) {
+    DB::update('roles', ['permissions' => json_encode(['reports.view', 'reports.export', 'projects.view', 'projects.assets'])], ['id' => 1]);
+    foreach (['prep', 'pick', 'dispatch', 'return', 'qc'] as $operation) {
+        try {
+            document_data(1, $operation . '-receipt');
+            doc_check('legacy permissions cannot bypass operations gate ' . $operation, false);
+        } catch (HttpException $ex) {
+            doc_check('legacy permissions cannot bypass operations gate ' . $operation, $ex->status === 403);
+        }
+        $_SERVER['REQUEST_METHOD'] = 'GET';
+        $_GET = ['template' => 'builtin:' . $operation . '-receipt'];
+        try {
+            require __DIR__ . '/documents/index.php';
+            doc_check('document route enforces operations gate ' . $operation, false);
+        } catch (HttpException $ex) {
+            doc_check('document route enforces operations gate ' . $operation, $ex->status === 403);
+        }
+    }
+    exit($fail ? 1 : 0);
+}
 if (in_array('--editor-html', $argv, true)) {
     $_SERVER['REQUEST_METHOD'] = 'GET';
     echo '<!doctype html><html><head><meta charset="utf-8"></head><body>';
@@ -97,6 +141,24 @@ foreach (document_kinds() as $kind => $label) {
     doc_check('built-in ' . $kind, document_definition(document_defaults($kind)) === document_defaults($kind));
     doc_check('runtime template ' . $kind, document_template('builtin:' . $kind)['name'] === $label);
 }
+$legacy = document_defaults('pull-sheet');
+$legacy['styles'] = ['font' => 'sans-serif', 'size' => 12, 'accent' => '#aabbcc', 'align' => 'left'];
+$normalizedLegacy = document_definition($legacy);
+doc_check('legacy defaults remain unboxed and unstriped', !$normalizedLegacy['styles']['header_box'] && !$normalizedLegacy['styles']['alternate_rows']);
+doc_check('legacy accent supplies heading and category colours', $normalizedLegacy['styles']['header_color'] === '#aabbcc' && $normalizedLegacy['styles']['category_color'] === '#aabbcc');
+foreach (document_kinds() as $kind => $label) {
+    doc_check('modern boxed builtin ' . $kind, document_defaults($kind)['styles']['header_box'] && document_defaults($kind)['styles']['alternate_rows']);
+}
+foreach (['cell_padding' => -1, 'cell_spacing' => 17, 'row_height' => 101, 'alternate_rows' => 'false', 'header_box' => 1, 'header_color' => 'red;position:fixed', 'column_widths' => [60, 20, 20, 20]] as $field => $value) {
+    $invalid = document_defaults('pull-sheet');
+    $invalid['styles'][$field] = $value;
+    try {
+        document_definition($invalid);
+        doc_check('reject unsafe layout ' . $field, false);
+    } catch (InvalidArgumentException) {
+        doc_check('reject unsafe layout ' . $field, true);
+    }
+}
 $invalid = document_defaults('pull-sheet');
 $invalid['styles']['font'] = 'sans-serif; background:url(javascript:x)';
 try {
@@ -127,6 +189,10 @@ doc_check('document barcode is exact reserved show scan code', $data['barcode'] 
 $uri = document_barcode_uri($data['barcode']);
 $svg = base64_decode(substr($uri, strlen('data:image/svg+xml;base64,')));
 doc_check('embedded barcode is trusted machine-readable SVG', str_contains($svg, '<rect') && str_contains($svg, 'SHOW-1') && !str_contains($svg, '<script'));
+doc_check('all barcodes explicitly PDF417', str_contains($svg, 'PDF417 show barcode'));
+$hostileSvg = ShowBarcode::svg('"><script>alert(1)</script>');
+doc_check('barcode labels escape hostile text', $hostileSvg !== '' && !str_contains($hostileSvg, '<script>') && str_contains($hostileSvg, '&lt;script&gt;'));
+doc_check('invalid or missing code never generates fallback symbology', ShowBarcode::svg('') === '' && ShowBarcode::svg("SHOW-\n1") === '' && ShowBarcode::svg(str_repeat('x', 191)) === '');
 doc_check('existing allocation fallback quantity', $data['rows'][0]['quantity'] === 2);
 doc_check('show-period allocation unit cost', $data['rows'][0]['unit_cost'] === 30.0);
 DB::insert('project_order_lines', ['project_id' => 1, 'asset_type_id' => 1, 'required_quantity' => 4, 'spare_quantity' => 2, 'rental_price' => 25]);
@@ -140,6 +206,17 @@ DB::insert('project_order_lines', ['project_id' => 1, 'asset_type_id' => 1, 'req
 $definition = document_defaults('shop-order');
 $definition['blocks'][] = ['type' => 'text', 'text' => '<script>alert(1)</script> {{show}} <?php exit; ?>'];
 $html = document_render($definition, $data);
+doc_check('built-in heading is boxed', str_contains($html, 'border-radius:8px;padding:16px 20px'));
+doc_check('equipment columns carry exact defaults', str_contains($html, '<col style="width:50%">') && str_contains($html, '<col style="width:14%">'));
+$styled = $definition;
+$styled['styles'] = array_replace($styled['styles'], ['column_widths' => [55, 15, 15, 15], 'cell_padding' => 11, 'cell_spacing' => 3, 'row_height' => 44, 'row_background' => '#ffeecc', 'alternate_background' => '#cceeff', 'category_color' => '#123456', 'table_header_background' => '#654321']);
+$styleData = $data;
+$styleData['rows'][] = $styleData['rows'][0];
+$styledHtml = document_render($styled, $styleData);
+doc_check('custom layout applies exact padding spacing height widths', str_contains($styledHtml, 'padding:11px;height:44px') && str_contains($styledHtml, 'border-collapse:separate;border-spacing:3px') && str_contains($styledHtml, '<col style="width:55%">'));
+doc_check('alternating item colours skip category rows', str_contains($styledHtml, 'background:#ffeecc') && str_contains($styledHtml, 'background:#cceeff'));
+$styled['styles']['alternate_rows'] = false;
+doc_check('stripe toggle disables alternate colour', !str_contains(document_render($styled, $styleData), 'background:#cceeff'));
 doc_check('template text escaped not executed', str_contains($html, '&lt;script&gt;') && !str_contains($html, '<script>'));
 doc_check('show token resolves', str_contains($html, 'Live show'));
 doc_check('no external spare/required data', !str_contains($html, 'spare_quantity') && !str_contains($html, 'required_quantity'));
@@ -158,6 +235,11 @@ $data = document_data(1, 'prep-receipt', 0, 20);
 doc_check('operation receipt snapshot', $data['rows'][0]['name'] === 'Prepared original' && $data['rows'][0]['unit_cost'] === 17.0 && $data['rows'][0]['quantity'] === 2);
 DB::insert('project_asset_operations', ['id' => 21, 'project_id' => 1, 'asset_id' => 1, 'operation' => 'prep', 'quantity' => 1, 'receipt_json' => json_encode(['product' => 'Originally uncategorised', 'unit_cost' => 17, 'category_name' => null])]);
 doc_check('receipt null category never falls back to current hierarchy', document_data(1, 'prep-receipt', 0, 21)['rows'][0]['category'] === 'Uncategorised');
+foreach (['dispatch', 'qc'] as $i => $operation) {
+    $id = 30 + $i;
+    DB::insert('project_asset_operations', ['id' => $id, 'project_id' => 1, 'asset_id' => 1, 'operation' => $operation, 'quantity' => 1, 'receipt_json' => json_encode(['product' => ucfirst($operation) . ' original', 'unit_cost' => 7])]);
+    doc_check($operation . ' receipt snapshot', document_data(1, $operation . '-receipt', 0, $id)['rows'][0]['name'] === ucfirst($operation) . ' original');
+}
 try {
     document_data(1, 'pick-receipt', 0, 20);
     doc_check('operation must match document kind', false);
@@ -180,6 +262,26 @@ if (document_pdf_available()) {
         $drawings += preg_match_all('/[-\d.]+ [-\d.]+ [-\d.]+ [-\d.]+ re\s+f/', $decoded === false ? $stream : $decoded);
     }
     doc_check('PDF contains actual barcode vector bars', $drawings > 20);
+    $customPdf = document_pdf_bytes($styled, $styleData);
+    doc_check('custom layout produces real PDF', str_starts_with($customPdf, '%PDF-') && strlen($customPdf) > 1000);
+    $drawingCommands = '';
+    preg_match_all('/stream\r?\n(.*?)\r?\nendstream/s', $customPdf, $streams);
+    foreach ($streams[1] as $stream) {
+        $decoded = @gzuncompress($stream);
+        $drawingCommands .= $decoded === false ? $stream : $decoded;
+    }
+    doc_check('PDF draws selected row and header colours', str_contains($drawingCommands, '1.000 0.933 0.800 rg') && str_contains($drawingCommands, '0.396 0.263 0.129 rg'));
+    doc_check('PDF draws boxed heading background', str_contains($drawingCommands, '0.929 0.957 0.988 rg'));
 }
+$pdo->exec('ALTER TABLE project_orders ADD COLUMN created_at TEXT; ALTER TABLE project_orders ADD COLUMN initial_revision_id INTEGER; ALTER TABLE project_orders ADD COLUMN latest_revision_id INTEGER;');
+try {
+    document_data(1, 'shop-order');
+    doc_check('draft order publication denied', false);
+} catch (HttpException $ex) {
+    doc_check('draft order publication denied', $ex->status === 422);
+}
+DB::update('project_orders', ['created_at' => '2026-01-01', 'initial_revision_id' => 10, 'latest_revision_id' => 11], ['project_id' => 1]);
+doc_check('default document uses latest explicitly created revision', document_data(1, 'shop-order')['show'] === 'Original empty dates');
+doc_check('initial revision remains independently printable', document_data(1, 'shop-order', 10)['show'] === 'Original show');
 echo "$checks checks, $fail failures\n";
 exit($fail ? 1 : 0);

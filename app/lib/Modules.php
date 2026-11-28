@@ -32,7 +32,7 @@ function module(string $key): ?array
 /** Modules the current user may open (enabled + permission). */
 function visible_modules(): array
 {
-    return array_filter(modules(), fn ($m) => $m['enabled'] && can($m['permission']));
+    return array_filter(modules(), fn ($m) => $m['enabled'] && empty($m['hidden']) && can($m['permission']));
 }
 
 /** Menu entries of a module the current user may see. */
