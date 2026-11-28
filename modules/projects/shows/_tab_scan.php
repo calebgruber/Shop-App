@@ -17,7 +17,13 @@ $canExportReceipts = can('reports.view') && can('reports.export');
         <label class="form-check mb-0"><input id="scanAudio" type="checkbox" class="form-check-input" checked><span class="form-check-label">Audio feedback</span></label>
     </div>
     <p class="text-secondary">Show labels use PDF417. Scan another show label to switch shows. USB/Bluetooth scanners enter a barcode and press Enter. Manual tag, serial or barcode lookup uses the same checks. Lifecycle: prep → pick → dispatch → return → QC. Return releases stock; QC records a post-return check. All operation receipts are immutable.</p>
-    <?php if (empty($orderHeader['created_at'])): ?><div class="alert alert-warning">This show has only a draft. Create its initial product order before processing stock.</div><?php endif; ?>
+    <?php if (empty($orderHeader['created_at'])): ?>
+        <?php if ((int)$orderHeader['version'] === 0 && DB::value('SELECT 1 FROM project_assets WHERE project_id=? LIMIT 1',[$pid])): ?>
+            <div class="alert alert-warning">Legacy show: operations can advance existing allocations only; preparation cannot exceed the quantity already allocated. New stock requires an initial product order on a separate show.</div>
+        <?php else: ?>
+            <div class="alert alert-warning">This show has only a draft. Create its initial product order before processing stock.</div>
+        <?php endif; ?>
+    <?php endif; ?>
     <?php if (can('operations.manage')): ?>
     <form id="showScanForm" class="row g-2 align-items-end">
         <div class="col-md-2"><label for="scanOperation" class="form-label">Operation</label><select id="scanOperation" class="form-select"><?php foreach (['prep'=>'Prepare','pick'=>'Pick','dispatch'=>'Dispatch','return'=>'Return','qc'=>'QC pass'] as $key=>$label): ?><option value="<?= e($key) ?>" <?= $scanOperation===$key ? 'selected' : '' ?>><?= e($label) ?></option><?php endforeach; ?></select></div>

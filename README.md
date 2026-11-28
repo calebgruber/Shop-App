@@ -79,7 +79,8 @@ own sub-menu, and pages inside a module use tabs.
    its legacy hire calculation. Retain the original show for finance and receipts and duplicate it for a new product
    order. Removing an unprepared legacy allocation releases its reservation and may reduce historical hire charges;
    it is not a migration. Prices, discounts and historical receipts are not automatically converted; the Finance tab
-   shows read-only allocation pricing.
+   shows read-only allocation pricing. Operations can still prep, pick, dispatch and return already allocated legacy
+   stock, but cannot add stock or prepare beyond its existing allocated quantity.
    Shows use a free-text **Production Electrician** instead of a client selector; rename this field in
    **Admin › Settings › Business** to match your company. Existing show client names are migrated into this field.
    The location field has a create button that opens a modal and selects the new location without leaving the form.

@@ -47,7 +47,7 @@ $importShows = $canOrder && can('projects.view') ? DB::all(
         <button class="btn btn-sm" type="button" id="orderAddPackage" <?= $legacyBlock ? 'disabled' : '' ?>>Add package contents</button>
     </div>
     <?php endif; ?>
-    <p class="text-secondary small mb-0 mt-2">Edits autosave only the draft. Explicitly create the initial order before any revision or stock operation. Only the manual revision button captures a new immutable snapshot of the current draft; initial and historical snapshots never change. Availability is advisory until physical preparation. Return releases stock; QC records a post-return check. Rental is the unit price for the entire show period. Accessories multiply required/spare quantities; packages add declared contents × count.</p>
+    <p class="text-secondary small mb-0 mt-2">Edits autosave only the draft. Explicitly create the initial order before revisions or processing new stock. Version-zero legacy shows may process existing allocations without increasing them. Only the manual revision button captures a new immutable snapshot of the current draft; initial and historical snapshots never change. Availability is advisory until physical preparation. Return releases stock; QC records a post-return check. Rental is the unit price for the entire show period. Accessories multiply required/spare quantities; packages add declared contents × count.</p>
 </div>
 <div class="table-responsive">
     <table class="table table-vcenter" id="productOrder"><thead><tr><th>Include</th><th>Product / description</th><th>Shop total</th><th>Available</th><th>Required</th><th>Spare</th><th>Total</th><?php if ($canPrice): ?><th>Unit rental</th><th>Line rental</th><?php endif; ?><th>Notes</th></tr></thead><tbody></tbody></table>

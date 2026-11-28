@@ -118,6 +118,40 @@ try {
     $assert(empty(projects_order_header($draftPid)['created_at']),'autosaved draft is not an initial order');
     $draftAsset = DB::insert('assets',['asset_type_id'=>$draftType,'tag'=>'DRAFT-REGRESSION-'.bin2hex(random_bytes(8)),'quantity'=>5]);
     $assets[] = $draftAsset;
+    $legacyFlow = DB::insert('projects',['name'=>'Legacy scan flow '.bin2hex(random_bytes(4))]);
+    $newShow = DB::insert('projects',['name'=>'Fresh scan gate '.bin2hex(random_bytes(4))]);
+    $draftOnly = DB::insert('projects',['name'=>'Draft scan gate '.bin2hex(random_bytes(4))]);
+    $projects[] = $legacyFlow; $projects[] = $newShow; $projects[] = $draftOnly;
+    $legacyStock = DB::insert('assets',['asset_type_id'=>$draftType,'tag'=>'LEGACY-FLOW-'.bin2hex(random_bytes(8)),'quantity'=>2]);
+    $unallocatedStock = DB::insert('assets',['asset_type_id'=>$draftType,'tag'=>'UNALLOCATED-'.bin2hex(random_bytes(8)),'quantity'=>2]);
+    $assets[] = $legacyStock; $assets[] = $unallocatedStock;
+    projects_order_header($legacyFlow,true); projects_order_header($newShow,true);
+    DB::insert('project_assets',['project_id'=>$legacyFlow,'asset_id'=>$legacyStock,'quantity'=>2,'custom_price'=>23,'discount_pct'=>10]);
+    DB::insert('project_order_lines',['project_id'=>$legacyFlow,'asset_type_id'=>$draftType,'required_quantity'=>0,'rental_price'=>1]);
+    DB::insert('project_order_lines',['project_id'=>$newShow,'asset_type_id'=>$draftType,'required_quantity'=>2,'rental_price'=>1]);
+    $assert($save($draftOnly,'order_save',0,$draftLines)['version']===1,'draft-only show initialized without a snapshot');
+    DB::insert('project_assets',['project_id'=>$draftOnly,'asset_id'=>$unallocatedStock,'quantity'=>1]);
+    $legacyHire = project_finance(projects_load($legacyFlow))['hire'];
+    $reject(fn()=>$scan($newShow,$unallocatedStock,'prep',1),'new version-zero show still requires initial order');
+    $reject(fn()=>$scan($legacyFlow,$unallocatedStock,'prep',1),'legacy scan cannot add unallocated stock even with an order line');
+    $reject(fn()=>$scan($draftOnly,$unallocatedStock,'prep',1),'non-legacy draft still requires initial order even with an allocation');
+    DB::update('assets',['archived'=>1],['id'=>$legacyStock]);
+    $reject(fn()=>$scan($legacyFlow,$legacyStock,'prep',1),'legacy scan still rejects archived stock');
+    DB::update('assets',['archived'=>0],['id'=>$legacyStock]);
+    $key = bin2hex(random_bytes(16));
+    $_POST = ['barcode'=>DB::value('SELECT tag FROM assets WHERE id=?',[$legacyStock]),'operation'=>'prep','quantity'=>'1','request_key'=>$key];
+    $first = projects_order_scan(projects_load($legacyFlow));
+    $retry = projects_order_scan(projects_load($legacyFlow));
+    $assert($first['operation_id']===$retry['operation_id'] && $retry['level']==='warning','legacy scan retry remains idempotent');
+    $assert((float)$first['receipt']['unit_cost']===20.7,'legacy receipt uses allocation price and discount, not draft price');
+    $reject(fn()=>$scan($legacyFlow,$legacyStock,'prep',2),'legacy preparation cannot exceed original allocation');
+    foreach (['pick','dispatch','return'] as $operation) {
+        $assert($scan($legacyFlow,$legacyStock,$operation,1)['level']==='success','legacy '.$operation.' succeeds');
+    }
+    $legacyState = DB::one('SELECT * FROM project_assets WHERE project_id=? AND asset_id=?',[$legacyFlow,$legacyStock]);
+    $assert((int)$legacyState['quantity']===2 && (int)$legacyState['returned_quantity']===1,'legacy workflow preserves reservation quantity and returns stock');
+    $assert((int)projects_order_header($legacyFlow)['version']===0 && project_finance(projects_load($legacyFlow))['hire']===$legacyHire && (float)DB::value('SELECT rental_price FROM project_order_lines WHERE project_id=? AND asset_type_id=?',[$legacyFlow,$draftType])===1.0,'legacy scans do not change finance or draft prices');
+    $assert((int)DB::value('SELECT COUNT(*) FROM project_assets WHERE project_id=?',[$legacyFlow])===1,'legacy scan never creates physical allocations');
     $legacyCode = 'require '.var_export(APP_ROOT.'/app/bootstrap.php',true).';require '.var_export(__DIR__.'/../_lib.php',true).';require '.var_export(__DIR__.'/_order.php',true).';'
         .'$u=DB::one("SELECT id,password_hash FROM users WHERE id=?",['.(int)$user['id'].']);'
         .'$_SESSION=["user_id"=>$u["id"],"pw_fingerprint"=>password_fingerprint($u["password_hash"])];'

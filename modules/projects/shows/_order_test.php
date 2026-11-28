@@ -48,6 +48,15 @@ $reject(fn()=>projects_order_transition($empty,'return',1),'unpicked return reje
 $reject(fn()=>projects_order_transition($empty,'pick',1),'unprepared pick rejected');
 $reject(fn()=>projects_order_transition($empty,'prep',0),'zero operation rejected');
 $reject(fn()=>projects_order_transition($empty,'delete',1),'unknown operation rejected');
+$legacy = ['quantity'=>2,'prepared_quantity'=>0,'picked_quantity'=>0,'dispatched_quantity'=>0,'returned_quantity'=>0,'qc_quantity'=>0];
+$reject(fn()=>projects_order_legacy_transition(null,'prep',1),'legacy scan cannot add an allocation');
+$reject(fn()=>projects_order_legacy_transition($legacy,'prep',3),'legacy preparation cannot exceed allocation');
+$legacy = projects_order_legacy_transition($legacy,'prep',2);
+$reject(fn()=>projects_order_legacy_transition($legacy,'prep',1),'legacy allocation cannot grow on repeated prep');
+$legacy = projects_order_legacy_transition($legacy,'pick',2);
+$legacy = projects_order_legacy_transition($legacy,'dispatch',2);
+$legacy = projects_order_transition($legacy,'return',2);
+$assert($legacy['quantity']===2 && $legacy['returned_quantity']===2,'legacy allocation can advance through return without growing');
 $serial = $empty;
 foreach (['prep','pick','dispatch','return','qc'] as $operation) {
     $serial = projects_order_transition($serial,$operation,1);

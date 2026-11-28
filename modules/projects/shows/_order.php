@@ -339,6 +339,19 @@ function projects_order_transition(array $line, string $operation, int $quantity
     return ['quantity' => max((int) $line['quantity'], $prepared), 'prepared_quantity' => $prepared, 'picked_quantity' => $picked, 'dispatched_quantity'=>$dispatched,'returned_quantity' => $returned,'qc_quantity'=>$qc];
 }
 
+/** Legacy scans can only advance an existing allocation, never increase its reservation. */
+function projects_order_legacy_transition(?array $line, string $operation, int $quantity): array
+{
+    if (!$line) {
+        throw new InvalidArgumentException('Create the initial order before processing unallocated stock.');
+    }
+    $state = projects_order_transition($line, $operation, $quantity);
+    if ($state['prepared_quantity'] > (int)$line['quantity']) {
+        throw new InvalidArgumentException('Legacy preparation cannot exceed the existing allocated quantity.');
+    }
+    return $state;
+}
+
 function projects_order_scan(array $project): array
 {
     $pid = (int) $project['id'];
@@ -372,7 +385,8 @@ function projects_order_scan(array $project): array
             throw new InvalidArgumentException('This project no longer uses assets.');
         }
         $header = DB::one('SELECT * FROM project_orders WHERE project_id=? FOR UPDATE', [$pid]);
-        if (empty($header['created_at']) && !in_array($operation,['return','qc'],true)) {
+        $legacy = empty($header['created_at']) && (int)($header['version'] ?? 0) === 0;
+        if (empty($header['created_at']) && !$legacy && !in_array($operation,['return','qc'],true)) {
             throw new InvalidArgumentException('Create the initial order before processing stock.');
         }
         $previous = DB::one('SELECT * FROM project_asset_operations WHERE project_id=? AND request_key=?', [$pid, $key]);
@@ -394,11 +408,14 @@ function projects_order_scan(array $project): array
         $asset = DB::one('SELECT a.*,t.name,t.tracking_mode,t.category_id,COALESCE(a.day_rate,t.day_rate) AS eff_day_rate,COALESCE(a.week_rate,t.week_rate) AS eff_week_rate FROM assets a JOIN asset_types t ON t.id=a.asset_type_id WHERE a.id=? FOR UPDATE', [$hits[0]['id']]);
         $line = DB::one('SELECT * FROM project_assets WHERE project_id=? AND asset_id=? FOR UPDATE', [$pid,$asset['id']]);
         $orderLine = DB::one('SELECT * FROM project_order_lines WHERE project_id=? AND asset_type_id=?', [$pid,$asset['asset_type_id']]);
-        if (!$line && ($operation !== 'prep' || !$orderLine)) {
+        if ($legacy && !in_array($operation,['return','qc'],true)) {
+            $state = projects_order_legacy_transition($line, $operation, $quantity);
+        } elseif (!$line && ($operation !== 'prep' || !$orderLine)) {
             throw new InvalidArgumentException('Item is not allocated to this show. Add its product to the order, then prepare it.');
+        } else {
+            $state = projects_order_transition($line ?: ['quantity'=>0,'prepared_quantity'=>0,'picked_quantity'=>0,'returned_quantity'=>0], $operation, $quantity);
         }
         $line = $line ?: ['quantity'=>0,'prepared_quantity'=>0,'picked_quantity'=>0,'returned_quantity'=>0];
-        $state = projects_order_transition($line, $operation, $quantity);
         if ($asset['tracking_mode'] === 'serial' && ($quantity !== 1 || $state['prepared_quantity'] > 1)) {
             throw new InvalidArgumentException('Serial items can be prepared, picked and returned only once.');
         }
@@ -420,7 +437,7 @@ function projects_order_scan(array $project): array
                     throw new InvalidArgumentException('Insufficient physical stock; this item is allocated to an overlapping show.');
                 }
             }
-            if ($operation === 'prep' && $orderLine) {
+            if ($operation === 'prep' && $orderLine && !$legacy) {
                 $prepared = (int) DB::value('SELECT COALESCE(SUM(pa.prepared_quantity),0) FROM project_assets pa JOIN assets a ON a.id=pa.asset_id WHERE pa.project_id=? AND a.asset_type_id=?', [$pid,$asset['asset_type_id']]);
                 if ($prepared + $quantity > (int) $orderLine['required_quantity'] + (int) $orderLine['spare_quantity']) {
                     throw new InvalidArgumentException('Preparing this quantity would exceed the product order total.');
@@ -432,7 +449,7 @@ function projects_order_scan(array $project): array
         } else {
             DB::insert('project_assets', ['project_id'=>$pid,'asset_id'=>$asset['id']] + $state);
         }
-        $cost = $orderLine['rental_price'] ?? hire_price((float)$asset['eff_day_rate'],(float)$asset['eff_week_rate'],hire_days($project['start_at'],$project['end_at']),$line['custom_price'] ?? null,(float)($line['discount_pct'] ?? 0));
+        $cost = (!$legacy ? ($orderLine['rental_price'] ?? null) : null) ?? hire_price((float)$asset['eff_day_rate'],(float)$asset['eff_week_rate'],hire_days($project['start_at'],$project['end_at']),$line['custom_price'] ?? null,(float)($line['discount_pct'] ?? 0));
         $receipt = ['project_id'=>$pid,'show_name'=>$project['name'],'asset_id'=>(int)$asset['id'],'asset_type_id'=>(int)$asset['asset_type_id'],'tag'=>$asset['tag'],'product'=>$asset['name'],'category_name'=>projects_order_categories()[$asset['category_id']] ?? null,'unit_cost'=>$cost,'operation'=>$operation,'quantity'=>$quantity,'state'=>$state,'actor_id'=>auth_id(),'at'=>date('c')];
         $receipt['contact_name'] = $project['contact_name'] ?? $project['client_name'] ?? null;
         $receipt['components'] = projects_order_components()[$asset['asset_type_id']] ?? [];
