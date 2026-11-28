@@ -4,14 +4,32 @@ require_once __DIR__ . '/../_lib.php';
 
 $project = projects_load(route_id()) ?? abort(404);
 $pid = (int) $project['id'];
+require_once __DIR__ . '/_order.php';
 
 if (is_post()) {
+    if (in_array(input('action'), ['order_save','order_revision','order_scan'], true)) {
+        require __DIR__ . '/_order_actions.php';
+    }
     require __DIR__ . '/_actions.php';
+}
+if (in_array(query('order_api'),['revision','latest'],true)) {
+    require_perm('projects.view');
+    if (query('order_api') === 'latest') {
+        $header = projects_order_header($pid);
+        json_response(projects_order_public_snapshot(projects_order_snapshot($project)) + ['version'=>(int)$header['version']]);
+    }
+    $revision = DB::one('SELECT snapshot_json FROM project_order_revisions WHERE id=? AND project_id=?', [id_in('revision_id', 'get'), $pid]);
+    if (!$revision) {
+        json_response(['error'=>'Revision not found.'], 404);
+    }
+    json_response(projects_order_public_snapshot(json_decode($revision['snapshot_json'], true)));
 }
 
 // Tabs – hidden when the project type does not use the feature.
 $tabs = ['overview' => ['label' => 'Overview', 'icon' => 'layout-dashboard']];
 if ($project['uses_assets']) {
+    $tabs['order'] = ['label' => 'Product order', 'icon' => 'table'];
+    $tabs['scan'] = ['label' => 'Prep / pick / return', 'icon' => 'barcode'];
     $tabs['assets'] = ['label' => 'Assets', 'icon' => 'packages', 'badge' => (string) (int) DB::value('SELECT COUNT(*) FROM project_assets WHERE project_id = ?', [$pid])];
 }
 if ($project['uses_finance'] && can('projects.finance')) {
@@ -31,6 +49,9 @@ $tab = enum_in('tab', array_keys($tabs), 'overview', 'get');
 // Header actions
 $here = url('projects/shows/' . $pid);
 $actions = '';
+if (can('reports.view') && can('reports.export')) {
+    $actions .= btn('Documents',url('reports/documents',['project_id'=>$pid]),'file-export');
+}
 if (can('projects.edit')) {
     $actions .= btn('Edit', url('projects/shows/' . $pid . '/edit'), 'edit', 'btn-primary');
 }

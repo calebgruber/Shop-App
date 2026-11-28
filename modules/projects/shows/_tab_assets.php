@@ -13,7 +13,7 @@ $mass = 0.0;
 foreach ($lines as $l) {
     $groups[$l['category_name'] ?? 'Uncategorised'][] = $l;
     $total += $l['line_price'];
-    $mass += (float) $l['eff_mass_kg'];
+    $mass += (float) $l['eff_mass_kg'] * (int)$l['quantity'];
 }
 // clash / maintenance warnings per line
 $warn = [];
@@ -117,6 +117,7 @@ $days = hire_days($project['start_at'], $project['end_at']);
                                     <a href="<?= e(url('assets/items/' . $l['asset_id'])) ?>" class="fw-medium text-reset"><?= e($l['tag']) ?></a>
                                     <span class="text-secondary ms-1"><?= e($l['type_name']) ?></span>
                                     <?php if ($l['serial']): ?><div class="small text-secondary">S/N <?= e($l['serial']) ?></div><?php endif; ?>
+                                    <div class="small text-secondary">Allocated <?= (int)$l['quantity'] ?> · Prepared <?= (int)$l['prepared_quantity'] ?> · Picked <?= (int)$l['picked_quantity'] ?> · Returned <?= (int)$l['returned_quantity'] ?></div>
                                 </div>
                                 <?php foreach ($warn[$l['id']] ?? [] as [$wi, $wc, $wt, $wu]): ?>
                                     <a href="<?= e($wu) ?>" class="ms-2" style="color:<?= e($wc) ?>" title="<?= e($wt) ?>" data-bs-toggle="tooltip"><?= icon($wi) ?></a>
@@ -192,7 +193,7 @@ $days = hire_days($project['start_at'], $project['end_at']);
             <?php foreach ($groups as $cat => $rows): ?>
                 <tr><th colspan="6"><?= e($cat) ?> (<?= count($rows) ?>)</th></tr>
                 <?php foreach ($rows as $l): ?>
-                    <tr><td>☐</td><td>☐</td><td><?= e($l['tag']) ?></td><td><?= e($l['type_name']) ?></td><td><?= e($l['serial']) ?></td><td><?= e($l['comment']) ?></td></tr>
+                    <tr><td>☐</td><td>☐</td><td><?= e($l['tag']) ?></td><td><?= e($l['type_name']) ?> × <?= (int)$l['quantity'] ?></td><td><?= e($l['serial']) ?></td><td><?= e($l['comment']) ?></td></tr>
                 <?php endforeach; ?>
             <?php endforeach; ?>
             </tbody>

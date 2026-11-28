@@ -33,9 +33,10 @@ return [
         'permission' => 'assets.view',
         'menu'       => [
             ['label' => 'Overview',  'path' => '',         'icon' => 'layout-dashboard'],
-            ['label' => 'Catalogue', 'path' => 'types',    'icon' => 'category'],
-            ['label' => 'Assets',    'path' => 'items',    'icon' => 'box'],
-            ['label' => 'Groups',    'path' => 'groups',   'icon' => 'stack-2'],
+            ['label' => 'Products',  'path' => 'types',    'icon' => 'category'],
+            ['label' => 'Stock',     'path' => 'items',    'icon' => 'box'],
+            ['label' => 'Packages',  'path' => 'groups',   'icon' => 'stack-2'],
+            ['label' => 'Availability', 'path' => 'availability', 'icon' => 'calendar-stats'],
             ['label' => 'Barcodes',  'path' => 'barcodes', 'icon' => 'barcode'],
             ['label' => 'Settings',  'path' => 'settings', 'icon' => 'adjustments', 'permission' => 'assets.settings'],
         ],
@@ -69,6 +70,8 @@ return [
         'menu'       => [
             ['label' => 'Overview', 'path' => '',        'icon' => 'layout-dashboard'],
             ['label' => 'Library',  'path' => 'library', 'icon' => 'books'],
+            ['label' => 'Documents', 'path' => 'documents', 'icon' => 'file-text'],
+            ['label' => 'Templates', 'path' => 'templates', 'icon' => 'layout', 'permission' => 'reports.templates'],
         ],
     ],
     'admin' => [

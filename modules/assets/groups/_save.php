@@ -11,9 +11,9 @@ function asset_group_form_data(?int $id = null): array
     ];
     $errors = [];
     if ($data['name'] === '') {
-        $errors['name'] = 'Give the group a name.';
+        $errors['name'] = 'Give the package a name.';
     } elseif (DB::value('SELECT 1 FROM asset_groups WHERE name = ? AND id <> ?', [$data['name'], (int) $id])) {
-        $errors['name'] = 'A group with this name already exists.';
+        $errors['name'] = 'A package with this name already exists.';
     }
     return [$data, $errors];
 }

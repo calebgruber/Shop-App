@@ -11,7 +11,7 @@ function asset_form_data(?array $existing = null): array
     $typeId = id_in('asset_type_id');
     $type = $typeId ? DB::one('SELECT * FROM asset_types WHERE id = ?', [$typeId]) : null;
     if (!$type) {
-        $errors['asset_type_id'] = 'Choose an asset type.';
+        $errors['asset_type_id'] = 'Choose a product / model.';
     }
 
     $custom = [];
@@ -42,18 +42,46 @@ function asset_form_data(?array $existing = null): array
         'custom_values'       => $custom ? json_encode($custom, JSON_UNESCAPED_UNICODE) : null,
         'linked_asset_id'     => id_in('linked_asset_id'),
         'notes'               => text_in('notes', 5000) ?: null,
+        'quantity'            => ($type['tracking_mode'] ?? 'serial') === 'serial' ? 1 : (isset($_POST['quantity']) ? int_in('quantity') : 1),
     ];
+    if (!$existing && $data['tag'] === '') {
+        $data['tag'] = assets_next_tag();
+    }
+    if ($data['quantity'] === null || $data['quantity'] < 1 || $data['quantity'] > 1000000) {
+        $errors['quantity'] = 'Enter a quantity between 1 and 1,000,000.';
+    }
+    if ($existing && $typeId !== (int) $existing['asset_type_id']) {
+        $errors['asset_type_id'] = 'Stock records cannot move between products. Create new stock to keep allocation history accurate.';
+    }
+    if ($existing && ($type['tracking_mode'] ?? 'serial') !== 'untracked' && $data['quantity'] < (int) $existing['quantity']) {
+        $reserved = (int) DB::value(
+            'SELECT COALESCE(SUM(GREATEST(
+                    GREATEST(pa.prepared_quantity, pa.picked_quantity) - LEAST(pa.returned_quantity, GREATEST(pa.prepared_quantity, pa.picked_quantity)),
+                    CASE WHEN p.deleted_at IS NULL AND COALESCE(ps.assets_released, 0) = 0 AND COALESCE(ps.is_cancelled, 0) = 0
+                              AND (p.end_at >= ? OR p.end_at IS NULL OR p.start_at IS NULL)
+                         THEN GREATEST(pa.quantity - pa.returned_quantity, 0) ELSE 0 END
+                )), 0)
+               FROM project_assets pa JOIN projects p ON p.id = pa.project_id LEFT JOIN project_statuses ps ON ps.id = p.status_id
+              WHERE pa.asset_id = ?',
+            [date('Y-m-d H:i:s'), $existing['id']]
+        );
+        if ($data['quantity'] < $reserved) {
+            $errors['quantity'] = 'Quantity cannot fall below outstanding show reservations (' . $reserved . '). Return or remove allocations first.';
+        }
+    }
     if ($data['tag'] === '') {
         $errors['tag'] = 'Every asset needs a tag.';
     } elseif (DB::value('SELECT 1 FROM assets WHERE tag = ? AND id <> ?', [$data['tag'], (int) ($existing['id'] ?? 0)])) {
         $errors['tag'] = 'That tag is already used by another asset.';
+    } elseif (assets_identifier_collision($data['tag'], (int) ($existing['id'] ?? 0))) {
+        $errors['tag'] = 'That tag is already a barcode or identifier for other stock / a show.';
     }
     if ($data['storage_location_id'] && !DB::value('SELECT 1 FROM locations WHERE id = ?', [$data['storage_location_id']])) {
         $errors['storage_location_id'] = 'Choose a valid location.';
     }
     foreach (['day_rate', 'week_rate', 'value', 'mass_kg'] as $k) {
         if ($data[$k] !== null && ($data[$k] < 0 || $data[$k] > 9999999999)) {
-            $errors[$k] = 'Enter a positive amount or leave blank to use the type default.';
+            $errors[$k] = 'Enter a positive amount or leave blank to use the product default.';
         }
     }
     if ($data['linked_asset_id']) {

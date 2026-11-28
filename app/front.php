@@ -56,6 +56,14 @@ try {
         redirect('login', $next ? ['next' => $next] : []);
     }
 
+    if ($user && Migrate::pending() && !$public && !in_array($route['path'] ?? '', ['admin/system', 'account', 'logout'], true)) {
+        if (can('admin.settings')) {
+            flash('warning', 'Database updates are pending. Back up your database, then run them from System.');
+            redirect('admin/system');
+        }
+        abort(503, 'The application is being updated. Please ask an administrator to run database migrations.');
+    }
+
     if ($user && (int) $user['must_change_password'] === 1 && !in_array($first, ['account', 'logout'], true)) {
         flash('warning', 'Please set a new password before continuing.');
         redirect('account', ['tab' => 'security']);

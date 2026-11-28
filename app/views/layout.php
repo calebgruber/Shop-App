@@ -7,7 +7,8 @@ $route = $GLOBALS['APP_ROUTE'] ?? [];
 $user = auth_user();
 $currentModule = $route['module'] ?? null;
 $mod = $currentModule ? module($currentModule) : null;
-$color = $mod ? $mod['color'] : hex_color((string) setting('appearance.primary', '#066fd1'));
+$moduleColors = (string) setting('appearance.module_colors', '1') === '1';
+$color = $mod && $moduleColors ? $mod['color'] : hex_color((string) setting('appearance.primary', '#066fd1'));
 $title = $PAGE['title'] ?? ($mod['label'] ?? 'Dashboard');
 $business = (string) setting('business.name', 'RMS');
 $theme = in_array($user['theme'] ?? 'auto', ['light', 'dark', 'auto'], true) ? ($user['theme'] ?? 'auto') : 'auto';
@@ -57,31 +58,28 @@ $navStyle = (string) setting('appearance.navbar', 'light');
 
 <div class="page">
     <!-- Top bar: brand + the colour-coded core modules -->
-    <header class="navbar navbar-expand-md d-print-none app-topbar" <?= $navStyle === 'dark' ? 'data-bs-theme="dark"' : '' ?>>
+    <header class="navbar navbar-expand-md d-print-none app-topbar<?= $moduleColors ? '' : ' app-neutral-modules' ?>" <?= $navStyle === 'dark' ? 'data-bs-theme="dark"' : '' ?>>
         <div class="container-xl">
             <button class="navbar-toggler" type="button" data-bs-toggle="collapse" data-bs-target="#navbar-modules" aria-controls="navbar-modules" aria-expanded="false" aria-label="Toggle navigation">
                 <span class="navbar-toggler-icon"></span>
             </button>
             <div class="navbar-brand navbar-brand-autodark d-none-navbar-horizontal pe-0 pe-md-3">
-                <a href="<?= e(url()) ?>" class="d-flex align-items-center text-reset text-decoration-none">
-                    <?= brand_mark('sm', 'me-2') ?>
-                    <span class="fw-bold"><?= e($business) ?></span>
+                <a href="<?= e(url()) ?>" class="d-flex align-items-center text-reset text-decoration-none" aria-label="<?= e($business) ?> home">
+                    <?= brand_mark('sm', brand_logo_path() ? '' : 'me-2') ?>
+                    <?php if (!brand_logo_path()): ?><span class="fw-bold"><?= e($business) ?></span><?php endif; ?>
                 </a>
             </div>
-            <div class="navbar-nav flex-row order-md-last align-items-center">
-                <form action="<?= e(url('search')) ?>" method="get" class="d-none d-lg-block me-3" role="search">
-                    <div class="input-icon">
-                        <span class="input-icon-addon"><?= icon('search') ?></span>
-                        <input type="search" name="q" class="form-control form-control-sm" placeholder="Search or scan barcode…" aria-label="Search" value="<?= e(query('q', '')) ?>">
-                    </div>
-                </form>
+            <div class="navbar-nav flex-row app-nav-actions align-items-center">
+                <?php if (can('admin.access')): ?>
+                    <a href="<?= e(url('admin')) ?>" class="nav-link px-2<?= $currentModule === 'admin' ? ' active' : '' ?>" title="Administration" aria-label="Administration"><?= icon('settings', 'icon') ?></a>
+                <?php endif; ?>
                 <div class="nav-item d-none d-md-flex me-2">
                     <a href="#" class="nav-link px-0" data-theme-toggle title="Toggle dark mode"><?= icon('moon', 'icon') ?></a>
                 </div>
                 <div class="nav-item dropdown">
                     <a href="#" class="nav-link d-flex lh-1 text-reset p-0" data-bs-toggle="dropdown" aria-label="Open user menu">
                         <?= avatar($user) ?>
-                        <div class="d-none d-xl-block ps-2">
+                        <div class="d-none d-xxl-block ps-2">
                             <div><?= e(full_name($user)) ?></div>
                             <div class="mt-1 small text-secondary"><?= e($user['role_name'] ?? 'No role') ?></div>
                         </div>
@@ -97,7 +95,14 @@ $navStyle = (string) setting('appearance.navbar', 'light');
                     </div>
                 </div>
             </div>
-            <div class="collapse navbar-collapse" id="navbar-modules">
+            <form action="<?= e(url('search')) ?>" method="get" class="app-nav-search" role="search">
+                <div class="input-icon">
+                    <span class="input-icon-addon"><?= icon('search') ?></span>
+                    <input type="search" id="app-global-search" name="q" class="form-control" placeholder="Search or scan barcode…" aria-label="Search or scan barcode (Command or Control K)" aria-keyshortcuts="Meta+k Control+k /" value="<?= e(query('q', '')) ?>">
+                    <span class="app-search-shortcut text-secondary small" aria-hidden="true">⌘ / Ctrl K</span>
+                </div>
+            </form>
+            <div class="collapse navbar-collapse app-module-row" id="navbar-modules">
                 <ul class="navbar-nav app-modules">
                     <li class="nav-item <?= $currentModule === null && ($route['parts'][0] ?? 'home') === 'home' ? 'active' : '' ?>">
                         <a class="nav-link" href="<?= e(url()) ?>">
@@ -106,7 +111,8 @@ $navStyle = (string) setting('appearance.navbar', 'light');
                         </a>
                     </li>
                     <?php foreach (visible_modules() as $m): ?>
-                        <li class="nav-item <?= $currentModule === $m['key'] ? 'active' : '' ?>" style="--mc: <?= e($m['color']) ?>">
+                        <?php if ($m['key'] === 'admin') { continue; } ?>
+                        <li class="nav-item <?= $currentModule === $m['key'] ? 'active' : '' ?>" style="--mc: <?= e($moduleColors ? $m['color'] : $color) ?>">
                             <a class="nav-link app-module-link" href="<?= e(url($m['key'])) ?>">
                                 <span class="nav-link-icon app-module-icon"><?= icon($m['icon'], 'icon') ?></span>
                                 <span class="nav-link-title"><?= e($m['label']) ?></span>
@@ -183,7 +189,7 @@ $navStyle = (string) setting('appearance.navbar', 'light');
             <div class="container-xl">
                 <div class="row text-center align-items-center flex-row-reverse">
                     <div class="col-lg-auto ms-lg-auto small text-secondary">
-                        Built with <a href="https://tabler.io" target="_blank" rel="noopener" class="link-secondary">Tabler</a> · v<?= e(APP_VERSION) ?>
+                        <?= e((string) setting('appearance.footer', 'Shop inventory & shows')) ?>
                     </div>
                     <div class="col-12 col-lg-auto mt-3 mt-lg-0 small text-secondary">
                         &copy; <?= date('Y') ?> <?= e($business) ?>

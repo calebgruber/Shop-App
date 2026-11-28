@@ -6,7 +6,7 @@ defined('APP_ROOT') || exit;
     <div class="col-lg-7">
         <form method="post" class="card">
             <?= csrf_field() ?>
-            <div class="card-header"><h3 class="card-title"><?= icon('stack-2', 'me-2') ?>Group details</h3></div>
+            <div class="card-header"><h3 class="card-title"><?= icon('stack-2', 'me-2') ?>Package details</h3></div>
             <div class="card-body">
                 <div class="row">
                     <div class="col-md-8"><?= form_input('name', 'Name', $group['name'] ?? '', ['required' => true, 'maxlength' => 120, 'placeholder' => 'e.g. Rig A, Touring kit, Loaned out']) ?></div>

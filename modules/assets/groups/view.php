@@ -8,6 +8,26 @@ $self = 'assets/groups/' . $gid;
 
 if (is_post()) {
     switch ((string) input('action')) {
+        case 'product_save':
+            require_perm('assets.edit');
+            $productId = id_in('asset_type_id');
+            $quantity = int_in('quantity');
+            if (!$productId || !DB::value('SELECT 1 FROM asset_types WHERE id = ?', [$productId])
+                || $quantity === null || $quantity < 1 || $quantity > 1000000) {
+                flash('danger', 'Choose a product and a quantity between 1 and 1,000,000.');
+                redirect($self);
+            }
+            DB::run('INSERT INTO asset_group_products (group_id, asset_type_id, quantity) VALUES (?, ?, ?) ON DUPLICATE KEY UPDATE quantity = VALUES(quantity)', [$gid, $productId, $quantity]);
+            audit('asset_group.product_save', 'asset_group', $gid, ['asset_type_id' => $productId, 'quantity' => $quantity]);
+            flash('success', 'Package product saved.');
+            redirect($self);
+        case 'product_remove':
+            require_perm('assets.edit');
+            $productId = id_in('asset_type_id') ?? 0;
+            DB::delete('asset_group_products', ['group_id' => $gid, 'asset_type_id' => $productId]);
+            audit('asset_group.product_remove', 'asset_group', $gid, ['asset_type_id' => $productId]);
+            flash('success', 'Package product removed.');
+            redirect($self);
         case 'add':
             require_perm('assets.edit');
             $ids = ids_in('asset_ids');
@@ -48,28 +68,51 @@ if (can('assets.delete')) {
 }
 page([
     'title'    => $group['name'],
-    'pretitle' => 'Asset group',
+    'pretitle' => 'Package',
     'back'     => url('assets/groups'),
     'menu'     => 'groups',
     'actions'  => '<div class="btn-list">' . $actions . '</div>',
 ]);
 
 $assets = DB::all(
-    'SELECT a.id, a.tag, a.serial, a.archived, a.deleted_at, t.id AS type_id, t.name AS type_name, c.name AS cat, c.color, c.icon, l.name AS location, '
+    'SELECT a.id, a.tag, a.serial, a.quantity, a.archived, a.deleted_at, t.id AS type_id, t.name AS type_name, c.name AS cat, c.color, c.icon, l.name AS location, '
         . asset_rate_sql() . ', ' . assets_flag_sql('a.id') . ' AS flag_level, ' . assets_out_now_sql('a.id') . ' AS out_now
        FROM asset_group_items gi JOIN assets a ON a.id = gi.asset_id JOIN asset_types t ON t.id = a.asset_type_id
   LEFT JOIN asset_categories c ON c.id = t.category_id LEFT JOIN locations l ON l.id = a.storage_location_id
       WHERE gi.group_id = ? AND a.deleted_at IS NULL ORDER BY c.sort_order, t.name, a.tag',
     [$gid]
 );
-$value = array_sum(array_column($assets, 'eff_value'));
-$mass = array_sum(array_column($assets, 'eff_mass_kg'));
+$value = array_sum(array_map(fn ($a) => (float) $a['eff_value'] * (int) $a['quantity'], $assets));
+$mass = array_sum(array_map(fn ($a) => (float) $a['eff_mass_kg'] * (int) $a['quantity'], $assets));
 $out = count(array_filter($assets, fn ($a) => $a['out_now']));
 $c = hex_color($group['color'], '#2fb344');
 $canEdit = can('assets.edit');
+$products = DB::all('SELECT t.id, t.name, t.tracking_mode, p.quantity FROM asset_group_products p JOIN asset_types t ON t.id = p.asset_type_id WHERE p.group_id = ? ORDER BY t.name', [$gid]);
 ?>
+<div class="card mb-3">
+    <div class="card-header"><h3 class="card-title">Package product contents</h3></div>
+    <div class="card-body">
+        <p class="text-secondary">Reusable product quantities, separate from the tagged stock below. Packages describe contents; stock and show allocations remain independently managed.</p>
+        <?php if ($canEdit): ?>
+            <form method="post" class="row g-2 align-items-end">
+                <?= csrf_field() ?><input type="hidden" name="action" value="product_save">
+                <div class="col-md-7"><?= form_select('asset_type_id', 'Product / model', assets_type_options(), null, ['required' => true, 'empty' => '— Choose product —']) ?></div>
+                <div class="col-md-3"><?= form_input('quantity', 'Quantity', '1', ['type' => 'number', 'min' => 1, 'max' => 1000000, 'required' => true]) ?></div>
+                <div class="col-md-2 mb-3"><button class="btn btn-primary" type="submit">Add / update</button></div>
+            </form>
+        <?php endif; ?>
+        <?php if (!$products): ?><p class="text-secondary">No product contents yet.</p><?php endif; ?>
+        <?php foreach ($products as $product): ?>
+            <div class="d-flex align-items-center gap-2 border-bottom py-2">
+                <a href="<?= e(url('assets/types/' . $product['id'], ['tab' => 'components'])) ?>"><?= e($product['name']) ?></a>
+                <span class="badge bg-secondary-lt">× <?= (int) $product['quantity'] ?></span>
+                <?php if ($canEdit): ?><span class="ms-auto"><?= post_button(url($self), 'Remove', 'x', 'btn-sm btn-ghost-danger', ['action' => 'product_remove', 'asset_type_id' => $product['id']], 'Remove product?') ?></span><?php endif; ?>
+            </div>
+        <?php endforeach; ?>
+    </div>
+</div>
 <div class="row row-deck row-cards mb-3">
-    <div class="col-sm-6 col-lg-3"><?= stat_card('Assets', count($assets), 'box', $c) ?></div>
+    <div class="col-sm-6 col-lg-3"><?= stat_card('Units in tagged stock', array_sum(array_column($assets, 'quantity')), 'box', $c) ?></div>
     <div class="col-sm-6 col-lg-3"><?= stat_card('Total value', money($value), 'cash', '#2fb344') ?></div>
     <div class="col-sm-6 col-lg-3"><?= stat_card('Total mass', rtrim(rtrim(number_format($mass, 1), '0'), '.') . ' kg', 'weight', '#4299e1') ?></div>
     <div class="col-sm-6 col-lg-3"><?= stat_card('Out now', $out, 'truck-delivery', '#f76707') ?></div>
@@ -79,7 +122,7 @@ $canEdit = can('assets.edit');
     <div class="card-status-top" style="background: <?= e($c) ?>"></div>
     <div class="card-header">
         <div>
-            <h3 class="card-title"><?= icon('stack-2', 'me-2') ?>Assets in this group</h3>
+            <h3 class="card-title"><?= icon('stack-2', 'me-2') ?>Tagged stock in this package</h3>
             <?php if ($group['description']): ?><div class="card-subtitle"><?= e($group['description']) ?></div><?php endif; ?>
         </div>
     </div>
@@ -94,7 +137,7 @@ $canEdit = can('assets.edit');
         </div>
     <?php endif; ?>
     <?php if (!$assets): ?>
-        <div class="card-body"><?= empty_state('This group is empty', 'Search above to add assets, or use bulk actions on the assets list.', 'stack-2') ?></div>
+        <div class="card-body"><?= empty_state('No tagged stock in this package', 'Search above to add stock, or use bulk actions on the stock list.', 'stack-2') ?></div>
     <?php else: ?>
         <div class="table-responsive">
             <table class="table table-vcenter card-table table-hover">

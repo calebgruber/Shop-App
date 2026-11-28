@@ -8,15 +8,20 @@ $type = DB::one('SELECT * FROM asset_types WHERE id = ?', [route_id()]) ?? abort
 page(['title' => 'Edit ' . $type['name'], 'back' => url('assets/types/' . $type['id'])]);
 
 if (is_post()) {
-    [$data, $errors] = asset_type_form_data();
+    $errors = DB::transaction(function () use ($type) {
+        $current = DB::one('SELECT * FROM asset_types WHERE id = ? FOR UPDATE', [$type['id']]) ?? abort(404);
+        [$data, $errors] = asset_type_form_data($current);
+        if (!$errors) {
+            $data['manufacturer_id'] = assets_resolve_manufacturer(str_in('manufacturer_id', 190));
+            DB::update('asset_types', $data, ['id' => $type['id']]);
+            audit('asset_type.update', 'asset_type', (int) $type['id'], ['changed' => assets_changed($data, $current)]);
+        }
+        return $errors;
+    });
     if ($errors) {
         fail_back($errors);
     }
-    $data['manufacturer_id'] = assets_resolve_manufacturer(str_in('manufacturer_id', 190));
-    DB::update('asset_types', $data, ['id' => $type['id']]);
-    $changed = assets_changed($data, $type);
-    audit('asset_type.update', 'asset_type', (int) $type['id'], ['changed' => $changed]);
-    flash('success', 'Asset type saved.');
+    flash('success', 'Product saved.');
     redirect('assets/types/' . $type['id']);
 }
 

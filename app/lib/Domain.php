@@ -78,7 +78,7 @@ function project_asset_lines(array $project): array
             $days,
             $r['custom_price'] !== null ? (float) $r['custom_price'] : null,
             (float) $r['discount_pct']
-        );
+        ) * (int) ($r['quantity'] ?? 1);
     }
     unset($r);
     return $rows;
@@ -90,9 +90,14 @@ function project_asset_lines(array $project): array
  */
 function project_finance(array $project): array
 {
-    $hire = 0.0;
-    foreach (project_asset_lines($project) as $l) {
-        $hire += $l['line_price'];
+    $orderVersion = (int) DB::value('SELECT version FROM project_orders WHERE project_id = ?', [$project['id']]);
+    $hire = $orderVersion > 0
+        ? (float) DB::value('SELECT COALESCE(SUM((required_quantity + spare_quantity) * rental_price), 0) FROM project_order_lines WHERE project_id = ?', [$project['id']])
+        : 0.0;
+    if ($orderVersion === 0) {
+        foreach (project_asset_lines($project) as $l) {
+            $hire += $l['line_price'];
+        }
     }
     $sums = ['received' => 0.0, 'sale' => 0.0, 'subhire' => 0.0, 'staff' => 0.0];
     foreach (DB::all('SELECT type, SUM(amount * quantity) AS total FROM project_payments WHERE project_id = ? GROUP BY type', [$project['id']]) as $r) {
@@ -126,6 +131,7 @@ function asset_clashes(int $assetId, ?string $start, ?string $end, int $excludeP
       LEFT JOIN project_statuses s ON s.id = p.status_id
           WHERE pa.asset_id = :asset AND p.id <> :exclude AND p.deleted_at IS NULL
             AND COALESCE(s.assets_released, 0) = 0
+            AND pa.quantity > pa.returned_quantity
             AND p.start_at <= :end AND p.end_at >= :start',
         ['asset' => $assetId, 'exclude' => $excludeProjectId, 'start' => $start, 'end' => $end]
     );

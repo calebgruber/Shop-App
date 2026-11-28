@@ -484,6 +484,8 @@
         var errBox = form.querySelector('[data-login-error]');
         var subtitle = doc.querySelector('[data-login-subtitle]');
         var hasPasskey = false;
+        var lookupTimer;
+        var lookupVersion = 0;
         var busy = function (btn, on) {
             if (!btn) { return; }
             btn.disabled = on;
@@ -494,9 +496,9 @@
             errBox.textContent = msg || '';
             errBox.classList.toggle('d-none', !msg);
         };
-        var step = function (name) {
+        var step = function (name, automatic) {
             form.setAttribute('data-step', name);
-            idInput.readOnly = name !== 'identify';
+            idInput.readOnly = false;
             pw.required = name === 'password';
             form.querySelectorAll('[data-login-panel]').forEach(function (p) {
                 var on = p.getAttribute('data-login-panel') === name;
@@ -508,35 +510,52 @@
                 subtitle.textContent = name === 'identify' ? 'Enter your username or email to continue.'
                     : name === 'passkey' ? 'Use the passkey saved on this device.' : 'Enter your password to sign in.';
             }
-            if (name === 'password') { setTimeout(function () { pw.focus(); }, 260); }
-            if (name === 'passkey') { setTimeout(function () { form.querySelector('[data-login-passkey]').focus(); }, 260); }
-            if (name === 'identify') { setTimeout(function () { idInput.focus(); idInput.select(); }, 50); }
+            if (!automatic && name === 'password') { setTimeout(function () { pw.focus(); }, 260); }
+            if (!automatic && name === 'passkey') { setTimeout(function () { form.querySelector('[data-login-passkey]').focus(); }, 260); }
+            if (!automatic && name === 'identify') { setTimeout(function () { idInput.focus(); idInput.select(); }, 50); }
         };
         form.classList.add('login-js');
         // after a failed password attempt we come back straight to the password step
         step(form.getAttribute('data-step') === 'password' && idInput.value ? 'password' : 'identify');
         if (form.querySelector('.is-invalid')) { error(form.querySelector('.invalid-feedback').textContent); form.querySelector('.invalid-feedback').remove(); pw.classList.remove('is-invalid'); }
 
-        var lookup = function () {
-            var btn = form.querySelector('[data-login-continue]');
+        var lookup = function (automatic) {
+            var version = ++lookupVersion;
+            var identifier = idInput.value;
+            var status = form.querySelector('[data-login-lookup]');
             if (!idInput.value.trim()) { idInput.reportValidity(); return; }
             error('');
-            busy(btn, true);
-            App.passkey.post(url, { action: 'lookup', identifier: idInput.value }).then(function (j) {
-                busy(btn, false);
+            status.textContent = 'Checking sign-in options…';
+            App.passkey.post(url, { action: 'lookup', identifier: identifier }).then(function (j) {
+                if (version !== lookupVersion || idInput.value !== identifier) { return; }
                 if (j.error) { error(j.error); return; }
                 hasPasskey = !!j.passkey && App.passkey.supported();
-                step(hasPasskey ? 'passkey' : 'password');
-            }).catch(function () { busy(btn, false); step('password'); });
+                step(hasPasskey ? 'passkey' : 'password', automatic);
+            }).catch(function () {
+                if (version === lookupVersion && idInput.value === identifier) { step('password', automatic); }
+            });
         };
+        idInput.addEventListener('input', function () {
+            clearTimeout(lookupTimer);
+            ++lookupVersion;
+            hasPasskey = false;
+            pw.value = '';
+            step('identify', true);
+            error('');
+            form.querySelector('[data-login-lookup]').textContent = 'Sign-in options appear as you type.';
+            var value = idInput.value.trim();
+            if (value.length >= 3 && (value.indexOf('@') < 0 || /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(value))) {
+                lookupTimer = setTimeout(function () { lookup(true); }, 650);
+            }
+        });
 
         form.addEventListener('submit', function (e) {
-            if (form.getAttribute('data-step') === 'identify') { e.preventDefault(); lookup(); return; }
+            if (form.getAttribute('data-step') === 'identify') { e.preventDefault(); clearTimeout(lookupTimer); lookup(false); return; }
             if (form.getAttribute('data-step') === 'passkey') { e.preventDefault(); return; }
             App.loader.show();
         });
         form.querySelector('[data-login-change]').addEventListener('click', function (e) {
-            e.preventDefault(); error(''); hasPasskey = false; pw.value = ''; step('identify');
+            e.preventDefault(); clearTimeout(lookupTimer); ++lookupVersion; error(''); hasPasskey = false; pw.value = ''; step('identify');
         });
         form.querySelector('[data-login-use-password]').addEventListener('click', function (e) { e.preventDefault(); error(''); step('password'); });
         form.querySelector('[data-login-use-passkey]').addEventListener('click', function (e) { e.preventDefault(); error(''); step('passkey'); });
@@ -556,6 +575,23 @@
                 App.loader.show();
                 window.location.href = j.redirect;
             }).catch(function (err) { busy(btn, false); error(App.passkey.message(err)); });
+        });
+    };
+
+    App.initSearchShortcuts = function () {
+        var search = doc.getElementById('app-global-search');
+        if (!search) { return; }
+        doc.addEventListener('keydown', function (event) {
+            var target = event.target;
+            var editing = target && (target.closest('input, textarea, select, [contenteditable="true"]') || target.isContentEditable);
+            if (((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'k') ||
+                (event.key === '/' && !editing && !event.metaKey && !event.ctrlKey && !event.altKey)) {
+                event.preventDefault();
+                search.focus();
+                search.select();
+            } else if (event.key === 'Escape' && target === search) {
+                search.blur();
+            }
         });
     };
 
@@ -607,6 +643,7 @@
         App.initCharts();
         App.initCalendars();
         App.initLogin();
+        App.initSearchShortcuts();
         App.initPasskeyRegister();
         // re-init selects inside modals once they open (correct width)
         doc.querySelectorAll('.modal').forEach(function (m) {

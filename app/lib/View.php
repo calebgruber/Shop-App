@@ -366,10 +366,13 @@ function theme_attrs(): string
 }
 
 /** Absolute path of the uploaded logo, or null when none is set. */
-function brand_logo_path(): ?string
+function brand_logo_path(string $kind = 'logo'): ?string
 {
-    $file = APP_INSTALLED ? (string) setting('appearance.logo_file', '') : '';
-    if (!preg_match('/^logo-[a-f0-9]{16}\.(png|jpg|webp|gif)$/', $file)) {
+    if (!in_array($kind, ['logo', 'background'], true)) {
+        return null;
+    }
+    $file = APP_INSTALLED ? (string) setting('appearance.' . $kind . '_file', '') : '';
+    if (!preg_match('/^' . $kind . '-[a-f0-9]{16}\.(png|jpg|webp|gif)$/', $file)) {
         return null;
     }
     $path = upload_dir() . '/branding/' . $file;

@@ -4,7 +4,7 @@ require_perm('assets.create');
 require_once __DIR__ . '/../_lib.php';
 require __DIR__ . '/_save.php';
 
-page(['title' => 'New asset group', 'back' => url('assets/groups'), 'menu' => 'groups']);
+page(['title' => 'New package', 'back' => url('assets/groups'), 'menu' => 'groups']);
 
 if (is_post()) {
     [$data, $errors] = asset_group_form_data();
@@ -13,7 +13,7 @@ if (is_post()) {
     }
     $id = DB::insert('asset_groups', $data + ['created_by' => auth_id()]);
     audit('asset_group.create', 'asset_group', $id, ['name' => $data['name']]);
-    flash('success', 'Group created – now add some assets.');
+    flash('success', 'Package created – now add products or tagged stock.');
     redirect('assets/groups/' . $id);
 }
 

@@ -1,0 +1,68 @@
+<?php
+defined('APP_ROOT') || exit;
+require_once __DIR__ . '/../_documents.php';
+if (!can('reports.view') || !can('reports.templates')) {
+    abort(403);
+}
+$key = str_in('template', 80, 'get') ?: 'builtin:pull-sheet';
+$t = document_template($key);
+$id = (int) $t['id'];
+$name = $id ? $t['name'] : $t['name'] . ' (custom)';
+$kind = $t['kind'];
+$definition = $t['definition'];
+$error = '';
+if (is_post()) {
+    if (!csrf_valid()) {
+        abort(419);
+    }
+    $name = str_in('name', 190);
+    $kind = str_in('kind', 40);
+    try {
+        if ($name === '' || !isset(document_kinds()[$kind])) {
+            throw new InvalidArgumentException('Enter a name and supported document type.');
+        }
+        $raw = input('definition_json');
+        if (!is_string($raw) || strlen($raw) > 150000) {
+            throw new InvalidArgumentException('Template is too large.');
+        }
+        $definition = document_definition(json_decode($raw, true));
+        $savedId = DB::transaction(function () use ($id, $name, $kind, $definition) {
+            $fields = ['name' => $name, 'kind' => $kind, 'definition_json' => json_encode($definition, JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR)];
+            if ($id) {
+                $current = DB::one('SELECT version FROM document_templates WHERE id=? FOR UPDATE', [$id]) ?? abort(404);
+                if ((int) $current['version'] !== int_in('version')) {
+                    throw new InvalidArgumentException('Someone changed this template. Reload before editing again.');
+                }
+                DB::update('document_templates', $fields + ['version' => (int) $current['version'] + 1], ['id' => $id]);
+                $saved = $id;
+            } else {
+                $saved = DB::insert('document_templates', $fields + ['created_by' => auth_id()]);
+            }
+            audit($id ? 'document.template.update' : 'document.template.create', 'document_template', $saved, ['name' => $name, 'kind' => $kind]);
+            return $saved;
+        });
+        flash('success', 'Template saved.');
+        redirect('reports/templates/edit', ['template' => $savedId]);
+    } catch (InvalidArgumentException $ex) {
+        $error = $ex->getMessage();
+    }
+}
+$sample = ['show' => 'Example show', 'client' => 'Example client', 'business' => setting('business.name', 'RMS'), 'dates' => 'Show start – show end', 'reference' => 'Preview · sample data', 'finance' => true, 'currency' => setting('business.currency_symbol', '£'),
+    'rows' => [['category' => 'Lighting - Fixtures - LED', 'name' => 'Example wash light', 'quantity' => 6, 'unit_cost' => 25], ['category' => 'Sound - Speakers', 'name' => 'Example speaker', 'quantity' => 2, 'unit_cost' => 40]]];
+page(['title' => $id ? 'Edit template' : 'New template', 'pretitle' => 'Reports · Templates', 'back' => url('reports/templates'), 'menu' => 'templates']);
+?>
+<style><?= file_get_contents(__DIR__ . '/../documents.css') ?></style>
+<?php if ($error): ?><div class="alert alert-danger"><?= e($error) ?></div><?php endif; ?>
+<form method="post" id="document-editor">
+<?= csrf_field() ?><input type="hidden" name="version" value="<?= (int) $t['version'] ?>"><input type="hidden" name="definition_json" id="document-definition">
+<div class="row g-3"><div class="col-lg-5"><div class="card"><div class="card-body">
+    <label class="form-label" for="template-name">Template name</label><input class="form-control mb-3" id="template-name" name="name" value="<?= e($name) ?>" maxlength="190" required>
+    <label class="form-label" for="template-kind">Document type</label><select class="form-select mb-3" id="template-kind" name="kind"><?php foreach (document_kinds() as $k => $label): ?><option value="<?= e($k) ?>" <?= $kind === $k ? 'selected' : '' ?>><?= e($label) ?></option><?php endforeach; ?></select>
+    <div class="row g-2 mb-3"><div class="col-6"><label class="form-label" for="style-font">Font</label><select class="form-select" id="style-font"><option value="sans-serif">Sans serif</option><option value="serif">Serif</option><option value="monospace">Monospace</option></select></div><div class="col-6"><label class="form-label" for="style-size">Size (pt)</label><input class="form-control" id="style-size" type="number" min="9" max="20"></div><div class="col-6"><label class="form-label" for="style-accent">Accent</label><input class="form-control form-control-color" id="style-accent" type="color"></div><div class="col-6"><label class="form-label" for="style-align">Alignment</label><select class="form-select" id="style-align"><option value="left">Left</option><option value="center">Center</option><option value="right">Right</option></select></div></div>
+    <h3>Blocks</h3><p class="small text-secondary">Drag block handles to reorder, or use move buttons. Keep one equipment block. Text tokens: {{show}}, {{client}}, {{business}}, {{dates}}, {{reference}}. HTML is displayed as text.</p>
+    <div id="document-blocks"></div><div class="d-flex gap-2 mb-3"><select class="form-select" id="add-block-type" aria-label="New block type"><option value="text">Text</option><option value="heading">Heading</option><option value="details">Show details</option><option value="totals">Totals</option><option value="signature">Signature</option></select><button class="btn" type="button" id="add-block">Add block</button></div>
+    <button class="btn btn-primary" type="submit">Save template</button><noscript><p class="text-danger">JavaScript is required for this visual editor. Existing templates remain usable from Documents.</p></noscript>
+</div></div></div><div class="col-lg-7"><div class="document-preview-label">Live preview · example data · final documents use selected show</div><div id="document-live-preview" aria-live="polite"><?= document_render($definition, $sample) ?></div></div></div>
+</form>
+<script nonce="<?= e(csp_nonce()) ?>" type="application/json" id="document-editor-data"><?= json_encode(['definition' => $definition, 'data' => $sample], JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT | JSON_THROW_ON_ERROR) ?></script>
+<script nonce="<?= e(csp_nonce()) ?>"><?= file_get_contents(__DIR__ . '/../editor.js') ?></script>

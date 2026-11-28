@@ -9,6 +9,9 @@
 !/storage/cache/.htaccess
 !/storage/cache/.gitkeep
 /storage/install.lock
+/storage/documents/*
+!/storage/documents/.htaccess
+!/storage/documents/.gitkeep
 .DS_Store
 /vendor/
 /node_modules/

@@ -1,0 +1,202 @@
+<?php
+defined('APP_ROOT') || exit;
+$orderHeader = projects_order_header($pid);
+$catalog = projects_order_catalog($project);
+$orderSnapshot = projects_order_public_snapshot(projects_order_snapshot($project));
+$revisions = DB::all('SELECT id,revision_number,created_at FROM project_order_revisions WHERE project_id=? ORDER BY revision_number DESC LIMIT 200', [$pid]);
+$canOrder = can('projects.assets');
+$canPrice = can('projects.finance');
+$packages = projects_order_packages();
+?>
+<div class="card-body border-bottom">
+    <div class="row g-2 align-items-end">
+        <div class="col-md-4"><label class="form-label" for="orderSearch">Search products in this category / order</label><input class="form-control" id="orderSearch" type="search" placeholder="Product name or description"></div>
+        <div class="col-md-3"><label class="form-label" for="orderCategory">Category</label><select id="orderCategory" class="form-select"><option value="">All categories</option><?php foreach (array_unique(array_column($catalog,'category_name')) as $category): ?><option value="<?= e($category ?? '') ?>"><?= e($category ?: 'Uncategorised') ?></option><?php endforeach; ?></select></div>
+        <div class="col-md-2"><label class="form-label" for="orderScope">Context</label><select id="orderScope" class="form-select"><option value="all">All products</option><option value="order">On this order</option><option value="available">Available stock</option></select></div>
+        <div class="col-md-3"><span id="orderSaveStatus" role="status" aria-live="polite">Latest revision <?= (int)$orderHeader['version'] ?> · Saved</span></div>
+    </div>
+    <div class="d-flex flex-wrap gap-2 mt-3 align-items-center">
+        <label for="orderRevision">Revision</label>
+        <select id="orderRevision" class="form-select w-auto"><option value="">Track latest</option><?php foreach ($revisions as $revision): ?><option value="<?= (int)$revision['id'] ?>">Revision <?= (int)$revision['revision_number'] ?> · <?= e($revision['created_at']) ?></option><?php endforeach; ?></select>
+        <?php if ($canOrder): ?><button class="btn btn-sm" id="orderFork" type="button" disabled>Create new revision from selected</button><button class="btn btn-sm" id="orderSave" type="button">Save now</button><?php endif; ?>
+        <button class="btn btn-sm" id="orderExport" type="button">Download displayed order JSON</button>
+        <a class="btn btn-sm" href="<?= e(url('projects/shows/'.$pid,['tab'=>'order'])) ?>">Reload latest</a>
+        <strong class="ms-auto" id="orderRentalTotal"></strong>
+    </div>
+    <?php if ($canOrder): ?>
+    <div class="d-flex flex-wrap gap-2 align-items-center mt-2">
+        <button class="btn btn-sm" type="button" id="orderAccessories">Include linked product accessories</button>
+        <select id="orderPackage" class="form-select w-auto" aria-label="Package"><option value="">Choose package…</option><?php foreach($packages as $package): ?><option value="<?= (int)$package['id'] ?>"><?= e($package['name']) ?></option><?php endforeach; ?></select>
+        <input id="orderPackageQuantity" type="number" class="form-control w-auto" min="1" max="100000" step="1" value="1" aria-label="Number of packages">
+        <button class="btn btn-sm" type="button" id="orderAddPackage">Add package contents</button>
+    </div>
+    <?php endif; ?>
+    <p class="text-secondary small mb-0 mt-2">Every save creates an immutable snapshot. Earlier revisions are read-only: track latest or explicitly create a new revision. Availability excludes this show and maintenance-blocked stock, reserves overlapping shows conservatively, and is advisory until physical preparation. Rental is the unit price for the entire show period. Accessory inclusion multiplies recipes by required/spare quantities and preserves extras; package addition adds declared contents × package count. Tagged accessory links are shown for physical selection.</p>
+</div>
+<div class="table-responsive">
+    <table class="table table-vcenter" id="productOrder"><thead><tr><th>Include</th><th>Product / description</th><th>Shop total</th><th>Available</th><th>Required</th><th>Spare</th><th>Total</th><?php if ($canPrice): ?><th>Unit rental</th><th>Line rental</th><?php endif; ?><th>Notes</th></tr></thead><tbody></tbody></table>
+</div>
+<script nonce="<?= e(csp_nonce()) ?>">
+(() => {
+    const catalog = <?= json_encode($catalog, JSON_HEX_TAG|JSON_HEX_AMP|JSON_HEX_APOS|JSON_HEX_QUOT) ?>;
+    const initial = <?= json_encode($orderSnapshot, JSON_HEX_TAG|JSON_HEX_AMP|JSON_HEX_APOS|JSON_HEX_QUOT) ?>;
+    const packages = <?= json_encode($packages, JSON_HEX_TAG|JSON_HEX_AMP|JSON_HEX_APOS|JSON_HEX_QUOT) ?>;
+    const canEdit = <?= $canOrder ? 'true' : 'false' ?>, canPrice = <?= $canPrice ? 'true' : 'false' ?>;
+    const endpoint = <?= json_encode(url('projects/shows/'.$pid), JSON_HEX_TAG) ?>, csrf = <?= json_encode(csrf_token()) ?>;
+    let version = <?= (int)$orderHeader['version'] ?>, draft = initial.lines, latest = structuredClone(draft), timer, dirty = false, busy = false, conflict = false, generation = 0, historical = false, revisionLoading = false, revisionRequest = 0, displayedRevision = '';
+    const status = document.getElementById('orderSaveStatus'), body = document.querySelector('#productOrder tbody'), revision = document.getElementById('orderRevision');
+    const msg = (text, error = false) => { status.textContent = text; status.className = error ? 'text-danger' : 'text-secondary'; };
+    function selectRevision(value) {
+        if(revision.tomselect) revision.tomselect.setValue(value,true); else revision.value=value;
+    }
+    function addRevision(result) {
+        const value=String(result.revision_id), text='Revision '+result.version;
+        if(revision.tomselect) { revision.tomselect.addOption({value,text}); revision.tomselect.refreshOptions(false); }
+        else { const option=document.createElement('option');option.value=value;option.textContent=text;revision.insertBefore(option,revision.options[1]||null); }
+    }
+    function filter() {
+        const q = document.getElementById('orderSearch').value.toLowerCase(), cat = document.getElementById('orderCategory').value, scope = document.getElementById('orderScope').value;
+        body.querySelectorAll('tr').forEach(row => {
+            row.hidden = !row.dataset.search.includes(q) || (cat && row.dataset.category !== cat) || (scope === 'order' && !row.querySelector('[data-field=include]').checked) || (scope === 'available' && row.dataset.untracked !== '1' && Number(row.dataset.available) < 1);
+        });
+    }
+    function collect() {
+        return [...body.querySelectorAll('tr')].filter(r => r.querySelector('[data-field=include]').checked).map(r => {
+            const line = {asset_type_id: Number(r.dataset.id)};
+            r.querySelectorAll('[data-field]').forEach(el => { if (el.dataset.field !== 'include') line[el.dataset.field] = el.value; });
+            return line;
+        });
+    }
+    function totals() {
+        let total = 0;
+        body.querySelectorAll('tr').forEach(r => {
+            const qty = Number(r.querySelector('[data-field=required_quantity]').value) + Number(r.querySelector('[data-field=spare_quantity]').value);
+            r.querySelector('[data-total]').textContent = String(qty);
+            r.querySelector('[data-total]').className = r.dataset.untracked !== '1' && qty > Number(r.dataset.available) ? 'text-warning fw-bold' : '';
+            if (canPrice) {
+                const price = qty * Number(r.querySelector('[data-field=rental_price]').value);
+                r.querySelector('[data-rental]').textContent = price.toFixed(2);
+                if (r.querySelector('[data-field=include]').checked) total += price;
+            }
+        });
+        document.getElementById('orderRentalTotal').textContent = canPrice ? 'Order rental total: ' + total.toFixed(2) : '';
+    }
+    function render(lines) {
+        const selected = new Map(lines.map(l => [Number(l.asset_type_id), l]));
+        body.replaceChildren();
+        const liveProducts = new Map(catalog.map(product=>[Number(product.id),product]));
+        const products = historical ? lines.map(line=>({
+            ...(liveProducts.get(Number(line.asset_type_id)) || {shop_total:0,available:0}),
+            ...line,id:line.asset_type_id,name:line.name,description:line.description,category_name:line.category_name
+        })) : catalog;
+        products.forEach(product => {
+            const line = selected.get(Number(product.id)), row = document.createElement('tr');
+            row.dataset.id = product.id; row.dataset.category = product.category_name || ''; row.dataset.available = product.available;
+            row.dataset.untracked = product.tracking_mode === 'untracked' ? '1' : '0';
+            row.dataset.search = ((line?.name || product.name) + ' ' + (line?.description || product.description || '')).toLowerCase();
+            const cell = text => { const td = document.createElement('td'); td.textContent = text; row.append(td); return td; };
+            const input = (field, value, type='number') => {
+                const td = cell(''), el = document.createElement('input'); el.type = type; el.className = type === 'checkbox' ? 'form-check-input' : 'form-control form-control-sm';
+                el.dataset.field = field; el.disabled = !canEdit || historical; el.setAttribute('aria-label', product.name + ': ' + field.replaceAll('_',' '));
+                if (type === 'checkbox') el.checked = Boolean(line); else { el.value = value; if(type === 'number') { el.min = '0'; el.max = field === 'rental_price' ? '9999999999.99' : '100000'; el.step = field === 'rental_price' ? '0.01' : '1'; el.style.minWidth = '6rem'; } else el.maxLength = 5000; }
+                td.append(el); return el;
+            };
+            input('include', '', 'checkbox');
+            const identity = cell(line?.name || product.name), detail = document.createElement('div'); detail.className = 'text-secondary small'; detail.textContent = (line?.description || product.description || '') + ' · ' + (line?.category_name || product.category_name || 'Uncategorised'); identity.append(detail);
+            const components = line?.components || product.components || [], links = line?.linked_accessories || product.linked_accessories || [];
+            row.dataset.search += ' ' + components.map(c=>c.name).join(' ').toLowerCase() + ' ' + links.map(a=>a.name+' '+a.tag).join(' ').toLowerCase();
+            if(components.length || links.length) {
+                const accessories = document.createElement('div'); accessories.className='small text-secondary'; accessories.textContent = (components.length ? 'Product accessories: ' + components.map(c=>c.quantity+' × '+c.name).join(', ') : '') + (links.length ? ' · Linked stock: '+links.slice(0,12).map(a=>a.tag+' '+a.name).join(', ')+(links.length>12?'…':'') : ''); identity.append(accessories);
+            }
+            cell(String(product.shop_total)); cell(product.tracking_mode === 'untracked' ? 'Untracked' : String(product.available));
+            input('required_quantity', line?.required_quantity || 0); input('spare_quantity', line?.spare_quantity || 0); cell('').dataset.total = '';
+            if(canPrice) {
+                const price = Number(product.default_rental_price || 0);
+                input('rental_price', line?.rental_price ?? price); cell('').dataset.rental = '';
+            }
+            input('notes', line?.notes || '', 'text'); body.append(row);
+        });
+        totals(); filter();
+    }
+    async function post(action, extra={}) {
+        const data = new URLSearchParams({_csrf:csrf,action,version:String(version),...extra});
+        const response = await fetch(endpoint,{method:'POST',body:data,headers:{Accept:'application/json'}});
+        const result = await response.json();
+        if(!response.ok) { const error = new Error(result.error || 'Save failed'); error.status = response.status; throw error; }
+        return result;
+    }
+    async function save() {
+        if(!canEdit || historical || revisionLoading || conflict || busy || !dirty) return;
+        if([...body.querySelectorAll('input')].some(el => !el.checkValidity())) { msg('Not saved: fix invalid quantities or prices.',true); return; }
+        busy = true; const captured = generation, saved = collect(); msg('Saving…');
+        try {
+            const result = await post('order_save',{lines:JSON.stringify(saved)}); version = result.version; latest = structuredClone(saved);
+            if(captured === generation) { dirty = false; msg('Saved · Revision ' + version); } else { msg('Unsaved changes…'); }
+            addRevision(result);
+        } catch(error) { conflict = error.status === 409; msg(error.message + (conflict ? ' Download your edits before reloading.' : ' Click Save now to retry.'),true); }
+        finally { busy = false; if(dirty && captured !== generation && !conflict) timer = setTimeout(save,800); }
+    }
+    body.addEventListener('input', event => {
+        if(!canEdit || historical || revisionLoading) return;
+        if(['required_quantity','spare_quantity'].includes(event.target.dataset.field) && Number(event.target.value)>0) event.target.closest('tr').querySelector('[data-field=include]').checked = true;
+        if(event.target.dataset.field === 'include' && event.target.checked) {
+            const required = event.target.closest('tr').querySelector('[data-field=required_quantity]'); if(Number(required.value) === 0) required.value = '1';
+        }
+        draft = collect(); dirty = true; generation++; totals(); filter(); msg('Unsaved changes…'); clearTimeout(timer); timer = setTimeout(save,800);
+    });
+    ['orderSearch','orderCategory','orderScope'].forEach(id => { document.getElementById(id).addEventListener('input', filter); document.getElementById(id).addEventListener('change', filter); });
+    document.getElementById('orderSave')?.addEventListener('click',save);
+    document.getElementById('orderAddPackage')?.addEventListener('click',() => {
+        if(historical || revisionLoading || busy || conflict) { msg('Track latest and resolve pending saves before adding a package.',true); return; }
+        const chosen = packages.find(p=>String(p.id)===document.getElementById('orderPackage').value), count=Number(document.getElementById('orderPackageQuantity').value);
+        if(!chosen || !Number.isInteger(count) || count<1 || count>100000) { msg('Choose a package and a valid whole-number package count.',true); return; }
+        const updates = [];
+        for(const component of chosen.products) {
+            const row=body.querySelector('[data-id="'+component.asset_type_id+'"]'); if(!row) continue;
+            const el=row.querySelector('[data-field=required_quantity]'), next=Number(el.value)+Number(component.quantity)*count;
+            if(next>100000) { msg('Package contents exceed the 100000 quantity limit.',true); return; }
+            updates.push([row,el,next]);
+        }
+        if(!updates.length) { msg('This package has no active contents.',true); return; }
+        for(const [row,el,next] of updates) { el.value=next; row.querySelector('[data-field=include]').checked=true; const notes=row.querySelector('[data-field=notes]'); if(!notes.value) notes.value='Package: '+chosen.name; }
+        draft=collect(); dirty=true; generation++; totals(); filter(); msg('Package added · Unsaved changes…'); clearTimeout(timer); timer=setTimeout(save,800);
+    });
+    document.getElementById('orderAccessories')?.addEventListener('click',async () => {
+        if(historical || revisionLoading || busy || conflict) { msg('Track latest and resolve pending saves before including accessories.',true); return; }
+        if([...body.querySelectorAll('input')].some(el=>!el.checkValidity())) { msg('Fix invalid quantities before expanding accessories.',true); return; }
+        busy=true; dirty=true; generation++; clearTimeout(timer); body.querySelectorAll('input').forEach(el=>el.disabled=true); msg('Including accessories and saving…');
+        try {
+            const result=await post('order_save',{lines:JSON.stringify(collect()),include_components:'1'}); version=result.version; draft=result.snapshot.lines; latest=structuredClone(draft); dirty=false; render(draft);
+            addRevision(result); msg('Accessories included · Saved revision '+version);
+        } catch(error) { conflict=error.status===409; msg(error.message,true); body.querySelectorAll('input').forEach(el=>el.disabled=false); } finally { busy=false; }
+    });
+    revision.addEventListener('change',async () => {
+        if(dirty || busy) { selectRevision(displayedRevision); msg('Save or download/reload your edits before selecting a revision.',true); return; }
+        if(!revisionLoading && revision.value===displayedRevision) return;
+        const request = ++revisionRequest, requestedRevision = revision.value;
+        revisionLoading = true; document.getElementById('orderFork')?.toggleAttribute('disabled',true);
+        body.querySelectorAll('input').forEach(el=>el.disabled=true); msg('Loading revision…');
+        try {
+            const res = await fetch(endpoint + (endpoint.includes('?')?'&':'?') + new URLSearchParams({order_api:requestedRevision?'revision':'latest',revision_id:requestedRevision}),{headers:{Accept:'application/json'}}); const data = await res.json();
+            if(request !== revisionRequest || revision.value !== requestedRevision) return;
+            if(!res.ok) throw new Error(data.error);
+            historical = Boolean(requestedRevision); displayedRevision = requestedRevision; draft = data.lines;
+            if(!historical) { version = data.version; latest = structuredClone(draft); conflict = false; }
+            render(draft); document.getElementById('orderFork')?.toggleAttribute('disabled',!historical); msg(historical ? 'Earlier revision · Read-only' : 'Tracking latest · Revision ' + version);
+        } catch(error) {
+            if(request !== revisionRequest) return;
+            selectRevision(displayedRevision); render(draft); document.getElementById('orderFork')?.toggleAttribute('disabled',!historical); msg(error.message,true);
+        } finally { if(request === revisionRequest) revisionLoading=false; }
+    });
+    document.getElementById('orderFork')?.addEventListener('click',async () => {
+        if(!historical || revisionLoading || revision.value !== displayedRevision || busy || !confirm('Create a new latest revision from this snapshot? Earlier snapshots remain unchanged.')) return;
+        busy = true;
+        try { const result = await post('order_revision',{revision_id:displayedRevision}); version = result.version; window.location.reload(); } catch(error) { conflict = error.status === 409; msg(error.message,true); } finally { busy = false; }
+    });
+    document.getElementById('orderExport').addEventListener('click',() => {
+        const blob = new Blob([JSON.stringify({project:initial.project,version,lines:collect()},null,2)],{type:'application/json'}), a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = 'show-order-<?= $pid ?>.json'; a.click(); URL.revokeObjectURL(a.href);
+    });
+    window.addEventListener('beforeunload',event => { if(dirty || busy) { event.preventDefault(); event.returnValue = ''; } });
+    render(draft);
+})();
+</script>

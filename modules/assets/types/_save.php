@@ -2,7 +2,7 @@
 defined('APP_ROOT') || exit;
 
 /** Validate the asset type form. Returns [data, errors]; manufacturer is resolved later. */
-function asset_type_form_data(): array
+function asset_type_form_data(?array $existing = null): array
 {
     $fields = [];
     foreach (preg_split('/\R/', text_in('custom_fields', 4000)) ?: [] as $line) {
@@ -13,6 +13,7 @@ function asset_type_form_data(): array
     }
     $data = [
         'name'         => str_in('name', 190),
+        'tracking_mode'=> enum_in('tracking_mode', array_keys(assets_tracking_modes()), 'serial'),
         'category_id'  => id_in('category_id'),
         'description'  => text_in('description', 5000) ?: null,
         'product_link' => url_in('product_link') ?: null,
@@ -39,6 +40,10 @@ function asset_type_form_data(): array
     }
     if (count($fields) > 30) {
         $errors['custom_fields'] = 'Up to 30 custom fields are allowed.';
+    }
+    if ($existing && $existing['tracking_mode'] !== $data['tracking_mode']
+        && DB::value('SELECT 1 FROM assets WHERE asset_type_id = ? LIMIT 1', [$existing['id']])) {
+        $errors['tracking_mode'] = 'Tracking cannot change once stock records exist. Create a new product to preserve stock and show history.';
     }
     return [$data, $errors];
 }

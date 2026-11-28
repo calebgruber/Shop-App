@@ -1,9 +1,10 @@
 <?php
 defined('APP_ROOT') || exit;
 require_once __DIR__ . '/../_lib.php';
+require_once __DIR__ . '/../barcodes/_render.php';
 
 $asset = DB::one(
-    'SELECT a.*, t.name AS type_name, t.custom_fields, t.category_id, c.name AS cat, c.color, c.icon, m.name AS man,
+    'SELECT a.*, t.tracking_mode, t.name AS type_name, t.custom_fields, t.category_id, c.name AS cat, c.color, c.icon, m.name AS man,
             l.name AS location, la.tag AS linked_tag, ' . asset_rate_sql() . ', ' . assets_flag_sql('a.id') . ' AS flag_level, ' . assets_out_now_sql('a.id') . ' AS out_now
        FROM assets a JOIN asset_types t ON t.id = a.asset_type_id
   LEFT JOIN asset_categories c ON c.id = t.category_id
@@ -30,26 +31,36 @@ if (is_post()) {
         case 'archive':
         case 'unarchive':
             require_perm('assets.delete');
-            DB::update('assets', ['archived' => $action === 'archive' ? 1 : 0], ['id' => $id]);
-            audit('asset.' . $action, 'asset', $id);
+            if (!assets_change_stock_state($id, $action)) {
+                flash('danger', 'Return prepared / picked stock before archiving it.');
+                redirect($self);
+            }
             flash('success', 'Asset ' . $action . 'd.');
             redirect($self);
         case 'delete':
             require_perm('assets.delete');
-            DB::update('assets', ['deleted_at' => date('Y-m-d H:i:s')], ['id' => $id]);
-            DB::delete('asset_group_items', ['asset_id' => $id]);
-            audit('asset.delete', 'asset', $id, ['tag' => $asset['tag']]);
+            if (!assets_change_stock_state($id, 'delete')) {
+                flash('danger', 'Return prepared / picked stock before deleting it.');
+                redirect($self);
+            }
             flash('success', 'Asset ' . $asset['tag'] . ' deleted.');
             redirect('assets/items');
         case 'barcode_add':
             require_perm('assets.edit');
             $value = str_in('value', 190);
-            $type = enum_in('type', array_keys(assets_barcode_types()), 'CODE_128');
+            $type = assets_barcode_format();
             if ($value === '') {
                 flash('danger', 'Enter or scan a barcode value.');
             } elseif ($other = DB::one('SELECT b.asset_id, a.tag FROM asset_barcodes b LEFT JOIN assets a ON a.id = b.asset_id WHERE b.value = ?', [$value])) {
                 flash('danger', 'That barcode is already registered' . ($other['tag'] ? ' to ' . $other['tag'] : '') . '.');
+            } elseif (assets_identifier_collision($value, $id)) {
+                flash('danger', 'That value already identifies other stock or a show.');
             } else {
+                try { assets_barcode_svg($value, $type); }
+                catch (DomainException $ex) {
+                    flash('danger', $ex->getMessage());
+                    redirect($self, ['tab' => 'barcodes']);
+                }
                 $bid = DB::insert('asset_barcodes', ['value' => $value, 'type' => $type, 'asset_id' => $id, 'notes' => str_in('notes', 255) ?: null]);
                 audit('asset.barcode_add', 'asset', $id, ['barcode' => $value, 'barcode_id' => $bid]);
                 flash('success', 'Barcode added.');
@@ -89,7 +100,7 @@ if (is_post()) {
 
 $tab = enum_in('tab', ['overview', 'projects', 'maintenance', 'barcodes', 'groups', 'files', 'log'], 'overview', 'get');
 
-$actions = '';
+$actions = btn('Print stock labels', url('assets/barcodes/labels', ['asset' => $id]), 'printer', 'btn-outline-primary');
 if (!$deleted) {
     if (can('assets.edit')) {
         $actions .= btn('Edit', url($self . '/edit'), 'edit', 'btn-primary');
@@ -149,7 +160,7 @@ $fields = assets_custom_fields($asset['custom_fields']);
 $values = assets_custom_values($asset['custom_values']);
 $c = hex_color($asset['color'], '#868e96');
 $kg = fn ($v) => rtrim(rtrim(number_format((float) $v, 3), '0'), '.') . ' kg';
-$override = fn (string $k) => $asset[$k] !== null ? ' <span class="badge bg-azure-lt ms-1" title="Overrides the type default">custom</span>' : '';
+$override = fn (string $k) => $asset[$k] !== null ? ' <span class="badge bg-azure-lt ms-1" title="Overrides the product default">custom</span>' : '';
 $canEdit = can('assets.edit') && !$deleted;
 ?>
 <?php if ($deleted): ?>
@@ -181,6 +192,7 @@ $canEdit = can('assets.edit') && !$deleted;
                     <div class="datagrid-item"><div class="datagrid-title">Value</div><div class="datagrid-content"><?= e(money($asset['eff_value'])) ?><?= $override('value') ?></div></div>
                     <div class="datagrid-item"><div class="datagrid-title">Mass</div><div class="datagrid-content"><?= e($kg($asset['eff_mass_kg'])) ?><?= $override('mass_kg') ?></div></div>
                     <div class="datagrid-item"><div class="datagrid-title">Serial</div><div class="datagrid-content"><?= e($asset['serial'] ?? '—') ?></div></div>
+                    <div class="datagrid-item"><div class="datagrid-title">Tracking / quantity</div><div class="datagrid-content"><?= e($asset['tracking_mode']) ?> · <?= (int) $asset['quantity'] ?> units</div></div>
                     <div class="datagrid-item"><div class="datagrid-title">Storage</div><div class="datagrid-content">
                         <?php if ($asset['storage_location_id']): ?><a href="<?= e(url('projects/locations/' . (int) $asset['storage_location_id'])) ?>"><?= icon('map-pin', 'me-1') ?><?= e($asset['location']) ?></a><?php else: ?>—<?php endif; ?></div></div>
                     <div class="datagrid-item"><div class="datagrid-title">Linked to</div><div class="datagrid-content">
@@ -198,7 +210,7 @@ $canEdit = can('assets.edit') && !$deleted;
                     'projects'    => ['label' => 'Projects', 'url' => url_with(['tab' => 'projects']), 'icon' => 'confetti', 'badge' => count($history) ?: ''],
                     'maintenance' => ['label' => 'Maintenance', 'url' => url_with(['tab' => 'maintenance']), 'icon' => 'tool', 'badge' => count($jobs) ?: ''],
                     'barcodes'    => ['label' => 'Barcodes', 'url' => url_with(['tab' => 'barcodes']), 'icon' => 'barcode', 'badge' => count($barcodes) ?: ''],
-                    'groups'      => ['label' => 'Groups', 'url' => url_with(['tab' => 'groups']), 'icon' => 'stack-2', 'badge' => count($groups) ?: ''],
+                    'groups'      => ['label' => 'Packages', 'url' => url_with(['tab' => 'groups']), 'icon' => 'stack-2', 'badge' => count($groups) ?: ''],
                     'files'       => ['label' => 'Files', 'url' => url_with(['tab' => 'files']), 'icon' => 'paperclip'],
                     'log'         => ['label' => 'Log', 'url' => url_with(['tab' => 'log']), 'icon' => 'history'],
                 ], $tab) ?>
@@ -295,7 +307,7 @@ $canEdit = can('assets.edit') && !$deleted;
                             <div class="col-md-4"><label class="form-label" for="bc_value">Value</label>
                                 <div class="input-icon"><span class="input-icon-addon"><?= icon('scan') ?></span><input id="bc_value" name="value" class="form-control" maxlength="190" required placeholder="Scan or type…"></div></div>
                             <div class="col-md-3"><label class="form-label" for="bc_type">Type</label>
-                                <select id="bc_type" name="type" class="form-select"><?php foreach (assets_barcode_types() as $k => $v): ?><option value="<?= e($k) ?>"><?= e($v) ?></option><?php endforeach; ?></select></div>
+                                <input id="bc_type" class="form-control" readonly value="<?= e(assets_barcode_types()[assets_barcode_format()]) ?>"></div>
                             <div class="col-md-3"><label class="form-label" for="bc_notes">Notes</label><input id="bc_notes" name="notes" class="form-control" maxlength="255"></div>
                             <div class="col-md-2"><button class="btn btn-primary w-100" type="submit"><?= icon('plus') ?> Add</button></div>
                         </form>
@@ -310,7 +322,7 @@ $canEdit = can('assets.edit') && !$deleted;
                             <tbody>
                             <?php foreach ($barcodes as $b): ?>
                                 <tr>
-                                    <td class="font-monospace"><?= icon($b['type'] === 'QR_CODE' ? 'qrcode' : 'barcode', 'me-1') ?><?= e($b['value']) ?></td>
+                                    <td class="font-monospace"><a href="<?= e(url('assets/barcodes/labels', ['barcode' => $b['id']])) ?>"><img src="<?= e(url('assets/barcodes/' . $b['id'] . '/svg')) ?>" alt="<?= e($b['value']) ?>" loading="lazy" style="max-width:220px;max-height:72px;background:white"></a><div><?= e($b['value']) ?></div></td>
                                     <td><?= badge($b['type'], '#2fb344') ?></td>
                                     <td class="text-secondary"><?= e($b['notes'] ?? '') ?></td>
                                     <td class="text-secondary"><?= e(fmt_date($b['created_at'])) ?></td>
@@ -335,7 +347,7 @@ $canEdit = can('assets.edit') && !$deleted;
                     </div>
                 <?php endif; ?>
                 <?php if (!$groups): ?>
-                    <div class="card-body"><?= empty_state('Not in any group', 'Groups collect assets, e.g. "Rig A" or "Loaned to school".', 'stack-2', can('assets.create') ? btn('New group', url('assets/groups/new'), 'plus') : '') ?></div>
+                    <div class="card-body"><?= empty_state('Not in any package', 'Packages collect products and tagged stock, e.g. "Rig A".', 'stack-2', can('assets.create') ? btn('New package', url('assets/groups/new'), 'plus') : '') ?></div>
                 <?php else: ?>
                     <div class="list-group list-group-flush">
                         <?php foreach ($groups as $g): $gc = hex_color($g['color'], '#2fb344'); ?>

@@ -2,7 +2,8 @@
 
 A self-hosted rental / production management system for theatre, AV and event companies. It is a ground-up
 recreation of [AdamRMS](https://github.com/adam-rms/adam-rms) in **plain, secure PHP 8 + MySQL**. The UI uses only
-**[Tabler UI](https://docs.tabler.io/ui)**. There is no Composer, Node or build step, so you upload it to cPanel and it runs.
+**[Tabler UI](https://docs.tabler.io/ui)**. The application needs no Node or front-end build step.
+PDF downloads use the optional PHP dependencies described below.
 
 ## Features
 
@@ -11,11 +12,11 @@ own sub-menu, and pages inside a module use tabs.
 
 | Module | Colour | What's inside |
 | --- | --- | --- |
-| **Projects** | Blue | Shows/projects (assets, finance, notes, files, history), calendar, clients, locations, project types and statuses |
-| **Assets** | Green | Catalogue (asset types), individual assets with tags, groups, barcodes, categories, manufacturers, assignment statuses |
+| **Projects** | Blue | Shows, autosaved shop orders and revisions, prep/pick/return scanning, receipts, finance, calendar, clients and locations |
+| **Assets** | Green | Products/models, serial/bulk/untracked stock, packages, components, hierarchical categories, barcodes and availability |
 | **Maintenance** | Orange | Maintenance jobs with message threads, asset flagging and blocking, priorities, statuses |
 | **People** | Pink | Team directory and wiki (CMS) |
-| **Reports** | Purple | Pluggable report library with filters, charts and CSV export |
+| **Reports** | Purple | Reports with filters/charts/CSV; documents and visual templates with live preview and PDF downloads |
 | **Admin** | Dark | Users, roles and permissions, business, appearance and module settings, audit log, system info |
 
 ### UI features (Tabler throughout)
@@ -29,11 +30,37 @@ own sub-menu, and pages inside a module use tabs.
 * ApexCharts charts, FullCalendar calendar, HugeRTE rich-text editor, dark mode, and print-friendly pages.
 * Fully customisable: rename, recolour, re-icon or disable modules, set your brand colour, and build roles from
   fine-grained permissions.
-* **Branding & theme** (Admin › Settings › Appearance): upload your own logo image, pick the Tabler background
-  base (**Slate** by default; also Gray, Zinc, Neutral, Stone, Mist), and set the corner radius (0px, 3px or 6px).
-* **Passkey sign-in**: users type their username or email first. If that account has a passkey, the form animates
+* **Branding & theme** (Admin › Settings › Appearance): upload your logo and a sign-in background photo, edit the
+  footer text, switch module colour coding off, pick the Tabler background base (**Slate** by default),
+  and set the corner radius (0px, 3px or 6px). A logo replaces the business name in the navbar.
+* **Responsive navigation**: a wide search/scan field with **⌘K / Ctrl+K** or **/** shortcuts; Escape leaves the
+  search field. Administration is a permission-checked gear at the top right, rather than a module tab.
+* **Passkey sign-in**: users type their username or email first. Sign-in options appear automatically after a brief
+  pause; no Continue button is needed. If that account has a passkey, the form animates
   to a *Sign in with passkey* button; otherwise it slides open the password box. Passkeys are added, renamed and
   removed under *My account › Security*.
+
+### Shop workflow
+1. Create a **Product / model**, choose serial, bulk or untracked inventory, and add its stock quantity.
+   Serial stock generates individual items; bulk stock uses quantity-bearing records; untracked products do not
+   enforce a finite stock limit. Set the universal barcode format in **Admin › Settings › Business**.
+2. Arrange categories and subcategories with drag-and-drop. Each has an editable short name, generated when blank.
+   Paperwork uses the full category hierarchy joined by hyphens. Define packages containing products, and component
+   recipes for accessories such as safety cables or adapters.
+3. Open **Assets › Availability** for a searchable, filtered 30-day forecast. It compares planned demand with physical
+   allocations without counting both twice, and excludes maintenance-blocked stock. Planning can show overbooking;
+   physical preparation enforces available stock.
+4. On a show, use the **Shop order** spreadsheet to enter required/spare quantities, notes and unit rental prices.
+   Changes autosave with version checks and immutable revisions. Older revisions are read-only until you explicitly
+   track the latest order or create a new revision. Package and accessory controls expand product quantities.
+5. Scan a show's barcode in the global search field to open its **Scan** tab. Choose prep, pick or return, then scan
+   stock using a keyboard-wedge scanner or enter its tag/serial/barcode manually. Fullscreen mode provides large
+   counters and distinct success/warning/error sounds. Every operation creates a logged receipt; safe retries do not
+   record an operation twice.
+6. Open **Reports › Documents** to select the show, revision or operation and export paperwork. **Templates** provides
+   a visual block editor, drag ordering and live preview. Starter templates cover pull sheets, shop orders, prep/pick/
+   return receipts, invoices and rental receipts. Customer-facing quantities combine required and spare, grouped by
+   category with unit prices and totals.
 
 ## Security
 * All SQL goes through PDO prepared statements, with native prepares and no emulation.
@@ -43,13 +70,13 @@ own sub-menu, and pages inside a module use tabs.
 * Passwords use bcrypt via `password_hash`. Logins are throttled per email/IP and timing-safe.
 * Passkeys (WebAuthn) are verified server-side with no third-party library: single-use challenges that expire after
   5 minutes, origin and RP ID checks, user-verification required, and signature-counter clone detection. The account
-  lookup step is rate-limited and doesn't reveal whether an account exists.
+  lookup step is rate-limited; unknown identifiers use the same password flow as accounts without passkeys.
 * Strict Content-Security-Policy with per-request nonces, plus `X-Frame-Options`, `nosniff`, `Referrer-Policy` and HSTS.
 * Output is escaped everywhere. Rich text goes through an allow-list HTML sanitiser.
 * Uploads are kept in `storage/` under random names, with an extension allow-list and MIME sniffing. They are served
   through a permission-checked download route.
 * Role-based permissions are checked on every page and action. Every change is written to the audit log.
-* `.htaccess` blocks direct access to `app/`, `modules/`, `database/`, `storage/` and `tests/`.
+* `.htaccess` blocks direct access to `app/`, `modules/`, `database/`, `storage/`, `vendor/` and `tests/`.
 
 ## Installing on cPanel
 1. **Create a database.** In cPanel › *MySQL® Databases*, create a database and a user, then add the user to the
@@ -69,15 +96,27 @@ own sub-menu, and pages inside a module use tabs.
    * creates `storage/install.lock`
 6. **Log in** and visit **Admin › Settings** to set your currency, timezone, brand colour, logo and modules.
 
+### PHP libraries for PDF downloads and barcode labels
+Run `composer install --no-dev --prefer-dist --optimize-autoloader` in the repository folder, either in cPanel's
+terminal or locally with a compatible PHP version, then upload the resulting `vendor/` folder alongside the app.
+Use the committed lock file; no Node tools or front-end compilation are needed. Enable `gd`, `bcmath` and `iconv`
+in addition to the app's required extensions for image/PDF/barcode rendering.
+`storage/documents/` must be writable for the PDF font/temp cache and must not be
+served directly. Without the libraries, the document preview remains available but PDF downloads show a setup notice.
+Templates are structured data, not executable PHP; PDF rendering disables remote resources and script execution.
+
 ### Passkeys
 Passkeys only work over **HTTPS** (or `localhost`), and are tied to the domain they were created on. If the site is
 behind a proxy or you see "origin" errors, set `'base_url' => 'https://your-domain'` in `app/config/config.php`.
 A passkey made on `dev-inventory.example.com` will not work on another domain.
 
 ### Updating an existing install
-Upload the new files over the old ones. Database changes live in `database/migrations/NNNN_name.sql` and are applied
-automatically on the next page load (applied migrations are recorded in the `system.migrations` setting). This
-update, for example, removes the old crew/vacancy/training tables. It also adds usernames and passkeys.
+Back up your database, then upload the new files over the old ones. Database changes live in
+`database/migrations/NNNN_name.sql`; applied migrations are recorded in the `system.migrations` setting.
+**Admin › System** lists pending/applied updates and lets administrators run them manually or toggle automatic
+updates (enabled by default). When automatic updates are off, normal pages wait until an administrator applies
+the pending schema changes. Failed migrations can be retried from System; detailed errors stay in server logs.
+Updates include crew removal, passkeys, product tracking, show order history and document templates.
 
 ### Tabler assets (local or CDN)
 By default Tabler, its libraries and Tabler Icons load from the jsDelivr CDN. To self-host them, copy:
@@ -138,4 +177,10 @@ tests/                  CLI tests + PHP dev-server router
 ```bash
 php -S localhost:8000 -t . tests/dev-router.php   # local dev server (Apache uses .htaccess instead)
 php tests/run.php                                  # run the test-suite
+php modules/assets/_inventory_test.php              # inventory/barcode/category checks
+php modules/projects/shows/_order_test.php           # order/scan/revision checks
+php modules/reports/_documents_test.php              # safe templates and document checks
 ```
+
+On an installed **disposable MySQL sandbox**, `php modules/projects/shows/_order_db_test.php` additionally checks
+stock transitions and competing scans. It creates/removes fixtures and requires an active administrator.

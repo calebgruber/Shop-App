@@ -14,7 +14,7 @@ if (is_post()) {
         require_perm('assets.edit');
         $group = DB::one('SELECT * FROM asset_groups WHERE id = ?', [id_in('group_id') ?? 0]);
         if (!$group) {
-            flash('danger', 'Choose a group to add the assets to.');
+            flash('danger', 'Choose a package to add the stock to.');
             back('assets/items');
         }
         $added = 0;
@@ -25,19 +25,18 @@ if (is_post()) {
         flash('success', $added . ' asset' . ($added === 1 ? '' : 's') . ' added to ' . $group['name'] . '.');
     } else {
         require_perm('assets.delete');
-        $flag = $action === 'archive' ? 1 : 0;
+        $changed = 0;
         foreach ($ids as $aid) {
-            DB::update('assets', ['archived' => $flag], ['id' => $aid]);
-            audit('asset.' . $action, 'asset', $aid);
+            $changed += assets_change_stock_state($aid, $action) ? 1 : 0;
         }
-        flash('success', count($ids) . ' asset' . (count($ids) === 1 ? '' : 's') . ' ' . $action . 'd.');
+        flash($changed === count($ids) ? 'success' : 'warning', $changed . ' stock record(s) ' . $action . 'd. Prepared / picked stock must be returned before archiving.');
     }
     back('assets/items');
 }
 
 page([
-    'title'   => 'Assets',
-    'actions' => can('assets.create') ? btn('New asset', url('assets/items/new'), 'plus') : '',
+    'title'   => 'Stock',
+    'actions' => btn('30-day availability', url('assets/availability'), 'calendar', 'btn-outline-primary') . (can('assets.create') ? btn('Add stock', url('assets/items/new'), 'plus') : ''),
 ]);
 
 $q = trim((string) query('q', ''));
@@ -55,8 +54,7 @@ if ($q !== '') {
     $params += ['q1' => DB::like($q), 'q2' => DB::like($q), 'q3' => DB::like($q), 'q4' => DB::like($q)];
 }
 if ($cat > 0) {
-    $where[] = 't.category_id = :cat';
-    $params['cat'] = $cat;
+    $where[] = 't.category_id IN (' . implode(',', assets_category_descendants($cat)) . ')';
 }
 if ($typeId > 0) {
     $where[] = 'a.asset_type_id = :type';
@@ -74,7 +72,7 @@ $sort = sort_sql([
 ], 'tag');
 $p = paginate(
     "SELECT COUNT(*) $from $w",
-    'SELECT a.id, a.tag, a.serial, a.archived, a.created_at, t.id AS type_id, t.name AS type_name, c.name AS cat, c.color, c.icon, l.name AS location, '
+    'SELECT a.id, a.tag, a.serial, a.quantity, a.archived, a.created_at, t.tracking_mode, t.id AS type_id, t.name AS type_name, c.name AS cat, c.color, c.icon, l.name AS location, '
         . asset_rate_sql() . ', ' . assets_flag_sql('a.id') . ' AS flag_level, ' . assets_out_now_sql('a.id') . " AS out_now
        $from $w {$sort[0]}, a.tag",
     $params
@@ -89,11 +87,11 @@ $filters = $q !== '' || $cat || $typeId || $loc || $state !== 'active';
             <div class="col-12 col-xl-4">
                 <div class="input-icon">
                     <span class="input-icon-addon"><?= icon('search') ?></span>
-                    <input type="search" name="q" value="<?= e($q) ?>" class="form-control" placeholder="Search tag, serial, type or barcode…">
+                    <input type="search" name="q" value="<?= e($q) ?>" class="form-control" placeholder="Search tag, serial, product or barcode…">
                 </div>
             </div>
-            <div class="col-sm-6 col-xl"><?= form_select('category', '', ['' => 'All categories'] + options_lookup('asset_categories'), $cat ?: '', ['autosubmit' => true, 'wrap_class' => 'mb-0']) ?></div>
-            <div class="col-sm-6 col-xl"><?= form_select('type', '', ['' => 'All types'] + assets_type_options(), $typeId ?: '', ['autosubmit' => true, 'wrap_class' => 'mb-0']) ?></div>
+            <div class="col-sm-6 col-xl"><?= form_select('category', '', ['' => 'All categories (with children)'] + assets_category_options(), $cat ?: '', ['autosubmit' => true, 'wrap_class' => 'mb-0']) ?></div>
+            <div class="col-sm-6 col-xl"><?= form_select('type', '', ['' => 'All products'] + assets_type_options(), $typeId ?: '', ['autosubmit' => true, 'wrap_class' => 'mb-0']) ?></div>
             <div class="col-sm-6 col-xl"><?= form_select('location', '', ['' => 'All locations'] + assets_location_options(), $loc ?: '', ['autosubmit' => true, 'wrap_class' => 'mb-0']) ?></div>
             <div class="col-sm-6 col-xl-auto"><?= form_select('state', '', ['active' => 'Active', 'archived' => 'Archived', 'all' => 'All'], $state, ['autosubmit' => true, 'wrap_class' => 'mb-0']) ?></div>
             <div class="col-auto"><button class="btn" type="submit"><?= icon('filter') ?> Filter</button></div>
@@ -104,7 +102,7 @@ $filters = $q !== '' || $cat || $typeId || $loc || $state !== 'active';
 
 <div class="card">
     <?php if (!$p['rows']): ?>
-        <div class="card-body"><?= empty_state('No assets found', $filters ? 'Try a different search or filter.' : 'Add the individual items you own – each gets its own tag.', 'box', can('assets.create') ? btn('New asset', url('assets/items/new'), 'plus') : '') ?></div>
+        <div class="card-body"><?= empty_state('No stock found', $filters ? 'Try a different search or filter.' : 'Add individual units or bulk quantity using the product’s tracking mode.', 'box', can('assets.create') ? btn('Add stock', url('assets/items/new'), 'plus') : '') ?></div>
     <?php else: ?>
         <form method="post" id="bulk-form">
             <?= csrf_field() ?>
@@ -114,12 +112,12 @@ $filters = $q !== '' || $cat || $typeId || $loc || $state !== 'active';
                     <div style="min-width: 12rem">
                         <select name="bulk_action" class="form-select form-select-sm" data-no-ts aria-label="Bulk action">
                             <option value="">Choose action…</option>
-                            <?php if (can('assets.edit') && $groups): ?><option value="group">Add to group</option><?php endif; ?>
+                            <?php if (can('assets.edit') && $groups): ?><option value="group">Add to package</option><?php endif; ?>
                             <?php if (can('assets.delete')): ?><option value="archive">Archive</option><option value="unarchive">Unarchive</option><?php endif; ?>
                         </select>
                     </div>
                     <?php if (can('assets.edit') && $groups): ?>
-                        <div style="min-width: 14rem"><?= form_select('group_id', '', $groups, null, ['empty' => 'Group…', 'wrap_class' => 'mb-0']) ?></div>
+                        <div style="min-width: 14rem"><?= form_select('group_id', '', $groups, null, ['empty' => 'Package…', 'wrap_class' => 'mb-0']) ?></div>
                     <?php endif; ?>
                     <button type="submit" class="btn btn-sm btn-primary"><?= icon('player-play') ?> Apply</button>
                     <span class="ms-auto text-secondary small"><?= (int) $p['total'] ?> asset<?= $p['total'] === 1 ? '' : 's' ?></span>
@@ -130,7 +128,7 @@ $filters = $q !== '' || $cat || $typeId || $loc || $state !== 'active';
                     <thead><tr>
                         <?php if ($canBulk): ?><th class="w-1"><input class="form-check-input m-0 align-middle" type="checkbox" data-check-all aria-label="Select all"></th><?php endif; ?>
                         <?= sort_th('Tag', 'tag', $sort) ?>
-                        <?= sort_th('Type', 'type', $sort) ?>
+                        <?= sort_th('Product / model', 'type', $sort) ?>
                         <?= sort_th('Category', 'category', $sort) ?>
                         <?= sort_th('Location', 'location', $sort) ?>
                         <th>Status</th>
@@ -145,7 +143,7 @@ $filters = $q !== '' || $cat || $typeId || $loc || $state !== 'active';
                             <td><a href="<?= e(url('assets/items/' . (int) $a['id'])) ?>" class="d-flex align-items-center text-reset">
                                 <span class="me-2"><?= assets_cat_avatar($a['icon'], $a['color']) ?></span>
                                 <span><span class="fw-bold"><?= e($a['tag']) ?></span><?php if ($a['serial']): ?><span class="d-block small text-secondary">S/N <?= e($a['serial']) ?></span><?php endif; ?></span></a></td>
-                            <td><a href="<?= e(url('assets/types/' . (int) $a['type_id'])) ?>" class="text-reset"><?= e($a['type_name']) ?></a></td>
+                            <td><a href="<?= e(url('assets/types/' . (int) $a['type_id'])) ?>" class="text-reset"><?= e($a['type_name']) ?></a><div class="small text-secondary"><?= e($a['tracking_mode']) ?> · <?= (int) $a['quantity'] ?> units</div></td>
                             <td><?= assets_cat_badge($a['cat'], $a['color'], $a['icon']) ?></td>
                             <td class="text-secondary"><?= e($a['location'] ?? '—') ?></td>
                             <td><?= assets_status_badges($a) ?></td>

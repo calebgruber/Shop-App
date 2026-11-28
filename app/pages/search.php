@@ -5,18 +5,27 @@
  */
 defined('APP_ROOT') || exit;
 
-$q = str_in('q', 120, 'get');
+$q = str_in('q', 190, 'get');
 $type = enum_in('type', ['all', 'assets', 'projects', 'clients', 'users', 'jobs'], 'all', 'get');
 $like = DB::like($q);
 $results = [];
 
 if ($q !== '') {
+    if ($type === 'all' && can('projects.view') && query('format') !== 'json') {
+        $show = DB::value(
+            'SELECT p.id FROM project_orders o JOIN projects p ON p.id=o.project_id WHERE o.barcode=? AND p.deleted_at IS NULL',
+            [$q]
+        );
+        if ($show) {
+            redirect('projects/shows/' . (int) $show, ['tab' => 'scan']);
+        }
+    }
     if (($type === 'all' || $type === 'assets') && can('assets.view')) {
         // exact barcode / tag hit jumps straight to the asset
         $hit = DB::value(
             'SELECT a.id FROM assets a LEFT JOIN asset_barcodes b ON b.asset_id = a.id
-              WHERE a.deleted_at IS NULL AND (a.tag = :q1 OR b.value = :q2) LIMIT 1',
-            ['q1' => $q, 'q2' => $q]
+              WHERE a.deleted_at IS NULL AND (a.tag = :q1 OR b.value = :q2 OR a.serial = :q3) LIMIT 1',
+            ['q1' => $q, 'q2' => $q, 'q3' => $q]
         );
         if ($hit && $type === 'all' && query('format') !== 'json') {
             redirect('assets/items/' . (int) $hit);
@@ -34,8 +43,9 @@ if ($q !== '') {
     if (($type === 'all' || $type === 'projects') && can('projects.view')) {
         foreach (DB::all(
             'SELECT p.id, p.name, p.start_at, s.color FROM projects p LEFT JOIN project_statuses s ON s.id = p.status_id
-              WHERE p.deleted_at IS NULL AND p.name LIKE :q ORDER BY p.start_at DESC LIMIT 25',
-            ['q' => $like]
+              LEFT JOIN project_orders o ON o.project_id=p.id
+              WHERE p.deleted_at IS NULL AND (p.name LIKE :q1 OR o.barcode LIKE :q2) ORDER BY p.start_at DESC LIMIT 25',
+            ['q1' => $like, 'q2' => $like]
         ) as $r) {
             $results['projects'][] = ['value' => (int) $r['id'], 'text' => $r['name'], 'sub' => fmt_date($r['start_at']), 'color' => $r['color'], 'icon' => 'calendar-event', 'url' => url('projects/shows/' . (int) $r['id'])];
         }

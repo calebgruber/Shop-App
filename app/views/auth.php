@@ -22,6 +22,9 @@ $color = APP_INSTALLED ? hex_color((string) setting('appearance.primary', '#066f
     <link rel="stylesheet" href="<?= e(asset('css/app.css')) ?>">
 </head>
 <body class="d-flex flex-column">
+<?php if (brand_logo_path('background')): ?>
+    <img class="app-auth-background" src="<?= e(url('logo', ['kind' => 'background', 'v' => basename(brand_logo_path('background'))])) ?>" alt="" aria-hidden="true">
+<?php endif; ?>
 <div class="app-loader" id="app-loader" role="status" aria-live="polite">
     <div class="app-loader-bar progress progress-sm"><div class="progress-bar progress-bar-indeterminate"></div></div>
     <div class="app-loader-center text-center"><div class="spinner-border text-primary" role="status"></div></div>

@@ -39,7 +39,8 @@ return [
     ],
     'reports' => [
         'reports.view'   => 'Run reports',
-        'reports.export' => 'Export reports to CSV',
+        'reports.export' => 'Export reports and documents',
+        'reports.templates' => 'Create, edit and delete document templates',
     ],
     'admin' => [
         'admin.access'   => 'Access the Admin module',

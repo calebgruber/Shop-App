@@ -2,6 +2,7 @@
 defined('APP_ROOT') || exit;
 require_perm('admin.settings');
 require_once __DIR__ . '/../_lib.php';
+require_once APP_ROOT . '/modules/assets/_lib.php';
 
 $tab = enum_in('tab', ['business', 'appearance', 'security'], 'business', 'get');
 $defaults = require APP_ROOT . '/app/config/modules.php';
@@ -34,39 +35,40 @@ $save = function (array $values): array {
 };
 
 if (is_post()) {
-    $section = enum_in('section', ['business', 'appearance', 'logo', 'logo_remove'], '');
-    if ($section === 'logo' || $section === 'logo_remove') {
-        $old = brand_logo_path();
-        if ($section === 'logo') {
-            $f = $_FILES['logo'] ?? null;
+    $section = enum_in('section', ['business', 'appearance', 'logo', 'logo_remove', 'background', 'background_remove'], '');
+    if (in_array($section, ['logo', 'logo_remove', 'background', 'background_remove'], true)) {
+        $kind = str_starts_with($section, 'background') ? 'background' : 'logo';
+        $old = brand_logo_path($kind);
+        if (!str_ends_with($section, '_remove')) {
+            $f = $_FILES[$kind] ?? null;
             $types = [IMAGETYPE_PNG => 'png', IMAGETYPE_JPEG => 'jpg', IMAGETYPE_WEBP => 'webp', IMAGETYPE_GIF => 'gif'];
             $mimes = ['png' => 'image/png', 'jpg' => 'image/jpeg', 'webp' => 'image/webp', 'gif' => 'image/gif'];
             if (!is_array($f) || !is_string($f['tmp_name'] ?? null) || ($f['error'] ?? 1) !== UPLOAD_ERR_OK || !is_uploaded_file($f['tmp_name'])) {
-                fail_back(['logo' => 'Please choose an image to upload.'], 'admin/settings?tab=appearance');
+                fail_back([$kind => 'Please choose an image to upload.'], 'admin/settings?tab=appearance');
             }
             if ((int) $f['size'] > 2 * 1024 * 1024) {
-                fail_back(['logo' => 'The logo must be 2 MB or smaller.'], 'admin/settings?tab=appearance');
+                fail_back([$kind => 'The image must be 2 MB or smaller.'], 'admin/settings?tab=appearance');
             }
             $info = @getimagesize($f['tmp_name']);
             $ext = $info ? ($types[$info[2]] ?? null) : null;
             $mime = (new finfo(FILEINFO_MIME_TYPE))->file($f['tmp_name']);
             if (!$ext || $mime !== $mimes[$ext] || $info[0] < 16 || $info[1] < 16 || $info[0] > 4000 || $info[1] > 4000) {
-                fail_back(['logo' => 'Upload a PNG, JPG, WebP or GIF image between 16 and 4000 pixels.'], 'admin/settings?tab=appearance');
+                fail_back([$kind => 'Upload a PNG, JPG, WebP or GIF image between 16 and 4000 pixels.'], 'admin/settings?tab=appearance');
             }
             $dir = upload_dir() . '/branding';
             if (!is_dir($dir) && !mkdir($dir, 0750, true) && !is_dir($dir)) {
                 throw new RuntimeException('Could not create ' . $dir);
             }
-            $name = 'logo-' . bin2hex(random_bytes(8)) . '.' . $ext;
+            $name = $kind . '-' . bin2hex(random_bytes(8)) . '.' . $ext;
             if (!move_uploaded_file($f['tmp_name'], $dir . '/' . $name)) {
                 throw new RuntimeException('Could not store the uploaded logo.');
             }
             @chmod($dir . '/' . $name, 0640);
-            setting_set('appearance.logo_file', $name);
-            flash('success', 'Logo uploaded.');
+            setting_set('appearance.' . $kind . '_file', $name);
+            flash('success', ucfirst($kind) . ' uploaded.');
         } else {
-            setting_set('appearance.logo_file', null);
-            flash('success', 'Logo removed – the icon is shown again.');
+            setting_set('appearance.' . $kind . '_file', null);
+            flash('success', ucfirst($kind) . ' removed.');
         }
         if ($old && is_file($old)) {
             @unlink($old);
@@ -86,6 +88,7 @@ if (is_post()) {
             'business.email'           => email_in('business_email'),
             'business.phone'           => str_in('business_phone', 50),
             'business.address'         => str_in('business_address', 500),
+            'assets.barcode_format'     => enum_in('assets_barcode_format', array_keys(assets_barcode_types()), 'CODE_128'),
         ];
         if ($values['business.name'] === '') {
             $errors['business_name'] = 'Please enter the business name.';
@@ -104,6 +107,8 @@ if (is_post()) {
             'appearance.navbar'    => enum_in('appearance_navbar', ['light', 'dark'], 'light'),
             'appearance.theme_base'=> enum_in('appearance_theme_base', array_keys(THEME_BASES), 'slate'),
             'appearance.radius'    => enum_in('appearance_radius', array_map('strval', array_keys(THEME_RADII)), '1'),
+            'appearance.module_colors' => bool_in('appearance_module_colors') ? null : '0',
+            'appearance.footer'    => str_in('appearance_footer', 250),
         ];
         foreach (['appearance.primary' => '#066fd1', 'appearance.logo_icon' => 'box-seam', 'appearance.font' => 'sans-serif', 'appearance.navbar' => 'light', 'appearance.theme_base' => 'slate', 'appearance.radius' => '1'] as $k => $default) {
             if (strtolower((string) $values[$k]) === $default) {
@@ -194,6 +199,7 @@ $cfg = (array) config('security', []);
                     <?= form_input('business_email', 'Email', setting('business.email', ''), ['type' => 'email', 'icon' => 'mail', 'maxlength' => 190]) ?>
                     <?= form_input('business_phone', 'Phone', setting('business.phone', ''), ['icon' => 'phone', 'maxlength' => 50]) ?>
                     <?= form_textarea('business_address', 'Address', setting('business.address', ''), ['rows' => 4, 'maxlength' => 500]) ?>
+                    <?= form_select('assets_barcode_format', 'Universal product barcode format', assets_barcode_types(), assets_barcode_format(), ['hint' => 'Applied to newly generated stock barcodes. Existing labels retain their format; show labels use Code 128.']) ?>
                 </div>
             </div>
         </div>
@@ -229,6 +235,22 @@ $cfg = (array) config('security', []);
             <?php endif; ?>
         </div>
     </div>
+    <div class="card-body border-bottom">
+        <h3 class="card-title">Sign-in background photo</h3>
+        <form method="post" action="<?= e(url('admin/settings', ['tab' => 'appearance'])) ?>" enctype="multipart/form-data">
+            <?= csrf_field() ?>
+            <input type="hidden" name="section" value="background">
+            <div class="input-group">
+                <input type="file" name="background" class="form-control" accept="image/png,image/jpeg,image/webp,image/gif" required aria-label="Sign-in background photo">
+                <button type="submit" class="btn btn-outline-primary"><?= icon('upload') ?> Upload background</button>
+            </div>
+            <?php if (error_for('background')): ?><div class="text-danger small mt-2"><?= e(error_for('background')) ?></div><?php endif; ?>
+            <p class="form-hint">Raster images up to 2 MB and 4000 × 4000 pixels. A subtle overlay keeps the sign-in form readable.</p>
+        </form>
+        <?php if (brand_logo_path('background')): ?>
+            <?= post_button(url('admin/settings', ['tab' => 'appearance']), 'Remove background', 'trash', 'btn-outline-danger', ['section' => 'background_remove'], 'Remove the sign-in background?') ?>
+        <?php endif; ?>
+    </div>
     <form method="post" action="<?= e(url('admin/settings', ['tab' => 'appearance'])) ?>">
         <?= csrf_field() ?>
         <input type="hidden" name="section" value="appearance">
@@ -249,6 +271,8 @@ $cfg = (array) config('security', []);
                 ], (string) setting('appearance.radius', '1'), ['boxes' => true]) ?></div>
             </div>
             <h3 class="card-title mt-3">Modules</h3>
+            <?= form_switch('appearance_module_colors', 'Colour-code modules', (string) setting('appearance.module_colors', '1') === '1') ?>
+            <?= form_input('appearance_footer', 'Footer text', setting('appearance.footer', 'Shop inventory & shows'), ['maxlength' => 250, 'hint' => 'Plain text shown across the application.']) ?>
             <p class="text-secondary">Rename, recolour or hide modules. Leave a field at its default to follow future updates. The Admin module cannot be disabled.</p>
         </div>
         <div class="list-group list-group-flush">

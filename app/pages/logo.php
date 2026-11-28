@@ -5,7 +5,8 @@ defined('APP_ROOT') || exit;
  * Public: serves the uploaded business logo (also needed on the sign-in page).
  * Only raster images validated at upload time are ever stored here.
  */
-$path = brand_logo_path();
+$kind = query('kind', '') === 'background' ? 'background' : 'logo';
+$path = brand_logo_path($kind);
 if (!$path) {
     abort(404);
 }

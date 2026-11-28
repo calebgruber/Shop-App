@@ -4,8 +4,8 @@
  *
  * Fresh installs get the full database/schema.sql and are marked as up to date.
  * Existing installs apply database/migrations/NNNN_name.sql files (in number
- * order) automatically on the next request. Applied numbers are stored as a
- * JSON list in the settings table under "system.migrations".
+ * order) automatically when enabled, or from Administration → System.
+ * Applied numbers are stored as a JSON list under "system.migrations".
  *
  * Migrations must be safe to re-run (use IF EXISTS / IF NOT EXISTS) because
  * MySQL DDL is not transactional.

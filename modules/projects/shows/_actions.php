@@ -30,11 +30,22 @@ switch ($action) {
     case 'status':
         require_perm('projects.edit');
         $sid = id_in('status_id');
-        $status = $sid ? DB::one('SELECT id, name FROM project_statuses WHERE id = ?', [$sid]) : null;
+        $status = $sid ? DB::one('SELECT id,name,assets_released FROM project_statuses WHERE id=?', [$sid]) : null;
         if (!$status) {
             fail_back(['status_id' => 'Please choose a status.']);
         }
-        DB::update('projects', ['status_id' => $status['id']], ['id' => $pid]);
+        $changedStatus = DB::transaction(function () use ($pid,$status) {
+            DB::one('SELECT id FROM projects WHERE id=? FOR UPDATE',[$pid]);
+            if ($status['assets_released'] && projects_order_has_outstanding($pid)) {
+                return false;
+            }
+            DB::update('projects', ['status_id' => $status['id']], ['id' => $pid]);
+            return true;
+        });
+        if (!$changedStatus) {
+            flash('warning','Pick and return all prepared stock before releasing this show.');
+            $back();
+        }
         audit('project.status', 'project', $pid, ['from' => $project['status_name'], 'to' => $status['name']]);
         flash('success', 'Status changed to ' . $status['name'] . '.');
         $back();
@@ -49,7 +60,18 @@ switch ($action) {
 
     case 'delete':
         require_perm('projects.delete');
-        DB::update('projects', ['deleted_at' => date('Y-m-d H:i:s')], ['id' => $pid]);
+        $deleted = DB::transaction(function () use ($pid) {
+            DB::one('SELECT id FROM projects WHERE id=? FOR UPDATE',[$pid]);
+            if (projects_order_has_outstanding($pid)) {
+                return false;
+            }
+            DB::update('projects', ['deleted_at' => date('Y-m-d H:i:s')], ['id' => $pid]);
+            return true;
+        });
+        if (!$deleted) {
+            flash('warning','Pick and return all prepared stock before deleting this show.');
+            $back();
+        }
         audit('project.delete', 'project', $pid, ['name' => $project['name']]);
         flash('success', 'Project deleted.');
         redirect('projects/shows');
@@ -66,12 +88,22 @@ switch ($action) {
             $copy['status_id'] = DB::value('SELECT id FROM project_statuses ORDER BY sort_order, id LIMIT 1') ?: null;
             $copy['created_by'] = auth_id();
             $newId = DB::insert('projects', $copy);
+            projects_order_header($newId,true);
             $as = $defaultAssignment();
             foreach (DB::all('SELECT * FROM project_assets WHERE project_id = ?', [$pid]) as $l) {
                 DB::insert('project_assets', [
                     'project_id' => $newId, 'asset_id' => $l['asset_id'], 'assignment_status_id' => $as,
-                    'custom_price' => $l['custom_price'], 'discount_pct' => $l['discount_pct'], 'comment' => $l['comment'],
+                    'custom_price' => $l['custom_price'], 'discount_pct' => $l['discount_pct'], 'comment' => $l['comment'], 'quantity'=>$l['quantity'],
                 ]);
+            }
+            $orderLines = DB::all('SELECT * FROM project_order_lines WHERE project_id=?',[$pid]);
+            if ($orderLines) {
+                $header = projects_order_header($newId,true);
+                foreach ($orderLines as $line) {
+                    $line['project_id'] = $newId;
+                    DB::insert('project_order_lines',$line);
+                }
+                projects_order_record_revision(projects_load($newId),$header);
             }
             return $newId;
         });
@@ -109,8 +141,13 @@ switch ($action) {
         }
         $as = $defaultAssignment();
         $added = [];
+        sort($ids, SORT_NUMERIC);
+        projects_order_transaction(function () use ($ids,$pid,$project,$as,&$added,&$warnings) {
+        DB::one('SELECT id FROM projects WHERE id=? FOR UPDATE',[$pid]);
+        projects_order_header($pid,true);
+        DB::one('SELECT project_id FROM project_orders WHERE project_id=? FOR UPDATE',[$pid]);
         foreach ($ids as $aid) {
-            $asset = DB::one('SELECT a.id, a.tag, a.archived FROM assets a WHERE a.id = ? AND a.deleted_at IS NULL', [$aid]);
+            $asset = DB::one('SELECT a.id,a.tag,a.archived,a.quantity,t.tracking_mode FROM assets a JOIN asset_types t ON t.id=a.asset_type_id WHERE a.id=? AND a.deleted_at IS NULL FOR UPDATE', [$aid]);
             if (!$asset) {
                 continue;
             }
@@ -134,11 +171,20 @@ switch ($action) {
                 $warnings[] = $asset['tag'] . ' clashes with “' . $c['name'] . '” (' . projects_date_range($c['start_at'], $c['end_at']) . ').';
             }
             if ($asset['archived']) {
-                $warnings[] = $asset['tag'] . ' is archived.';
+                $warnings[] = $asset['tag'] . ' was not added: stock is archived.';
+                continue;
+            }
+            if ($asset['tracking_mode'] !== 'untracked') {
+                $occupied = projects_order_occupied_stock($aid,$project);
+                if ($occupied + 1 > (int)$asset['quantity']) {
+                    $warnings[] = $asset['tag'] . ' was not added: insufficient stock for overlapping shows.';
+                    continue;
+                }
             }
             DB::insert('project_assets', ['project_id' => $pid, 'asset_id' => $aid, 'assignment_status_id' => $as]);
             $added[] = $asset['tag'];
         }
+        });
         if ($added) {
             audit('project.asset_add', 'project', $pid, ['tags' => $added]);
             flash('success', 'Added ' . count($added) . ' asset' . (count($added) === 1 ? '' : 's') . '.');
@@ -187,7 +233,20 @@ switch ($action) {
     case 'asset_remove':
         require_perm('projects.assets');
         $line = $owned('project_assets', 'line_id');
-        DB::delete('project_assets', ['id' => $line['id']]);
+        $removed = DB::transaction(function () use ($pid,$line) {
+            DB::one('SELECT id FROM projects WHERE id=? FOR UPDATE',[$pid]);
+            projects_order_header($pid,true);
+            DB::one('SELECT project_id FROM project_orders WHERE project_id=? FOR UPDATE',[$pid]);
+            if (DB::value('SELECT 1 FROM project_asset_operations WHERE project_id=? AND asset_id=? LIMIT 1',[$pid,$line['asset_id']])) {
+                flash('warning','Scanned allocations cannot be removed: their counters and immutable receipts must be retained.');
+                return false;
+            }
+            DB::delete('project_assets', ['id' => $line['id']]);
+            return true;
+        });
+        if (!$removed) {
+            $back('assets');
+        }
         audit('project.asset_remove', 'project', $pid, ['tags' => [DB::value('SELECT tag FROM assets WHERE id = ?', [$line['asset_id']])]]);
         flash('success', 'Asset removed from the project.');
         $back('assets');
@@ -206,9 +265,15 @@ switch ($action) {
         }
         $in = implode(',', array_fill(0, count($valid), '?'));
         if (input('bulk') === 'remove') {
-            DB::run("DELETE FROM project_assets WHERE id IN ($in)", $valid);
+            DB::transaction(function () use ($pid,$in,$valid) {
+                DB::one('SELECT id FROM projects WHERE id=? FOR UPDATE',[$pid]);
+                projects_order_header($pid,true);
+                DB::one('SELECT project_id FROM project_orders WHERE project_id=? FOR UPDATE',[$pid]);
+                DB::run("DELETE pa FROM project_assets pa WHERE pa.project_id=? AND pa.id IN ($in)
+                         AND NOT EXISTS (SELECT 1 FROM project_asset_operations o WHERE o.project_id=pa.project_id AND o.asset_id=pa.asset_id)", array_merge([$pid],$valid));
+            });
             audit('project.asset_remove', 'project', $pid, ['lines' => count($valid)]);
-            flash('success', 'Removed ' . count($valid) . ' asset(s).');
+            flash('success', 'Removed unscanned selected allocations. Scanned allocations and their receipts are retained.');
         } else {
             $sid = id_in('assignment_status_id');
             if ($sid && !DB::value('SELECT 1 FROM assignment_statuses WHERE id = ?', [$sid])) {

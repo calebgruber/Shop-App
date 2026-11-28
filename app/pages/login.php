@@ -116,9 +116,7 @@ $hasError = (bool) errors();
 
             <div class="login-step" data-login-panel="identify">
                 <div class="login-step-inner">
-                    <button type="submit" class="btn btn-primary w-100" data-login-continue>
-                        <span class="spinner-border spinner-border-sm me-2 d-none" role="status"></span>Continue <?= icon('arrow-right', 'ms-1') ?>
-                    </button>
+                    <div class="text-secondary small" role="status" data-login-lookup>Sign-in options appear as you type.</div>
                 </div>
             </div>
 

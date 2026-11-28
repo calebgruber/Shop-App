@@ -10,21 +10,54 @@ $type = DB::one(
 ) ?? abort(404);
 $typeId = (int) $type['id'];
 
+if (is_post() && in_array(input('action'), ['component_save', 'component_remove'], true)) {
+    require_perm('assets.edit');
+    $componentId = id_in('component_type_id');
+    $qty = int_in('quantity');
+    if (!$componentId || $componentId === $typeId || !DB::value('SELECT 1 FROM asset_types WHERE id = ?', [$componentId])
+        || (input('action') === 'component_save' && ($qty === null || $qty < 1 || $qty > 1000000))) {
+        flash('danger', 'Choose another product and a quantity between 1 and 1,000,000.');
+        redirect('assets/types/' . $typeId, ['tab' => 'components']);
+    }
+    $action = input('action');
+    $ok = DB::transaction(function () use ($action, $typeId, $componentId, $qty) {
+        DB::all('SELECT id FROM asset_types ORDER BY id FOR UPDATE');
+        if ($action === 'component_remove') {
+            DB::delete('asset_type_components', ['type_id' => $typeId, 'component_type_id' => $componentId]);
+        } else {
+            $edges = DB::all('SELECT type_id, component_type_id FROM asset_type_components');
+            $edges[] = ['type_id' => $typeId, 'component_type_id' => $componentId];
+            if (!assets_valid_components($edges)) { return false; }
+            DB::run('INSERT INTO asset_type_components (type_id, component_type_id, quantity) VALUES (?, ?, ?) ON DUPLICATE KEY UPDATE quantity = VALUES(quantity)', [$typeId, $componentId, $qty]);
+        }
+        audit('asset_type.' . $action, 'asset_type', $typeId, ['component_type_id' => $componentId, 'quantity' => $qty]);
+        return true;
+    });
+    flash($ok ? 'success' : 'danger', $ok ? 'Components updated.' : 'Components cannot form a cycle.');
+    redirect('assets/types/' . $typeId, ['tab' => 'components']);
+}
+
 if (is_post() && input('action') === 'delete') {
     require_perm('assets.delete');
     $n = (int) DB::value('SELECT COUNT(*) FROM assets WHERE asset_type_id = ?', [$typeId]);
+    if (DB::value('SELECT 1 FROM asset_type_components WHERE component_type_id = ? LIMIT 1', [$typeId])
+        || DB::value('SELECT 1 FROM asset_group_products WHERE asset_type_id = ? LIMIT 1', [$typeId])
+        || DB::value('SELECT 1 FROM project_order_lines WHERE asset_type_id = ? LIMIT 1', [$typeId])) {
+        flash('danger', 'Remove this product from components, packages and show order lines before deleting it.');
+        redirect('assets/types/' . $typeId);
+    }
     if ($n > 0) {
-        flash('danger', 'This type still has ' . $n . ' asset' . ($n === 1 ? '' : 's') . ' (including deleted ones) and cannot be deleted.');
+        flash('danger', 'This product still has ' . $n . ' stock record' . ($n === 1 ? '' : 's') . ' (including deleted ones) and cannot be deleted.');
         redirect('assets/types/' . $typeId);
     }
     DB::delete('asset_types', ['id' => $typeId]);
     audit('asset_type.delete', 'asset_type', $typeId, ['name' => $type['name']]);
-    flash('success', 'Asset type deleted.');
+    flash('success', 'Product deleted.');
     redirect('assets/types');
 }
 
-$tab = enum_in('tab', ['assets', 'projects', 'files'], 'assets', 'get');
-$actions = '';
+$tab = enum_in('tab', ['assets', 'projects', 'components', 'files'], 'assets', 'get');
+$actions = btn('Print product stock labels', url('assets/barcodes/labels', ['product' => $typeId]), 'printer', 'btn-outline-primary');
 if (can('assets.create')) {
     $actions .= btn('Add asset', url('assets/items/new', ['type' => $typeId]), 'plus', 'btn-primary');
 }
@@ -32,7 +65,7 @@ if (can('assets.edit')) {
     $actions .= btn('Edit', url('assets/types/' . $typeId . '/edit'), 'edit', 'btn-outline-primary');
 }
 if (can('assets.delete')) {
-    $actions .= post_button(url('assets/types/' . $typeId), 'Delete', 'trash', 'btn-outline-danger', ['action' => 'delete'], 'Delete this asset type? This is only possible when it has no assets.');
+    $actions .= post_button(url('assets/types/' . $typeId), 'Delete', 'trash', 'btn-outline-danger', ['action' => 'delete'], 'Delete this product? This is only possible when it has no stock.');
 }
 page([
     'title'    => $type['name'],
@@ -48,7 +81,10 @@ $assets = DB::all(
       WHERE a.asset_type_id = ? AND a.deleted_at IS NULL ORDER BY a.archived, a.tag',
     [$typeId]
 );
-$active = count(array_filter($assets, fn ($a) => !$a['archived']));
+$active = array_sum(array_map(fn ($a) => !$a['archived'] ? (int) $a['quantity'] : 0, $assets));
+$components = DB::all('SELECT t.id, t.name, t.tracking_mode, c.quantity FROM asset_type_components c JOIN asset_types t ON t.id = c.component_type_id WHERE c.type_id = ? ORDER BY t.name', [$typeId]);
+$usedBy = DB::all('SELECT t.id, t.name, c.quantity FROM asset_type_components c JOIN asset_types t ON t.id = c.type_id WHERE c.component_type_id = ? ORDER BY t.name', [$typeId]);
+$packages = DB::all('SELECT g.id, g.name, gp.quantity FROM asset_group_products gp JOIN asset_groups g ON g.id = gp.group_id WHERE gp.asset_type_id = ? ORDER BY g.name', [$typeId]);
 $projects = DB::all(
     'SELECT p.id, p.name, p.start_at, p.end_at, s.name AS status, s.color AS status_color, COUNT(pa.id) AS n
        FROM project_assets pa JOIN assets a ON a.id = pa.asset_id
@@ -73,12 +109,13 @@ $c = hex_color($type['color'], '#868e96');
                 <div class="mt-2"><?= assets_cat_badge($type['cat'], $type['color'], $type['icon']) ?></div>
             </div>
             <div class="d-flex border-top">
-                <div class="flex-fill text-center p-3 border-end"><div class="h2 m-0"><?= $active ?></div><div class="small text-secondary">active assets</div></div>
+                <div class="flex-fill text-center p-3 border-end"><div class="h2 m-0"><?= $active ?></div><div class="small text-secondary">units owned</div></div>
                 <div class="flex-fill text-center p-3"><div class="h2 m-0"><?= count($projects) ?></div><div class="small text-secondary">recent projects</div></div>
             </div>
             <div class="card-body border-top">
                 <div class="datagrid">
                     <div class="datagrid-item"><div class="datagrid-title">Day rate</div><div class="datagrid-content"><?= e(money($type['day_rate'])) ?></div></div>
+                    <div class="datagrid-item"><div class="datagrid-title">Tracking</div><div class="datagrid-content"><?= e(assets_tracking_modes()[$type['tracking_mode']]) ?></div></div>
                     <div class="datagrid-item"><div class="datagrid-title">Week rate</div><div class="datagrid-content"><?= e(money($type['week_rate'])) ?></div></div>
                     <div class="datagrid-item"><div class="datagrid-title">Value</div><div class="datagrid-content"><?= e(money($type['value'])) ?></div></div>
                     <div class="datagrid-item"><div class="datagrid-title">Mass</div><div class="datagrid-content"><?= e(rtrim(rtrim(number_format((float) $type['mass_kg'], 3), '0'), '.')) ?> kg</div></div>
@@ -101,9 +138,36 @@ $c = hex_color($type['color'], '#868e96');
                     'assets'   => ['label' => 'Assets', 'url' => url_with(['tab' => 'assets']), 'icon' => 'box', 'badge' => count($assets)],
                     'projects' => ['label' => 'Projects', 'url' => url_with(['tab' => 'projects']), 'icon' => 'confetti', 'badge' => count($projects)],
                     'files'    => ['label' => 'Files', 'url' => url_with(['tab' => 'files']), 'icon' => 'paperclip'],
+                    'components' => ['label' => 'Components & packages', 'url' => url_with(['tab' => 'components']), 'icon' => 'stack-2'],
                 ], $tab) ?>
             </div>
-            <?php if ($tab === 'files'): ?>
+            <?php if ($tab === 'components'): ?>
+                <div class="card-body">
+                    <h3>Product components</h3>
+                    <p class="text-secondary">Reusable product composition; quantities describe one parent product. No physical stock is duplicated or automatically allocated.</p>
+                    <?php if (can('assets.edit')): ?>
+                        <form method="post" class="row g-2 align-items-end mb-3">
+                            <?= csrf_field() ?><input type="hidden" name="action" value="component_save">
+                            <div class="col-md-7"><?= form_select('component_type_id', 'Component product', array_diff_key(assets_type_options(), [$typeId => true]), null, ['required' => true, 'empty' => '— Choose product —']) ?></div>
+                            <div class="col-md-3"><?= form_input('quantity', 'Quantity per parent', '1', ['type' => 'number', 'min' => 1, 'max' => 1000000, 'required' => true]) ?></div>
+                            <div class="col-md-2 mb-3"><button class="btn btn-primary" type="submit">Add / update</button></div>
+                        </form>
+                    <?php endif; ?>
+                    <?php if (!$components): ?><p class="text-secondary">No components yet.</p><?php endif; ?>
+                    <?php foreach ($components as $component): ?>
+                        <div class="d-flex align-items-center gap-2 border-bottom py-2">
+                            <a href="<?= e(url('assets/types/' . $component['id'])) ?>"><?= e($component['name']) ?></a>
+                            <span class="badge bg-secondary-lt">× <?= (int) $component['quantity'] ?></span>
+                            <?php if (can('assets.edit')): ?><span class="ms-auto"><?= post_button(url('assets/types/' . $typeId), 'Remove', 'x', 'btn-sm btn-ghost-danger', ['action' => 'component_remove', 'component_type_id' => $component['id']], 'Remove component?') ?></span><?php endif; ?>
+                        </div>
+                    <?php endforeach; ?>
+                    <h4 class="mt-3">Component of</h4>
+                    <?php foreach ($usedBy as $parent): ?><div><a href="<?= e(url('assets/types/' . $parent['id'], ['tab' => 'components'])) ?>"><?= e($parent['name']) ?></a> × <?= (int) $parent['quantity'] ?></div><?php endforeach; ?>
+                    <h4 class="mt-3">Packages containing this product</h4>
+                    <?php foreach ($packages as $package): ?><div><a href="<?= e(url('assets/groups/' . $package['id'])) ?>"><?= e($package['name']) ?></a> × <?= (int) $package['quantity'] ?></div><?php endforeach; ?>
+                    <a class="btn btn-outline-primary mt-3" href="<?= e(url('assets/groups')) ?>">Manage packages</a>
+                </div>
+            <?php elseif ($tab === 'files'): ?>
                 <div class="card-body"><?= files_panel('asset_type', $typeId) ?></div>
             <?php elseif ($tab === 'projects'): ?>
                 <?php if (!$projects): ?>
@@ -126,7 +190,7 @@ $c = hex_color($type['color'], '#868e96');
                     </div>
                 <?php endif; ?>
             <?php elseif (!$assets): ?>
-                <div class="card-body"><?= empty_state('No assets of this type', 'Add the individual items you own, each with its own tag.', 'box', can('assets.create') ? btn('Add asset', url('assets/items/new', ['type' => $typeId]), 'plus') : '') ?></div>
+                <div class="card-body"><?= empty_state('No stock for this product', 'Add individual units or bulk stock using this product’s tracking mode.', 'box', can('assets.create') ? btn('Add stock', url('assets/items/new', ['type' => $typeId]), 'plus') : '') ?></div>
             <?php else: ?>
                 <div class="card-body border-bottom py-2">
                     <div class="input-icon"><span class="input-icon-addon"><?= icon('search') ?></span>

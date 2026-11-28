@@ -140,6 +140,210 @@ function assets_barcode_types(): array
     ];
 }
 
+function assets_barcode_format(): string
+{
+    $format = setting('assets.barcode_format', 'CODE_128');
+    return array_key_exists($format, assets_barcode_types()) ? $format : 'CODE_128';
+}
+
+function assets_identifier_collision(string $value, int $assetId = 0): bool
+{
+    return (bool) DB::value('SELECT 1 FROM assets WHERE (tag = ? OR serial = ?) AND id <> ? LIMIT 1', [$value, $value, $assetId])
+        || (bool) DB::value('SELECT 1 FROM asset_barcodes WHERE value = ? AND (asset_id IS NULL OR asset_id <> ?) LIMIT 1', [$value, $assetId])
+        || (bool) DB::value('SELECT 1 FROM project_orders WHERE barcode = ? LIMIT 1', [$value]);
+}
+
+function assets_next_tag(): string
+{
+    $tag = next_asset_tag();
+    return assets_identifier_collision($tag) ? assets_increment_tag($tag) : $tag;
+}
+
+function assets_change_stock_state(int $id, string $action): bool
+{
+    if (!in_array($action, ['archive', 'unarchive', 'delete'], true)) {
+        throw new InvalidArgumentException('Invalid stock action.');
+    }
+    return DB::transaction(function () use ($id, $action) {
+        $asset = DB::one('SELECT id, tag FROM assets WHERE id = ? AND deleted_at IS NULL FOR UPDATE', [$id]);
+        if (!$asset) { return false; }
+        if ($action !== 'unarchive' && DB::value(
+            'SELECT 1 FROM project_assets WHERE asset_id = ? AND (prepared_quantity > returned_quantity OR picked_quantity > returned_quantity) LIMIT 1', [$id]
+        )) { return false; }
+        DB::update('assets', $action === 'delete' ? ['deleted_at' => date('Y-m-d H:i:s')] : ['archived' => $action === 'archive' ? 1 : 0], ['id' => $id]);
+        if ($action === 'delete') {
+            DB::delete('asset_group_items', ['asset_id' => $id]);
+        }
+        audit('asset.' . $action, 'asset', $id, ['tag' => $asset['tag']]);
+        return true;
+    });
+}
+
+function assets_tracking_modes(): array
+{
+    return ['serial' => 'Serial — individual tagged units', 'bulk' => 'Bulk — quantity stock', 'untracked' => 'Untracked — no availability limit'];
+}
+
+function assets_abbreviation(string $name): string
+{
+    $words = preg_split('/[\s\-_\/]+/u', trim($name), -1, PREG_SPLIT_NO_EMPTY) ?: [];
+    return mb_substr(mb_strtoupper(count($words) > 1
+        ? implode('', array_map(fn ($word) => mb_substr($word, 0, 1), $words))
+        : mb_substr($name, 0, 3)), 0, 30);
+}
+
+/** Validate a complete adjacency map, including missing parents and indirect cycles. */
+function assets_valid_hierarchy(array $parents): bool
+{
+    foreach ($parents as $id => $parent) {
+        $seen = [(int) $id => true];
+        while ($parent !== null && (int) $parent !== 0) {
+            $parent = (int) $parent;
+            if (isset($seen[$parent]) || !array_key_exists($parent, $parents)) {
+                return false;
+            }
+            $seen[$parent] = true;
+            $parent = $parents[$parent];
+        }
+    }
+    return true;
+}
+
+function assets_category_rows(): array
+{
+    $rows = DB::all('SELECT * FROM asset_categories ORDER BY sort_order, name, id');
+    $out = [];
+    $walk = function (?int $parent, string $path) use (&$walk, &$out, $rows) {
+        foreach ($rows as $row) {
+            if (($row['parent_id'] === null ? null : (int) $row['parent_id']) !== $parent) {
+                continue;
+            }
+            $row['path'] = $path . $row['name'];
+            $out[] = $row;
+            $walk((int) $row['id'], $row['path'] . ' / ');
+        }
+    };
+    $parents = array_column($rows, 'parent_id', 'id');
+    if (!assets_valid_hierarchy($parents)) {
+        return array_map(fn ($r) => $r + ['path' => $r['name']], $rows);
+    }
+    $walk(null, '');
+    return $out;
+}
+
+function assets_category_options(): array
+{
+    return array_column(assets_category_rows(), 'path', 'id');
+}
+
+function assets_category_descendants(int $id): array
+{
+    $ids = [$id];
+    $rows = assets_category_rows();
+    for ($i = 0; $i < count($ids); $i++) {
+        foreach ($rows as $row) {
+            if ((int) $row['parent_id'] === $ids[$i] && !in_array((int) $row['id'], $ids, true)) {
+                $ids[] = (int) $row['id'];
+            }
+        }
+    }
+    return $ids;
+}
+
+/** Planned demand and physical reservations describe the same show, not additive stock. */
+function assets_day_allocations(array $allocations, string $day): array
+{
+    $out = [];
+    foreach ($allocations as $row) {
+        $inDates = empty($row['start_at']) || empty($row['end_at'])
+            || (substr((string) $row['start_at'], 0, 10) <= $day && substr((string) $row['end_at'], 0, 10) >= $day);
+        $held = (int) ($row['held'] ?? 0);
+        $quantity = $inDates && ($row['live'] ?? true)
+            ? max((int) $row['planned'], (int) $row['allocated'], $held) : $held;
+        if ($quantity > 0) {
+            $out[] = $row + ['occupied' => $quantity];
+        }
+    }
+    return $out;
+}
+
+/** Generate a numeric barcode compatible with the configured symbology. */
+function assets_generated_barcode(int $id, string $format): string
+{
+    $digits = ['EAN_13' => 12, 'EAN_8' => 7, 'UPC_A' => 11, 'UPC_E' => 5][$format] ?? 12;
+    if (strlen((string) $id) > $digits) {
+        throw new RuntimeException('Identifier exceeds the configured barcode capacity. Choose Code 128 or QR code.');
+    }
+    $value = str_pad((string) $id, $digits, '0', STR_PAD_LEFT);
+    if (in_array($format, ['EAN_13', 'EAN_8', 'UPC_A'], true)) {
+        $sum = 0;
+        for ($i = strlen($value) - 1, $weight = 3; $i >= 0; $i--, $weight = 4 - $weight) {
+            $sum += (int) $value[$i] * $weight;
+        }
+        $value .= (string) ((10 - $sum % 10) % 10);
+    } elseif ($format === 'UPC_E') {
+        // Canonical zero-suppressed UPC-E payload; avoid ambiguous legacy encodings.
+        $value .= '0';
+        [$a, $b, $c, $d, $e, $f] = str_split($value);
+        $expanded = match ($f) {
+            '0', '1', '2' => '0' . $a . $b . $f . '0000' . $c . $d . $e,
+            '3' => '0' . $a . $b . $c . '00000' . $d . $e,
+            '4' => '0' . $a . $b . $c . $d . '00000' . $e,
+            default => '0' . $a . $b . $c . $d . $e . '0000' . $f,
+        };
+        $sum = 0;
+        for ($i = 10, $weight = 3; $i >= 0; $i--, $weight = 4 - $weight) {
+            $sum += (int) $expanded[$i] * $weight;
+        }
+        $value = '0' . $value . (string) ((10 - $sum % 10) % 10);
+    } elseif ($format === 'CODABAR') {
+        $value = 'A' . $value . 'B';
+    }
+
+    return $value;
+}
+
+function assets_valid_components(array $edges): bool
+{
+    $graph = [];
+    foreach ($edges as $edge) {
+        $graph[(int) $edge['type_id']][] = (int) $edge['component_type_id'];
+    }
+    $state = [];
+    $visit = function (int $id) use (&$visit, &$state, $graph): bool {
+        if (($state[$id] ?? 0) === 1) { return false; }
+        if (($state[$id] ?? 0) === 2) { return true; }
+        $state[$id] = 1;
+        foreach ($graph[$id] ?? [] as $child) {
+            if (!$visit($child)) { return false; }
+        }
+        $state[$id] = 2;
+        return true;
+    };
+    foreach (array_keys($graph) as $id) {
+        if (!$visit($id)) { return false; }
+    }
+    return true;
+}
+
+function assets_attach_generated_barcode(int $assetId): void
+{
+    $format = assets_barcode_format();
+    $barcodeId = DB::insert('asset_barcodes', ['asset_id' => $assetId, 'value' => 'pending-' . bin2hex(random_bytes(16)), 'type' => $format]);
+    for ($attempt = 0; $attempt < 100; $attempt++) {
+        $value = assets_generated_barcode($barcodeId + $attempt, $format);
+        if (!DB::value('SELECT 1 FROM asset_barcodes WHERE value = ?', [$value]) && !assets_identifier_collision($value, $assetId)) {
+            try {
+                DB::update('asset_barcodes', ['value' => $value], ['id' => $barcodeId]);
+                return;
+            } catch (PDOException $ex) {
+                if ((int) ($ex->errorInfo[1] ?? 0) !== 1062) { throw $ex; }
+            }
+        }
+    }
+    throw new RuntimeException('Could not generate a free barcode.');
+}
+
 /** Remote Tom Select endpoint for asset lookups (app/pages/search.php). */
 function assets_remote_url(): string
 {
@@ -150,12 +354,13 @@ function assets_remote_url(): string
 function assets_increment_tag(string $tag): string
 {
     if (preg_match('/^(.*?)(\d+)$/', $tag, $m)) {
-        $candidate = $m[1] . str_pad((string) ((int) $m[2] + 1), strlen($m[2]), '0', STR_PAD_LEFT);
+        $tail = str_pad((string) ((int) $m[2] + 1), strlen($m[2]), '0', STR_PAD_LEFT);
+        $candidate = mb_substr($m[1], 0, 60 - strlen($tail)) . $tail;
     } else {
-        $candidate = $tag . '-2';
+        $candidate = mb_substr($tag, 0, 58) . '-2';
     }
     $candidate = mb_substr($candidate, 0, 60);
-    return DB::value('SELECT 1 FROM assets WHERE tag = ?', [$candidate]) ? assets_increment_tag($candidate) : $candidate;
+    return assets_identifier_collision($candidate) ? assets_increment_tag($candidate) : $candidate;
 }
 
 /** Resolve a posted manufacturer value: an existing id, or a new name to create. */

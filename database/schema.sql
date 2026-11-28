@@ -230,10 +230,14 @@ CREATE TABLE IF NOT EXISTS project_payments (
 CREATE TABLE IF NOT EXISTS asset_categories (
   id          INT UNSIGNED NOT NULL AUTO_INCREMENT,
   name        VARCHAR(120) NOT NULL,
+  parent_id   INT UNSIGNED NULL,
+  short_name  VARCHAR(30) NULL,
   icon        VARCHAR(60)  NOT NULL DEFAULT 'box',
   color       VARCHAR(7)   NOT NULL DEFAULT '#2fb344',
   sort_order  INT          NOT NULL DEFAULT 0,
-  PRIMARY KEY (id)
+  PRIMARY KEY (id),
+  KEY idx_ac_parent (parent_id),
+  CONSTRAINT fk_ac_parent FOREIGN KEY (parent_id) REFERENCES asset_categories(id) ON DELETE RESTRICT
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 CREATE TABLE IF NOT EXISTS manufacturers (
@@ -250,6 +254,7 @@ CREATE TABLE IF NOT EXISTS asset_types (
   category_id      INT UNSIGNED NULL,
   manufacturer_id  INT UNSIGNED NULL,
   description      TEXT         NULL,
+  tracking_mode    ENUM('serial','bulk','untracked') NOT NULL DEFAULT 'serial',
   product_link     VARCHAR(255) NULL,
   day_rate         DECIMAL(12,2) NOT NULL DEFAULT 0,
   week_rate        DECIMAL(12,2) NOT NULL DEFAULT 0,
@@ -266,6 +271,7 @@ CREATE TABLE IF NOT EXISTS assets (
   id                   INT UNSIGNED NOT NULL AUTO_INCREMENT,
   asset_type_id        INT UNSIGNED NOT NULL,
   tag                  VARCHAR(60)  NOT NULL,
+  quantity             INT UNSIGNED NOT NULL DEFAULT 1,
   serial               VARCHAR(120) NULL,
   notes                TEXT         NULL,
   storage_location_id  INT UNSIGNED NULL,
@@ -330,6 +336,10 @@ CREATE TABLE IF NOT EXISTS project_assets (
   id                    INT UNSIGNED NOT NULL AUTO_INCREMENT,
   project_id            INT UNSIGNED NOT NULL,
   asset_id              INT UNSIGNED NOT NULL,
+  quantity              INT UNSIGNED NOT NULL DEFAULT 1,
+  prepared_quantity     INT UNSIGNED NOT NULL DEFAULT 0,
+  picked_quantity       INT UNSIGNED NOT NULL DEFAULT 0,
+  returned_quantity     INT UNSIGNED NOT NULL DEFAULT 0,
   assignment_status_id  INT UNSIGNED NULL,
   custom_price          DECIMAL(12,2) NULL,
   discount_pct          DECIMAL(5,2) NOT NULL DEFAULT 0,
@@ -341,6 +351,90 @@ CREATE TABLE IF NOT EXISTS project_assets (
   CONSTRAINT fk_pa_project FOREIGN KEY (project_id)           REFERENCES projects (id)            ON DELETE CASCADE,
   CONSTRAINT fk_pa_asset   FOREIGN KEY (asset_id)             REFERENCES assets (id)              ON DELETE CASCADE,
   CONSTRAINT fk_pa_status  FOREIGN KEY (assignment_status_id) REFERENCES assignment_statuses (id) ON DELETE SET NULL
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS asset_type_components (
+  type_id INT UNSIGNED NOT NULL,
+  component_type_id INT UNSIGNED NOT NULL,
+  quantity INT UNSIGNED NOT NULL DEFAULT 1,
+  PRIMARY KEY (type_id, component_type_id),
+  CONSTRAINT fk_atc_type FOREIGN KEY (type_id) REFERENCES asset_types(id) ON DELETE CASCADE,
+  CONSTRAINT fk_atc_component FOREIGN KEY (component_type_id) REFERENCES asset_types(id) ON DELETE RESTRICT
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS asset_group_products (
+  group_id INT UNSIGNED NOT NULL,
+  asset_type_id INT UNSIGNED NOT NULL,
+  quantity INT UNSIGNED NOT NULL DEFAULT 1,
+  PRIMARY KEY (group_id, asset_type_id),
+  CONSTRAINT fk_agp_group FOREIGN KEY (group_id) REFERENCES asset_groups(id) ON DELETE CASCADE,
+  CONSTRAINT fk_agp_type FOREIGN KEY (asset_type_id) REFERENCES asset_types(id) ON DELETE RESTRICT
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS project_orders (
+  project_id INT UNSIGNED NOT NULL,
+  version INT UNSIGNED NOT NULL DEFAULT 0,
+  latest_revision_id INT UNSIGNED NULL,
+  barcode VARCHAR(190) NOT NULL,
+  PRIMARY KEY (project_id),
+  UNIQUE KEY uq_order_barcode (barcode),
+  CONSTRAINT fk_order_project FOREIGN KEY (project_id) REFERENCES projects(id) ON DELETE RESTRICT
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS project_order_lines (
+  project_id INT UNSIGNED NOT NULL,
+  asset_type_id INT UNSIGNED NOT NULL,
+  required_quantity INT UNSIGNED NOT NULL DEFAULT 0,
+  spare_quantity INT UNSIGNED NOT NULL DEFAULT 0,
+  rental_price DECIMAL(12,2) NOT NULL DEFAULT 0,
+  notes TEXT NULL,
+  PRIMARY KEY (project_id, asset_type_id),
+  CONSTRAINT fk_order_line_project FOREIGN KEY (project_id) REFERENCES projects(id) ON DELETE RESTRICT,
+  CONSTRAINT fk_order_line_type FOREIGN KEY (asset_type_id) REFERENCES asset_types(id) ON DELETE RESTRICT
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS project_order_revisions (
+  id INT UNSIGNED NOT NULL AUTO_INCREMENT,
+  project_id INT UNSIGNED NOT NULL,
+  revision_number INT UNSIGNED NOT NULL,
+  snapshot_json LONGTEXT NOT NULL,
+  created_by INT UNSIGNED NULL,
+  created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  PRIMARY KEY (id),
+  UNIQUE KEY uq_order_revision (project_id, revision_number),
+  CONSTRAINT fk_order_revision_project FOREIGN KEY (project_id) REFERENCES projects(id) ON DELETE RESTRICT,
+  CONSTRAINT fk_order_revision_user FOREIGN KEY (created_by) REFERENCES users(id) ON DELETE SET NULL
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS project_asset_operations (
+  id INT UNSIGNED NOT NULL AUTO_INCREMENT,
+  project_id INT UNSIGNED NOT NULL,
+  asset_id INT UNSIGNED NOT NULL,
+  operation ENUM('prep','pick','return') NOT NULL,
+  quantity INT UNSIGNED NOT NULL,
+  request_key VARCHAR(64) NOT NULL,
+  receipt_json LONGTEXT NOT NULL,
+  created_by INT UNSIGNED NULL,
+  created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  PRIMARY KEY (id),
+  UNIQUE KEY uq_order_operation_request (project_id, request_key),
+  KEY idx_order_operation_asset (asset_id, project_id),
+  CONSTRAINT fk_order_operation_project FOREIGN KEY (project_id) REFERENCES projects(id) ON DELETE RESTRICT,
+  CONSTRAINT fk_order_operation_asset FOREIGN KEY (asset_id) REFERENCES assets(id) ON DELETE RESTRICT,
+  CONSTRAINT fk_order_operation_user FOREIGN KEY (created_by) REFERENCES users(id) ON DELETE SET NULL
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS document_templates (
+  id INT UNSIGNED NOT NULL AUTO_INCREMENT,
+  name VARCHAR(190) NOT NULL,
+  kind VARCHAR(40) NOT NULL,
+  definition_json MEDIUMTEXT NOT NULL,
+  version INT UNSIGNED NOT NULL DEFAULT 1,
+  created_by INT UNSIGNED NULL,
+  created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  updated_at DATETIME NULL ON UPDATE CURRENT_TIMESTAMP,
+  PRIMARY KEY (id),
+  KEY idx_document_templates_kind (kind)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 -- ===== Maintenance module ==================================================

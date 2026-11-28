@@ -19,17 +19,18 @@ if ($find !== '') {
 
 $color = module_color('assets');
 page([
-    'title'   => 'Assets overview',
+    'title'   => 'Inventory overview',
     'libs'    => ['apexcharts'],
     'actions' => '<div class="btn-list">'
-        . (can('assets.create') ? btn('New type', url('assets/types/new'), 'category-plus', 'btn-outline-primary') . btn('New asset', url('assets/items/new'), 'plus') : '')
+        . btn('30-day availability', url('assets/availability'), 'calendar', 'btn-outline-primary')
+        . (can('assets.create') ? btn('New product / model', url('assets/types/new'), 'category-plus', 'btn-outline-primary') . btn('Add stock', url('assets/items/new'), 'plus') : '')
         . '</div>',
 ]);
 
 $typeCount = (int) DB::value('SELECT COUNT(*) FROM asset_types');
-$assetCount = (int) DB::value('SELECT COUNT(*) FROM assets WHERE deleted_at IS NULL AND archived = 0');
+$assetCount = (int) DB::value('SELECT COALESCE(SUM(quantity), 0) FROM assets WHERE deleted_at IS NULL AND archived = 0');
 $totalValue = (float) DB::value(
-    'SELECT COALESCE(SUM(x.eff_value), 0) FROM (SELECT ' . asset_rate_sql() . '
+    'SELECT COALESCE(SUM(x.eff_value * x.quantity), 0) FROM (SELECT a.quantity, ' . asset_rate_sql() . '
        FROM assets a JOIN asset_types t ON t.id = a.asset_type_id
       WHERE a.deleted_at IS NULL AND a.archived = 0) x'
 );
@@ -38,7 +39,7 @@ $flagged = (int) DB::value('SELECT COUNT(*) FROM assets a WHERE a.deleted_at IS 
 
 $byCat = DB::all(
     'SELECT COALESCE(c.name, \'Uncategorised\') AS name, COALESCE(c.color, \'#868e96\') AS color, COALESCE(c.icon, \'box\') AS icon,
-            COUNT(a.id) AS n, COALESCE(SUM(COALESCE(a.value, t.value)), 0) AS value
+            SUM(a.quantity) AS n, COALESCE(SUM(COALESCE(a.value, t.value) * a.quantity), 0) AS value
        FROM assets a JOIN asset_types t ON t.id = a.asset_type_id
   LEFT JOIN asset_categories c ON c.id = t.category_id
       WHERE a.deleted_at IS NULL AND a.archived = 0
@@ -70,7 +71,7 @@ $recent = DB::all(
       WHERE a.deleted_at IS NULL ORDER BY a.created_at DESC, a.id DESC LIMIT 8'
 );
 $topTypes = DB::all(
-    'SELECT t.id, t.name, c.color, c.icon, COUNT(a.id) AS n
+    'SELECT t.id, t.name, c.color, c.icon, SUM(a.quantity) AS n
        FROM asset_types t LEFT JOIN asset_categories c ON c.id = t.category_id
        JOIN assets a ON a.asset_type_id = t.id AND a.deleted_at IS NULL AND a.archived = 0
    GROUP BY t.id, t.name, c.color, c.icon ORDER BY n DESC, t.name LIMIT 6'
@@ -100,7 +101,7 @@ $maxTop = $topTypes ? max(array_map(fn ($r) => (int) $r['n'], $topTypes)) : 1;
         </div>
     </div>
 
-    <div class="col-sm-6 col-xl"><?= stat_card('Asset types', $typeCount, 'category', $color, url('assets/types')) ?></div>
+    <div class="col-sm-6 col-xl"><?= stat_card('Products / models', $typeCount, 'category', $color, url('assets/types')) ?></div>
     <div class="col-sm-6 col-xl"><?= stat_card('Individual assets', $assetCount, 'box', '#4299e1', url('assets/items')) ?></div>
     <div class="col-sm-6 col-xl"><?= stat_card('Total value', money($totalValue), 'cash', '#ae3ec9', '', 'Replacement value of active assets') ?></div>
     <div class="col-sm-6 col-xl"><?= stat_card('Out on projects', $outNow, 'truck-delivery', '#f76707', '', 'Right now') ?></div>
@@ -111,7 +112,7 @@ $maxTop = $topTypes ? max(array_map(fn ($r) => (int) $r['n'], $topTypes)) : 1;
             <div class="card-header"><h3 class="card-title"><?= icon('chart-donut', 'me-2') ?>Assets by category</h3></div>
             <div class="card-body">
                 <?php if (!$byCat): ?>
-                    <?= empty_state('No assets yet', 'Add asset types and assets to see the breakdown.', 'chart-donut') ?>
+                    <?= empty_state('No stock yet', 'Add products and stock to see the breakdown.', 'chart-donut') ?>
                 <?php else: ?>
                     <div data-chart='<?= e(json_encode($donut)) ?>'></div>
                 <?php endif; ?>
@@ -138,7 +139,7 @@ $maxTop = $topTypes ? max(array_map(fn ($r) => (int) $r['n'], $topTypes)) : 1;
                 <div class="card-actions"><a href="<?= e(url('assets/items', ['sort' => 'created', 'dir' => 'desc'])) ?>" class="btn btn-sm">View all</a></div>
             </div>
             <?php if (!$recent): ?>
-                <div class="card-body"><?= empty_state('No assets yet', 'Create an asset type, then add individual assets to it.', 'box', can('assets.create') ? btn('New asset', url('assets/items/new'), 'plus') : '') ?></div>
+                <div class="card-body"><?= empty_state('No stock yet', 'Create a product / model, then add individual units or bulk quantity.', 'box', can('assets.create') ? btn('Add stock', url('assets/items/new'), 'plus') : '') ?></div>
             <?php else: ?>
                 <div class="list-group list-group-flush">
                     <?php foreach ($recent as $r): ?>
@@ -161,7 +162,7 @@ $maxTop = $topTypes ? max(array_map(fn ($r) => (int) $r['n'], $topTypes)) : 1;
         <div class="card">
             <div class="card-header"><h3 class="card-title"><?= icon('trophy', 'me-2') ?>Largest stock</h3></div>
             <?php if (!$topTypes): ?>
-                <div class="card-body"><?= empty_state('No stock yet', 'Types with the most assets appear here.', 'category') ?></div>
+                <div class="card-body"><?= empty_state('No stock yet', 'Products with the most stock appear here.', 'category') ?></div>
             <?php else: ?>
                 <div class="card-body">
                     <?php foreach ($topTypes as $t): $pct = (int) round((int) $t['n'] / $maxTop * 100); ?>

@@ -86,9 +86,14 @@ if (is_file($configFile) && !empty($GLOBALS['APP_CONFIG']['db'])) {
         }
         throw $e;
     }
-    // Bring existing installs up to date with database/migrations/*.sql
-    if (APP_INSTALLED) {
-        Migrate::run();
+    // A failed upgrade must not prevent an administrator opening System to retry.
+    if (APP_INSTALLED && (string) setting('system.auto_migrate', '1') === '1') {
+        try {
+            Migrate::run();
+        } catch (Throwable $e) {
+            error_log('Database migration failed: ' . $e->getMessage());
+            $GLOBALS['APP_MIGRATION_FAILED'] = true;
+        }
     }
 }
 

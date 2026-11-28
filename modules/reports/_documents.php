@@ -1,0 +1,377 @@
+<?php
+defined('APP_ROOT') || exit;
+
+function document_kinds(): array
+{
+    return [
+        'pull-sheet' => 'Pull sheet', 'shop-order' => 'Shop order',
+        'prep-receipt' => 'Prep receipt', 'pick-receipt' => 'Pick receipt',
+        'return-receipt' => 'Return receipt', 'invoice' => 'Invoice',
+        'rental-receipt' => 'Rental receipt',
+    ];
+}
+
+/** Built-ins are always available, even before any custom templates are saved. */
+function document_defaults(string $kind): array
+{
+    $title = document_kinds()[$kind] ?? 'Document';
+    $note = match ($kind) {
+        'invoice' => 'Rental line summary only; taxes, payment terms and invoice numbering are not calculated.',
+        'rental-receipt' => 'Rental equipment receipt. This is not proof of payment.',
+        'prep-receipt', 'pick-receipt', 'return-receipt' => 'Recorded equipment operation receipt.',
+        default => 'Equipment quantities include all planned units.',
+    };
+    return ['styles' => ['font' => 'sans-serif', 'size' => 12, 'accent' => '#066fd1', 'align' => 'left'],
+        'blocks' => [
+            ['type' => 'heading', 'text' => $title],
+            ['type' => 'details', 'text' => ''],
+            ['type' => 'items', 'text' => 'Equipment'],
+            ['type' => 'totals', 'text' => ''],
+            ['type' => 'text', 'text' => $note],
+            ['type' => 'signature', 'text' => 'Received by / signature'],
+        ]];
+}
+
+function document_definition(mixed $data): array
+{
+    if (!is_array($data) || !is_array($data['blocks'] ?? null) || !is_array($data['styles'] ?? null)) {
+        throw new InvalidArgumentException('Invalid template structure.');
+    }
+    $s = $data['styles'];
+    if (!in_array($s['font'] ?? '', ['sans-serif', 'serif', 'monospace'], true)
+        || !in_array($s['align'] ?? '', ['left', 'center', 'right'], true)
+        || !is_numeric($s['size'] ?? null) || (int) $s['size'] < 9 || (int) $s['size'] > 20
+        || !is_string($s['accent'] ?? null) || !preg_match('/^#[0-9a-fA-F]{6}$/', $s['accent'])) {
+        throw new InvalidArgumentException('Choose supported font, alignment, size and colour values.');
+    }
+    if (count($data['blocks']) < 1 || count($data['blocks']) > 30) {
+        throw new InvalidArgumentException('Templates need between 1 and 30 blocks.');
+    }
+    $blocks = [];
+    $items = 0;
+    foreach ($data['blocks'] as $block) {
+        if (!is_array($block) || !in_array($block['type'] ?? '', ['heading', 'text', 'details', 'items', 'totals', 'signature'], true)
+            || !is_string($block['text'] ?? null) || mb_strlen($block['text']) > 4000) {
+            throw new InvalidArgumentException('Invalid block; text is limited to 4,000 characters.');
+        }
+        $items += $block['type'] === 'items' ? 1 : 0;
+        $blocks[] = ['type' => $block['type'], 'text' => $block['text']];
+    }
+    if ($items !== 1) {
+        throw new InvalidArgumentException('Keep exactly one equipment block so every document includes grouped quantities.');
+    }
+    return ['styles' => ['font' => $s['font'], 'size' => (int) $s['size'], 'accent' => strtolower($s['accent']), 'align' => $s['align']], 'blocks' => $blocks];
+}
+
+function document_template(string $key): array
+{
+    if (str_starts_with($key, 'builtin:')) {
+        $kind = substr($key, 8);
+        if (!isset(document_kinds()[$kind])) {
+            abort(404);
+        }
+        return ['id' => 0, 'name' => document_kinds()[$kind], 'kind' => $kind, 'version' => 1, 'definition' => document_defaults($kind)];
+    }
+    if (!ctype_digit($key) || (int) $key < 1) {
+        abort(404);
+    }
+    $row = DB::one('SELECT * FROM document_templates WHERE id = ?', [(int) $key]) ?? abort(404);
+    if (!isset(document_kinds()[$row['kind']])) {
+        abort(404);
+    }
+    $row['definition'] = document_definition(json_decode($row['definition_json'], true));
+    return $row;
+}
+
+function document_categories(array $categories, int $id): string
+{
+    $names = [];
+    $seen = [];
+    while ($id > 0 && isset($categories[$id]) && !isset($seen[$id])) {
+        $seen[$id] = true;
+        array_unshift($names, (string) $categories[$id]['name']);
+        $id = (int) ($categories[$id]['parent_id'] ?? 0);
+    }
+    return $names ? implode(' - ', $names) : 'Uncategorised';
+}
+
+function document_rows(array $rows, array $categories, bool $finance): array
+{
+    $grouped = [];
+    foreach ($rows as $r) {
+        $quantity = max(0, (int) ($r['quantity'] ?? 0));
+        if (!$quantity) {
+            continue;
+        }
+        $category = (string) ($r['category_name'] ?? document_categories($categories, (int) ($r['category_id'] ?? 0)));
+        $cost = $finance ? max(0, (float) ($r['unit_cost'] ?? 0)) : null;
+        $key = json_encode([$category, (int) $r['asset_type_id'], $cost]);
+        if (!isset($grouped[$key])) {
+            $grouped[$key] = ['category' => $category, 'name' => (string) $r['name'], 'quantity' => 0, 'unit_cost' => $cost, 'details' => []];
+        }
+        $grouped[$key]['quantity'] += $quantity;
+        foreach ($r['components'] ?? [] as $component) {
+            $grouped[$key]['details'][] = 'Includes ' . (int) ($component['quantity'] ?? 1) . ' × ' . (string) ($component['name'] ?? 'Component');
+        }
+        foreach ($r['linked_accessories'] ?? [] as $accessory) {
+            $grouped[$key]['details'][] = 'Linked accessory: ' . (string) ($accessory['name'] ?? 'Accessory') . ' [' . (string) ($accessory['tag'] ?? '') . ']';
+        }
+        $grouped[$key]['details'] = array_values(array_unique($grouped[$key]['details']));
+    }
+    $out = array_values($grouped);
+    usort($out, fn ($a, $b) => strnatcasecmp($a['category'], $b['category']) ?: strnatcasecmp($a['name'], $b['name']));
+    return $out;
+}
+
+function document_data(int $projectId, string $kind, int $revisionId = 0, int $operationId = 0): array
+{
+    if (!can('reports.view') || !can('projects.view')
+        || !can(in_array($kind, ['invoice', 'rental-receipt'], true) ? 'projects.finance' : 'projects.assets')) {
+        abort(403);
+    }
+    $project = DB::one('SELECT p.*, c.name AS client_name FROM projects p LEFT JOIN clients c ON c.id=p.client_id WHERE p.id=? AND p.deleted_at IS NULL', [$projectId]) ?? abort(404);
+    $categories = [];
+    foreach (DB::all('SELECT * FROM asset_categories') as $c) {
+        $categories[(int) $c['id']] = $c;
+    }
+    $finance = can('projects.finance');
+    $reference = 'Show #' . $projectId . ' · current order';
+    $rows = [];
+    $operation = match ($kind) {
+        'prep-receipt' => 'prep', 'pick-receipt' => 'pick', 'return-receipt' => 'return', default => null,
+    };
+    if ($operation) {
+        $params = [$projectId, $operation];
+        $where = '';
+        if ($operationId) {
+            $where = ' AND o.id=?';
+            $params[] = $operationId;
+        }
+        $rows = DB::all("SELECT t.id AS asset_type_id,t.name,t.category_id,COALESCE(a.day_rate,t.day_rate) AS day_rate,COALESCE(a.week_rate,t.week_rate) AS week_rate,o.quantity,o.receipt_json,o.created_at,
+            pa.custom_price,pa.discount_pct,l.rental_price
+            FROM project_asset_operations o JOIN assets a ON a.id=o.asset_id JOIN asset_types t ON t.id=a.asset_type_id
+            LEFT JOIN project_assets pa ON pa.project_id=o.project_id AND pa.asset_id=o.asset_id
+            LEFT JOIN project_order_lines l ON l.project_id=o.project_id AND l.asset_type_id=t.id
+            WHERE o.project_id=? AND o.operation=?$where ORDER BY o.id", $params);
+        foreach ($rows as &$row) {
+            $receipt = json_decode($row['receipt_json'], true);
+            $row['unit_cost'] = $receipt['unit_cost'] ?? $row['rental_price'] ?? hire_price((float) $row['day_rate'], (float) $row['week_rate'],
+                hire_days($project['start_at'], $project['end_at']), $row['custom_price'] === null ? null : (float) $row['custom_price'], (float) ($row['discount_pct'] ?? 0));
+            $row['name'] = $receipt['product'] ?? $row['name'];
+            $row['components'] = $receipt['components'] ?? [];
+            $row['linked_accessories'] = $receipt['linked_accessories'] ?? [];
+            if (isset($receipt['category_name'])) {
+                $row['category_name'] = $receipt['category_name'];
+            }
+            if ($operationId && isset($receipt['show_name'])) {
+                $project['name'] = $receipt['show_name'];
+            }
+        }
+        unset($row);
+        if ($operationId && !$rows) {
+            abort(404, 'Operation not found for this show and receipt type.');
+        }
+        $reference = $operationId ? 'Operation #' . $operationId . ' · ' . fmt_date($rows[0]['created_at'] ?? null, true) : ucfirst($operation) . ' operations · cumulative';
+    } elseif ($revisionId) {
+        $revision = DB::one('SELECT * FROM project_order_revisions WHERE id=? AND project_id=?', [$revisionId, $projectId]) ?? abort(404);
+        $snapshot = json_decode($revision['snapshot_json'], true);
+        $lines = is_array($snapshot) ? ($snapshot['lines'] ?? []) : [];
+        foreach ($lines as $line) {
+            $type = DB::one('SELECT id AS asset_type_id,name,category_id FROM asset_types WHERE id=?', [(int) ($line['asset_type_id'] ?? 0)]);
+            $type ??= ['asset_type_id' => (int) ($line['asset_type_id'] ?? 0), 'name' => $line['name'] ?? 'Removed product', 'category_id' => 0];
+            $type['name'] = $line['name'] ?? $type['name'];
+            if (isset($line['category_name'])) {
+                $type['category_name'] = $line['category_name'];
+            }
+            $rows[] = $type + ['quantity' => (int) ($line['required_quantity'] ?? 0) + (int) ($line['spare_quantity'] ?? 0), 'unit_cost' => $line['rental_price'] ?? 0,
+                'components' => $line['components'] ?? [], 'linked_accessories' => $line['linked_accessories'] ?? []];
+        }
+        if (is_array($snapshot['project'] ?? null)) {
+            foreach (['name', 'client_name', 'start_at', 'end_at'] as $field) {
+                if (array_key_exists($field, $snapshot['project'])) {
+                    $project[$field] = $snapshot['project'][$field];
+                }
+            }
+        }
+        $reference = 'Order revision #' . $revision['revision_number'];
+    } else {
+        $rows = DB::all('SELECT t.id AS asset_type_id,t.name,t.category_id,(l.required_quantity+l.spare_quantity) AS quantity,l.rental_price AS unit_cost
+            FROM project_order_lines l JOIN asset_types t ON t.id=l.asset_type_id WHERE l.project_id=?', [$projectId]);
+        $orderVersion = (int) (DB::value('SELECT version FROM project_orders WHERE project_id=?', [$projectId]) ?? 0);
+        if (!$rows && $orderVersion === 0) {
+            $rows = DB::all('SELECT t.id AS asset_type_id,t.name,t.category_id,pa.quantity,COALESCE(a.day_rate,t.day_rate) AS day_rate,COALESCE(a.week_rate,t.week_rate) AS week_rate,pa.custom_price,pa.discount_pct
+                FROM project_assets pa JOIN assets a ON a.id=pa.asset_id JOIN asset_types t ON t.id=a.asset_type_id WHERE pa.project_id=?', [$projectId]);
+            foreach ($rows as &$row) {
+                $row['unit_cost'] = hire_price((float) $row['day_rate'], (float) $row['week_rate'], hire_days($project['start_at'], $project['end_at']),
+                    $row['custom_price'] === null ? null : (float) $row['custom_price'], (float) $row['discount_pct']);
+            }
+            unset($row);
+            $reference = 'Show #' . $projectId . ' · physical allocations';
+        }
+        $components = [];
+        foreach (DB::all('SELECT c.type_id,c.quantity,t.name FROM asset_type_components c JOIN asset_types t ON t.id=c.component_type_id') as $component) {
+            $components[(int) $component['type_id']][] = $component;
+        }
+        $accessories = [];
+        foreach (DB::all('SELECT a.asset_type_id,child.tag,t.name FROM project_assets pa JOIN assets a ON a.id=pa.asset_id
+            JOIN assets child ON child.linked_asset_id=a.id OR a.linked_asset_id=child.id
+            JOIN asset_types t ON t.id=child.asset_type_id WHERE pa.project_id=?', [$projectId]) as $accessory) {
+            $accessories[(int) $accessory['asset_type_id']][] = $accessory;
+        }
+        foreach ($rows as &$row) {
+            $row['components'] = $components[(int) $row['asset_type_id']] ?? [];
+            $row['linked_accessories'] = $accessories[(int) $row['asset_type_id']] ?? [];
+        }
+        unset($row);
+    }
+    return ['show' => $project['name'], 'client' => $project['client_name'] ?? '', 'business' => setting('business.name', 'RMS'),
+        'dates' => fmt_date($project['start_at'], true) . ' – ' . fmt_date($project['end_at'], true),
+        'reference' => $reference, 'finance' => $finance, 'rows' => document_rows($rows, $categories, $finance),
+        'currency' => setting('business.currency_symbol', '£')];
+}
+
+function document_text(string $text, array $data): string
+{
+    $replace = [];
+    foreach (['show', 'client', 'business', 'dates', 'reference'] as $field) {
+        $replace['{{' . $field . '}}'] = (string) ($data[$field] ?? '');
+    }
+    return strtr($text, $replace);
+}
+
+function document_render(array $definition, array $data): string
+{
+    $definition = document_definition($definition);
+    $s = $definition['styles'];
+    $html = '<article class="document-paper" style="font-family:' . $s['font'] . ';font-size:' . $s['size'] . 'pt;--doc-accent:' . $s['accent'] . ';text-align:' . $s['align'] . '">';
+    $total = 0;
+    $quantity = 0;
+    foreach ($data['rows'] as $r) {
+        $quantity += $r['quantity'];
+        $total += $r['quantity'] * ($r['unit_cost'] ?? 0);
+    }
+    foreach ($definition['blocks'] as $b) {
+        $text = e(document_text($b['text'], $data));
+        switch ($b['type']) {
+            case 'heading': $html .= '<h1>' . $text . '</h1>'; break;
+            case 'text': $html .= '<p class="document-text">' . nl2br($text) . '</p>'; break;
+            case 'details':
+                $html .= '<p><strong>' . e($data['business']) . '</strong><br>' . e($data['show']) . '<br>' . e($data['client']) . '<br>' . e($data['dates']) . '<br>' . e($data['reference']) . '</p>';
+                break;
+            case 'items':
+                $html .= '<h2>' . $text . '</h2><table><thead><tr><th>Equipment</th><th>Total qty</th><th>Unit cost</th><th>Line total</th></tr></thead><tbody>';
+                $category = null;
+                foreach ($data['rows'] as $r) {
+                    if ($category !== $r['category']) {
+                        $category = $r['category'];
+                        $html .= '<tr class="document-category"><th colspan="4">' . e($category) . '</th></tr>';
+                    }
+                    $details = empty($r['details']) ? '' : '<br><small>' . implode('<br>', array_map('e', $r['details'])) . '</small>';
+                    $html .= '<tr><td>' . e($r['name']) . $details . '</td><td>' . $r['quantity'] . '</td><td>' . ($r['unit_cost'] === null ? 'Restricted' : e(money($r['unit_cost']))) . '</td><td>' . ($r['unit_cost'] === null ? 'Restricted' : e(money($r['unit_cost'] * $r['quantity']))) . '</td></tr>';
+                }
+                if (!$data['rows']) {
+                    $html .= '<tr><td colspan="4">No equipment recorded.</td></tr>';
+                }
+                $html .= '</tbody></table>';
+                break;
+            case 'totals':
+                $html .= '<p><strong>Total quantity: ' . $quantity . ($data['finance'] ? ' · Line total: ' . e(money($total)) : '') . '</strong></p>';
+                break;
+            case 'signature': $html .= '<p class="document-signature">' . $text . ' __________________________________</p>'; break;
+        }
+    }
+    return $html . '</article>';
+}
+
+function document_csv(array $data, string $name): never
+{
+    while (ob_get_level()) {
+        ob_end_clean();
+    }
+    header('Content-Type: text/csv; charset=utf-8');
+    header('Content-Disposition: attachment; filename="' . preg_replace('/[^a-zA-Z0-9_-]/', '-', $name) . '.csv"');
+    header('Cache-Control: private, no-store');
+    $out = fopen('php://output', 'w');
+    $safe = static fn ($v) => preg_match('/^[\s]*[=+@-]/u', (string) $v) ? "'" . $v : $v;
+    fputcsv($out, ['Category', 'Equipment', 'Total quantity', 'Unit cost', 'Line total']);
+    foreach ($data['rows'] as $r) {
+        $name = $r['name'] . (empty($r['details']) ? '' : ' · ' . implode('; ', $r['details']));
+        fputcsv($out, [$safe($r['category']), $safe($name), $r['quantity'], $r['unit_cost'] ?? '', $r['unit_cost'] === null ? '' : round($r['quantity'] * $r['unit_cost'], 2)]);
+    }
+    fclose($out);
+    exit;
+}
+
+function document_pdf_available(): bool
+{
+    $autoload = APP_ROOT . '/vendor/autoload.php';
+    if (!is_file($autoload)) {
+        return false;
+    }
+    require_once $autoload;
+    return class_exists(\Dompdf\Dompdf::class);
+}
+
+function document_pdf_bytes(array $definition, array $data): string
+{
+    if (!document_pdf_available()) {
+        throw new RuntimeException('PDF dependencies are not installed. Run composer install or use browser print.');
+    }
+    if (count($data['rows']) > 2000) {
+        throw new InvalidArgumentException('PDF is limited to 2,000 grouped rows. Use CSV for larger documents.');
+    }
+    $definition = document_definition($definition);
+    $directory = APP_ROOT . '/storage/documents';
+    if (!is_dir($directory) && !mkdir($directory, 0700, true) && !is_dir($directory)) {
+        throw new RuntimeException('PDF cache directory could not be created.');
+    }
+    if (!is_writable($directory)) {
+        throw new RuntimeException('PDF cache directory is not writable.');
+    }
+    $options = new \Dompdf\Options();
+    $options->setIsPhpEnabled(false);
+    $options->setIsJavascriptEnabled(false);
+    $options->setIsRemoteEnabled(false);
+    $options->setAllowedProtocols([]);
+    $options->setChroot(__DIR__);
+    $options->setTempDir($directory);
+    $options->setFontDir($directory);
+    $options->setFontCache($directory);
+    $options->setDefaultFont('DejaVu Sans');
+    $pdf = new \Dompdf\Dompdf($options);
+    $font = match ($definition['styles']['font']) {
+        'serif' => 'DejaVu Serif', 'monospace' => 'DejaVu Sans Mono', default => 'DejaVu Sans',
+    };
+    $color = $definition['styles']['accent'];
+    $css = '@page{margin:15mm}body{color:#182433}.document-paper{font-family:"' . $font . '"!important;line-height:1.4}'
+        . 'h1,h2{color:' . $color . '}h1{font-size:2em}h2{font-size:1.3em}table{width:100%;border-collapse:collapse;text-align:left;font-size:.85em}'
+        . 'td,th{padding:6px;border-bottom:1px solid #ddd}.document-category th{background:#f0f2f5;color:' . $color . '}'
+        . 'tr{page-break-inside:avoid}thead{display:table-header-group}.document-signature{margin-top:30px}';
+    $html = '<!doctype html><html><head><meta charset="UTF-8"><style>' . $css . '</style></head><body>'
+        . document_render($definition, $data) . '</body></html>';
+    $pdf->loadHtml($html, 'UTF-8');
+    $pdf->setPaper('A4');
+    $pdf->render();
+    return $pdf->output();
+}
+
+function document_pdf(array $definition, array $data, string $name): never
+{
+    try {
+        $bytes = document_pdf_bytes($definition, $data);
+    } catch (InvalidArgumentException $ex) {
+        abort(422, $ex->getMessage());
+    } catch (Throwable $ex) {
+        error_log('Document PDF failed: ' . $ex->getMessage());
+        abort(503, 'PDF could not be generated. Check Composer installation and storage permissions, or use browser print.');
+    }
+    while (ob_get_level()) {
+        ob_end_clean();
+    }
+    header('Content-Type: application/pdf');
+    header('Content-Disposition: attachment; filename="' . preg_replace('/[^a-zA-Z0-9_-]/', '-', $name) . '.pdf"');
+    header('Cache-Control: private, no-store');
+    header('X-Content-Type-Options: nosniff');
+    echo $bytes;
+    exit;
+}

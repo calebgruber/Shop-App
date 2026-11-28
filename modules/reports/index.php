@@ -4,7 +4,7 @@ require_once __DIR__ . '/_lib.php';
 
 page([
     'title'   => 'Reports',
-    'actions' => btn('Report library', url('reports/library'), 'books', 'btn-primary'),
+    'actions' => btn('Documents', url('reports/documents'), 'files') . ' ' . btn('Templates', url('reports/templates'), 'template') . ' ' . btn('Report library', url('reports/library'), 'books', 'btn-primary'),
 ]);
 
 $reports = reports_visible();

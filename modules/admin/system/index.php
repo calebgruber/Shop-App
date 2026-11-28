@@ -22,6 +22,23 @@ $dirUsage = function (string $dir): array {
 $cacheDir = APP_ROOT . '/storage/cache';
 
 if (is_post()) {
+    if (input('action') === 'migration_settings') {
+        setting_set('system.auto_migrate', bool_in('auto_migrate') ? null : '0');
+        audit('system.migration_settings', null, null, ['automatic' => bool_in('auto_migrate')]);
+        flash('success', 'Migration preference saved.');
+        redirect('admin/system');
+    }
+    if (input('action') === 'run_migrations') {
+        try {
+            $applied = Migrate::run();
+            audit('system.migrations', null, null, ['applied' => $applied]);
+            flash('success', $applied ? count($applied) . ' database update(s) applied.' : 'Your database is already up to date.');
+        } catch (Throwable $e) {
+            error_log('Manual database migration failed: ' . $e->getMessage());
+            flash('danger', 'The update could not complete. Check the server error log before retrying. Applied updates are preserved.');
+        }
+        redirect('admin/system');
+    }
     if (input('action') !== 'clear_cache') {
         abort(400);
     }
@@ -87,6 +104,27 @@ $postMax = (string) ini_get('post_max_size');
 $local = tabler_is_local();
 $okBadge = fn (bool $ok, string $yes = 'OK', string $no = 'Missing') => $ok ? badge($yes, '#2fb344') : badge($no, '#d63939');
 ?>
+<div class="card mb-3">
+    <div class="card-header"><h3 class="card-title"><?= icon('database', 'me-2') ?>Database updates</h3></div>
+    <div class="card-body">
+        <p class="text-secondary">Back up the database before applying updates. Only migration files shipped with this application can run.</p>
+        <?php $pending = Migrate::pending(); $appliedNumbers = Migrate::applied(); ?>
+        <div class="table-responsive">
+            <table class="table table-sm">
+                <thead><tr><th>Migration</th><th>Status</th></tr></thead>
+                <tbody><?php foreach (Migrate::files() as $number => $file): ?>
+                    <tr><td><?= e(basename($file)) ?></td><td><?= in_array($number, $appliedNumbers, true) ? badge('Applied', '#2fb344') : badge('Pending', '#f59f00') ?></td></tr>
+                <?php endforeach; ?></tbody>
+            </table>
+        </div>
+        <?= post_button(url('admin/system'), $pending ? 'Run ' . count($pending) . ' pending update(s)' : 'Check for database updates', 'database', 'btn-primary', ['action' => 'run_migrations'], 'Have you backed up the database? Apply all pending updates now?') ?>
+        <form method="post" action="<?= e(url('admin/system')) ?>" class="mt-3">
+            <?= csrf_field() ?><input type="hidden" name="action" value="migration_settings">
+            <?= form_switch('auto_migrate', 'Automatically apply database updates on page load', (string) setting('system.auto_migrate', '1') === '1') ?>
+            <button class="btn btn-outline-secondary" type="submit">Save update preference</button>
+        </form>
+    </div>
+</div>
 <div class="row row-deck row-cards mb-3">
     <div class="col-sm-6 col-lg-3"><?= stat_card('App version', 'v' . APP_VERSION, 'package', '#182433') ?></div>
     <div class="col-sm-6 col-lg-3"><?= stat_card('PHP', PHP_VERSION, 'brand-php', '#777bb3') ?></div>

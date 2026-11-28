@@ -14,7 +14,7 @@ if (is_post()) {
     }
     DB::update('asset_groups', $data, ['id' => $group['id']]);
     audit('asset_group.update', 'asset_group', (int) $group['id'], ['changed' => assets_changed($data, $group)]);
-    flash('success', 'Group saved.');
+    flash('success', 'Package saved.');
     redirect('assets/groups/' . $group['id']);
 }
 

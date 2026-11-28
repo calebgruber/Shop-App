@@ -4,13 +4,14 @@ require_once __DIR__ . '/../_lib.php';
 
 $view = enum_in('view', ['list', 'grid'], 'list', 'get');
 page([
-    'title'   => 'Catalogue',
+    'title'   => 'Catalogue · products / models',
     'actions' => '<div class="btn-list">'
         . '<div class="btn-group" role="group">'
         . '<a href="' . e(url_with(['view' => 'list', 'page' => null])) . '" class="btn btn-icon' . ($view === 'list' ? ' active' : '') . '" title="List view" aria-label="List view">' . icon('list') . '</a>'
         . '<a href="' . e(url_with(['view' => 'grid', 'page' => null])) . '" class="btn btn-icon' . ($view === 'grid' ? ' active' : '') . '" title="Grid view" aria-label="Grid view">' . icon('layout-grid') . '</a>'
         . '</div>'
-        . (can('assets.create') ? btn('New asset type', url('assets/types/new'), 'plus') : '')
+        . btn('30-day availability', url('assets/availability'), 'calendar', 'btn-outline-primary')
+        . (can('assets.create') ? btn('New product / model', url('assets/types/new'), 'plus') : '')
         . '</div>',
 ]);
 
@@ -24,8 +25,7 @@ if ($q !== '') {
     $params += ['q1' => DB::like($q), 'q2' => DB::like($q), 'q3' => DB::like($q)];
 }
 if ($cat > 0) {
-    $where[] = 't.category_id = :cat';
-    $params['cat'] = $cat;
+    $where[] = 't.category_id IN (' . implode(',', assets_category_descendants($cat)) . ')';
 } elseif (query('category') === 'none') {
     $where[] = 't.category_id IS NULL';
 }
@@ -42,12 +42,12 @@ $sort = sort_sql([
 $p = paginate(
     "SELECT COUNT(*) $from $w",
     "SELECT t.*, c.name AS cat, c.color, c.icon, m.name AS man,
-            (SELECT COUNT(*) FROM assets a WHERE a.asset_type_id = t.id AND a.deleted_at IS NULL AND a.archived = 0) AS asset_count
+            (SELECT COALESCE(SUM(a.quantity), 0) FROM assets a WHERE a.asset_type_id = t.id AND a.deleted_at IS NULL AND a.archived = 0) AS asset_count
        $from $w {$sort[0]}, t.name",
     $params,
     $view === 'grid' ? 24 : 25
 );
-$catOptions = ['' => 'All categories', 'none' => 'Uncategorised'] + options_lookup('asset_categories');
+$catOptions = ['' => 'All categories (with children)', 'none' => 'Uncategorised'] + assets_category_options();
 $manOptions = ['' => 'All manufacturers'] + assets_manufacturer_options();
 ?>
 <div class="card mb-3">
@@ -75,7 +75,7 @@ $manOptions = ['' => 'All manufacturers'] + assets_manufacturer_options();
 </div>
 
 <?php if (!$p['rows']): ?>
-    <div class="card"><div class="card-body"><?= empty_state('No asset types found', $q || $cat || $man ? 'Try a different search or filter.' : 'The catalogue lists every kind of equipment you own. Add your first type to get started.', 'category', can('assets.create') ? btn('New asset type', url('assets/types/new'), 'plus') : '') ?></div></div>
+    <div class="card"><div class="card-body"><?= empty_state('No products found', $q || $cat || $man ? 'Try a different search or filter.' : 'Products describe models of equipment. Stock records describe the units or quantity you own.', 'category', can('assets.create') ? btn('New product / model', url('assets/types/new'), 'plus') : '') ?></div></div>
 <?php elseif ($view === 'grid'): ?>
     <div class="row row-cards">
         <?php foreach ($p['rows'] as $t): $c = hex_color($t['color'], '#868e96'); ?>
@@ -87,7 +87,7 @@ $manOptions = ['' => 'All manufacturers'] + assets_manufacturer_options();
                             <?= assets_cat_avatar($t['icon'], $t['color'], 'lg') ?>
                             <div class="ms-auto text-end">
                                 <div class="h2 m-0"><?= (int) $t['asset_count'] ?></div>
-                                <div class="small text-secondary">asset<?= (int) $t['asset_count'] === 1 ? '' : 's' ?></div>
+                                <div class="small text-secondary"><?= e($t['tracking_mode']) ?> · units owned</div>
                             </div>
                         </div>
                         <h3 class="card-title mb-1 text-truncate" title="<?= e($t['name']) ?>"><?= e($t['name']) ?></h3>
@@ -113,7 +113,7 @@ $manOptions = ['' => 'All manufacturers'] + assets_manufacturer_options();
                     <?= sort_th('Manufacturer', 'manufacturer', $sort) ?>
                     <?= sort_th('Day rate', 'day_rate', $sort, 'text-end') ?>
                     <?= sort_th('Value', 'value', $sort, 'text-end') ?>
-                    <?= sort_th('Assets', 'assets', $sort, 'text-end') ?>
+                    <?= sort_th('Units owned', 'assets', $sort, 'text-end') ?>
                     <th class="w-1"></th>
                 </tr></thead>
                 <tbody>
@@ -127,7 +127,7 @@ $manOptions = ['' => 'All manufacturers'] + assets_manufacturer_options();
                         <td class="text-secondary"><?= e($t['man'] ?? '—') ?></td>
                         <td class="text-end"><?= e(money($t['day_rate'])) ?></td>
                         <td class="text-end"><?= e(money($t['value'])) ?></td>
-                        <td class="text-end"><span class="badge bg-green-lt"><?= (int) $t['asset_count'] ?></span></td>
+                        <td class="text-end"><span class="badge bg-green-lt"><?= (int) $t['asset_count'] ?></span><div class="small text-secondary"><?= e($t['tracking_mode']) ?></div></td>
                         <td>
                             <div class="dropdown">
                                 <button class="btn btn-sm btn-icon" data-bs-toggle="dropdown" aria-label="Actions"><?= icon('dots-vertical') ?></button>

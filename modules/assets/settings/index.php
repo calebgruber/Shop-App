@@ -6,6 +6,40 @@ require_once __DIR__ . '/../_lib.php';
 $tab = enum_in('tab', ['categories', 'manufacturers', 'statuses', 'tagging'], 'categories', 'get');
 $back = fn (string $t) => redirect('assets/settings', ['tab' => $t]);
 
+if (is_post() && query('action') === 'category_order') {
+    page(['layout' => false]);
+    $raw = json_decode((string) file_get_contents('php://input'), true);
+    $posted = is_array($raw) && is_array($raw['items'] ?? null) ? $raw['items'] : [];
+    if (count($posted) > 1000) {
+        json_response(['error' => 'Too many categories'], 422);
+    }
+    $ok = DB::transaction(function () use ($posted) {
+        $existing = DB::all('SELECT id, parent_id FROM asset_categories ORDER BY id FOR UPDATE');
+        $parents = [];
+        foreach ($posted as $item) {
+            if (!is_array($item) || !is_int($item['id'] ?? null) || $item['id'] <= 0
+                || !(($item['parent_id'] ?? null) === null || (is_int($item['parent_id']) && $item['parent_id'] > 0))
+                || array_key_exists($item['id'], $parents)) {
+                return false;
+            }
+            $parents[$item['id']] = $item['parent_id'] ?? null;
+        }
+        $expected = array_map('intval', array_column($existing, 'id'));
+        $actual = array_keys($parents);
+        sort($expected);
+        sort($actual);
+        if ($expected !== $actual || !assets_valid_hierarchy($parents)) {
+            return false;
+        }
+        foreach ($posted as $order => $item) {
+            DB::update('asset_categories', ['parent_id' => $parents[$item['id']], 'sort_order' => $order], ['id' => $item['id']]);
+        }
+        audit('asset_category.reorder', 'asset_category', null, ['items' => $posted]);
+        return true;
+    });
+    json_response($ok ? ['ok' => true] : ['error' => 'Invalid hierarchy or stale category list. Reload and try again.'], $ok ? 200 : 422);
+}
+
 if (is_post()) {
     $action = (string) input('action');
     $id = id_in('id');
@@ -15,26 +49,46 @@ if (is_post()) {
                 'name'  => str_in('name', 120),
                 'icon'  => preg_replace('/[^a-z0-9-]/', '', strtolower(str_in('icon', 60))) ?: 'box',
                 'color' => color_in('color', '#2fb344'),
+                'short_name' => str_in('short_name', 30) ?: assets_abbreviation(str_in('name', 120)),
+                'parent_id' => id_in('parent_id'),
             ];
             if ($data['name'] === '') {
                 flash('danger', 'A category needs a name.');
                 $back('categories');
             }
-            if ($id) {
-                $row = DB::one('SELECT * FROM asset_categories WHERE id = ?', [$id]) ?? abort(404);
-                DB::update('asset_categories', $data, ['id' => $id]);
-                audit('asset_category.update', 'asset_category', $id, ['changed' => assets_changed($data, $row)]);
-            } else {
-                $data['sort_order'] = (int) DB::value('SELECT COALESCE(MAX(sort_order), 0) + 1 FROM asset_categories');
-                $id = DB::insert('asset_categories', $data);
-                audit('asset_category.create', 'asset_category', $id, ['name' => $data['name']]);
+            try {
+            DB::transaction(function () use ($id, $data) {
+                $rows = DB::all('SELECT id, parent_id FROM asset_categories ORDER BY id FOR UPDATE');
+                $parents = array_column($rows, 'parent_id', 'id');
+                if ($data['parent_id'] && !array_key_exists($data['parent_id'], $parents)) {
+                    throw new DomainException('Choose a valid parent category.');
+                }
+                $parents[$id ?: -1] = $data['parent_id'];
+                if (!assets_valid_hierarchy($parents)) {
+                    throw new DomainException('A category cannot be its own ancestor.');
+                }
+                if ($id) {
+                    $row = DB::one('SELECT * FROM asset_categories WHERE id = ?', [$id]) ?? abort(404);
+                    DB::update('asset_categories', $data, ['id' => $id]);
+                    audit('asset_category.update', 'asset_category', $id, ['changed' => assets_changed($data, $row)]);
+                } else {
+                    $data['sort_order'] = (int) DB::value('SELECT COALESCE(MAX(sort_order), 0) + 1 FROM asset_categories');
+                    $newId = DB::insert('asset_categories', $data);
+                    audit('asset_category.create', 'asset_category', $newId, ['name' => $data['name']]);
+                }
+            });
+            } catch (DomainException $ex) {
+                flash('danger', $ex->getMessage());
+                $back('categories');
             }
             flash('success', 'Category saved.');
             $back('categories');
         case 'category_delete':
             $n = (int) DB::value('SELECT COUNT(*) FROM asset_types WHERE category_id = ?', [(int) $id]);
-            if ($n) {
-                flash('danger', 'This category is used by ' . $n . ' asset type' . ($n === 1 ? '' : 's') . ' and cannot be deleted.');
+            if (DB::value('SELECT 1 FROM asset_categories WHERE parent_id = ? LIMIT 1', [(int) $id])) {
+                flash('danger', 'Move or delete child categories first.');
+            } elseif ($n) {
+                flash('danger', 'This category is used by ' . $n . ' product' . ($n === 1 ? '' : 's') . ' and cannot be deleted.');
             } elseif ($row = DB::one('SELECT * FROM asset_categories WHERE id = ?', [(int) $id])) {
                 DB::delete('asset_categories', ['id' => $id]);
                 audit('asset_category.delete', 'asset_category', $id, ['name' => $row['name']]);
@@ -72,7 +126,7 @@ if (is_post()) {
         case 'manufacturer_delete':
             $n = (int) DB::value('SELECT COUNT(*) FROM asset_types WHERE manufacturer_id = ?', [(int) $id]);
             if ($n) {
-                flash('danger', 'This manufacturer is used by ' . $n . ' asset type' . ($n === 1 ? '' : 's') . ' and cannot be deleted.');
+                flash('danger', 'This manufacturer is used by ' . $n . ' product' . ($n === 1 ? '' : 's') . ' and cannot be deleted.');
             } elseif ($row = DB::one('SELECT * FROM manufacturers WHERE id = ?', [(int) $id])) {
                 DB::delete('manufacturers', ['id' => $id]);
                 audit('manufacturer.delete', 'manufacturer', $id, ['name' => $row['name']]);
@@ -148,41 +202,68 @@ $modals = '';
     </div>
 
 <?php if ($tab === 'categories'):
-    $rows = DB::all('SELECT c.*, (SELECT COUNT(*) FROM asset_types t WHERE t.category_id = c.id) AS n FROM asset_categories c ORDER BY c.sort_order, c.name');
+    $rows = assets_category_rows();
+    $counts = DB::pairs('SELECT category_id, COUNT(*) FROM asset_types GROUP BY category_id');
     $form = fn (?array $r) => assets_modal(
         'categories-modal-' . ($r['id'] ?? 'new'),
         $r ? 'Edit category' : 'New category',
         $self,
         assets_modal_input('name', 'Name', $r['name'] ?? '', 'c' . ($r['id'] ?? 'new'), ['required' => true, 'maxlength' => 120])
+            . assets_modal_input('short_name', 'Short name (blank = automatic abbreviation)', $r['short_name'] ?? '', 'c' . ($r['id'] ?? 'new'), ['maxlength' => 30])
+            . '<div class="mb-3"><label class="form-label">Parent category</label><select name="parent_id" class="form-select"><option value="">— Top level —</option>'
+            . implode('', array_map(fn ($id, $name) => '<option value="' . (int) $id . '"' . ((int) ($r['parent_id'] ?? 0) === (int) $id ? ' selected' : '') . '>' . e($name) . '</option>', array_keys(assets_category_options()), assets_category_options()))
+            . '</select></div>'
             . '<div class="row"><div class="col-md-7">' . assets_modal_icon('icon', 'Icon', $r['icon'] ?? 'box', 'c' . ($r['id'] ?? 'new')) . '</div>'
             . '<div class="col-md-5">' . assets_modal_color('color', 'Colour', $r['color'] ?? '#2fb344', 'c' . ($r['id'] ?? 'new')) . '</div></div>',
         ['action' => 'category_save', 'id' => $r['id'] ?? '']
     );
     $modals .= $form(null);
     ?>
-    <div class="card-body border-bottom py-2 text-secondary small"><?= icon('arrows-sort', 'me-1') ?>Drag rows to change the order used in lists, pickers and charts.</div>
+    <div class="card-body border-bottom py-2 text-secondary small"><?= icon('arrows-sort', 'me-1') ?>Drag handles to reorder or move into a category's child area. Use Edit to change the parent without dragging. Cycles are rejected.</div>
     <?php if (!$rows): ?>
-        <div class="card-body"><?= empty_state('No categories', 'Categories group asset types, e.g. Lighting, Sound, Staging.', 'category') ?></div>
+        <div class="card-body"><?= empty_state('No categories', 'Categories group products, e.g. Lighting / Moving Heads.', 'category') ?></div>
     <?php else: ?>
-        <div class="table-responsive">
-            <table class="table table-vcenter card-table">
-                <thead><tr><th class="w-1"></th><th>Category</th><th>Icon</th><th class="text-end">Asset types</th><th class="w-1"></th></tr></thead>
-                <tbody data-sortable data-sort-url="<?= e(url('sort')) ?>" data-sort-table="asset_categories">
-                <?php foreach ($rows as $r): $modals .= $form($r); ?>
-                    <tr data-id="<?= (int) $r['id'] ?>">
-                        <td><span class="sortable-handle cursor-move text-secondary"><?= icon('grip-vertical') ?></span></td>
-                        <td><div class="d-flex align-items-center"><span class="me-2"><?= assets_cat_avatar($r['icon'], $r['color']) ?></span><span class="fw-bold"><?= e($r['name']) ?></span></div></td>
-                        <td class="text-secondary font-monospace small"><?= e($r['icon']) ?></td>
-                        <td class="text-end"><a href="<?= e(url('assets/types', ['category' => $r['id']])) ?>" class="badge bg-green-lt"><?= (int) $r['n'] ?></a></td>
-                        <td><div class="btn-list flex-nowrap">
-                            <a href="#" class="btn btn-sm btn-icon" data-bs-toggle="modal" data-bs-target="#categories-modal-<?= (int) $r['id'] ?>" title="Edit" aria-label="Edit"><?= icon('edit') ?></a>
-                            <?= (int) $r['n'] === 0 ? post_button($self, '', 'trash', 'btn-sm btn-ghost-danger btn-icon', ['action' => 'category_delete', 'id' => $r['id']], 'Delete category ' . $r['name'] . '?') : '' ?>
-                        </div></td>
-                    </tr>
-                <?php endforeach; ?>
-                </tbody>
-            </table>
-        </div>
+        <?php foreach ($rows as $r): $modals .= $form($r); endforeach;
+        $render = function (?int $parent) use (&$render, $rows, $counts, $self) {
+            echo '<div data-category-list data-parent="' . (int) $parent . '" class="ms-3 border-start ps-2 py-2" style="min-height:32px">';
+            foreach ($rows as $r) {
+                if (($r['parent_id'] === null ? null : (int) $r['parent_id']) !== $parent) { continue; }
+                echo '<div data-category-id="' . (int) $r['id'] . '"><div class="d-flex align-items-center gap-2 p-2 border rounded bg-body">'
+                    . '<span class="category-handle cursor-move">' . icon('grip-vertical') . '</span>'
+                    . assets_cat_avatar($r['icon'], $r['color']) . '<strong>' . e($r['name']) . '</strong><span class="text-secondary">' . e($r['short_name'] ?: assets_abbreviation($r['name'])) . '</span>'
+                    . '<a class="badge bg-green-lt ms-auto" href="' . e(url('assets/types', ['category' => $r['id']])) . '">' . (int) ($counts[$r['id']] ?? 0) . ' products</a>'
+                    . '<a class="btn btn-sm" data-bs-toggle="modal" href="#categories-modal-' . (int) $r['id'] . '">' . icon('edit') . ' Edit</a>'
+                    . post_button($self, '', 'trash', 'btn-sm btn-ghost-danger', ['action' => 'category_delete', 'id' => $r['id']], 'Delete category?') . '</div>';
+                $render((int) $r['id']);
+                echo '</div>';
+            }
+            echo '</div>';
+        };
+        echo '<div id="category-tree" class="card-body">';
+        $render(null);
+        echo '</div>'; ?>
+        <script nonce="<?= e(csp_nonce()) ?>">
+        document.addEventListener('DOMContentLoaded', function () {
+            var root = document.getElementById('category-tree');
+            root.querySelectorAll('[data-category-list]').forEach(function (list) {
+                Sortable.create(list, {
+                    group: 'inventory-categories', handle: '.category-handle', draggable: '[data-category-id]', animation: 150,
+                    onMove: function (event) { return !event.dragged.contains(event.to); },
+                    onEnd: function () {
+                        var items = Array.from(root.querySelectorAll('[data-category-id]')).map(function (item) {
+                            return {id: Number(item.dataset.categoryId), parent_id: Number(item.parentElement.dataset.parent) || null};
+                        });
+                        fetch(<?= json_encode(url('assets/settings', ['action' => 'category_order'])) ?>, {
+                            method: 'POST', credentials: 'same-origin',
+                            headers: {'Content-Type': 'application/json', 'X-CSRF-Token': document.querySelector('meta[name="csrf-token"]').content},
+                            body: JSON.stringify({items: items})
+                        }).then(function (response) { if (!response.ok) { throw new Error(); } })
+                        .catch(function () { alert('Could not save hierarchy. Reloading the saved categories.'); location.reload(); });
+                    }
+                });
+            });
+        });
+        </script>
     <?php endif; ?>
 
 <?php elseif ($tab === 'manufacturers'):
@@ -199,7 +280,7 @@ $modals = '';
     $modals .= $form(null);
     ?>
     <?php if (!$rows): ?>
-        <div class="card-body"><?= empty_state('No manufacturers', 'Add manufacturers here, or type a new name straight into the asset type form.', 'building-factory') ?></div>
+        <div class="card-body"><?= empty_state('No manufacturers', 'Add manufacturers here, or enter a new name in the product form.', 'building-factory') ?></div>
     <?php else: ?>
         <div class="card-body border-bottom py-2">
             <div class="input-icon"><span class="input-icon-addon"><?= icon('search') ?></span>
@@ -207,7 +288,7 @@ $modals = '';
         </div>
         <div class="table-responsive">
             <table class="table table-vcenter card-table" id="manufacturers">
-                <thead><tr><th>Manufacturer</th><th>Website</th><th>Notes</th><th class="text-end">Asset types</th><th class="w-1"></th></tr></thead>
+                <thead><tr><th>Manufacturer</th><th>Website</th><th>Notes</th><th class="text-end">Products</th><th class="w-1"></th></tr></thead>
                 <tbody>
                 <?php foreach ($rows as $r): $modals .= $form($r); ?>
                     <tr>

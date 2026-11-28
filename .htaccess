@@ -16,7 +16,7 @@ ServerSignature Off
     RewriteEngine On
 
     # Never serve application code, config, database dumps or storage directly
-    RewriteRule ^(app|modules|database|storage|tests|\.git)(/|$) - [F,L]
+    RewriteRule ^(app|modules|database|storage|tests|vendor|\.git)(/|$) - [F,L]
     RewriteRule (^|/)\. - [F,L]
 
     # Static files under /assets are served as-is

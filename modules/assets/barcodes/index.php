@@ -1,6 +1,7 @@
 <?php
 defined('APP_ROOT') || exit;
 require_once __DIR__ . '/../_lib.php';
+require_once __DIR__ . '/_render.php';
 
 $types = assets_barcode_types();
 
@@ -32,7 +33,7 @@ if (is_post()) {
         case 'add':
             $data = [
                 'value'       => str_in('value', 190),
-                'type'        => enum_in('type', array_keys($types), 'CODE_128'),
+                'type'        => assets_barcode_format(),
                 'asset_id'    => id_in('asset_id'),
                 'location_id' => id_in('location_id'),
                 'notes'       => str_in('notes', 255) ?: null,
@@ -42,6 +43,8 @@ if (is_post()) {
                 $errors['value'] = 'Enter or scan the barcode value.';
             } elseif (DB::value('SELECT 1 FROM asset_barcodes WHERE value = ?', [$data['value']])) {
                 $errors['value'] = 'This barcode is already registered.';
+            } elseif (assets_identifier_collision($data['value'], (int) $data['asset_id'])) {
+                $errors['value'] = 'That value already identifies other stock or a show.';
             }
             if ($data['asset_id'] && !DB::value('SELECT 1 FROM assets WHERE id = ? AND deleted_at IS NULL', [$data['asset_id']])) {
                 $errors['asset_id'] = 'Choose a valid asset.';
@@ -51,6 +54,10 @@ if (is_post()) {
             }
             if ($data['asset_id'] && $data['location_id']) {
                 $errors['location_id'] = 'A barcode can belong to an asset or a location, not both.';
+            }
+            if (!$errors) {
+                try { assets_barcode_svg($data['value'], $data['type']); }
+                catch (DomainException $ex) { $errors['value'] = $ex->getMessage(); }
             }
             if ($errors) {
                 fail_back($errors, 'assets/barcodes');
@@ -79,7 +86,7 @@ if (is_post()) {
     redirect('assets/barcodes');
 }
 
-page(['title' => 'Barcodes']);
+page(['title' => 'Barcodes', 'actions' => btn('Preview / print labels', url('assets/barcodes/labels', ['q' => str_in('q', 120, 'get')]), 'printer')]);
 
 $q = trim((string) query('q', ''));
 $show = enum_in('show', ['all', 'assets', 'locations', 'unassigned'], 'all', 'get');
@@ -143,7 +150,7 @@ $filterLink = fn (string $key, string $label, int $n) => '<a href="' . e(url_wit
                 <div class="card-body">
                     <div class="row">
                         <div class="col-md-7"><?= form_input('value', 'Value', '', ['required' => true, 'maxlength' => 190, 'icon' => 'barcode', 'placeholder' => 'Scan or type…']) ?></div>
-                        <div class="col-md-5"><?= form_select('type', 'Type', $types, 'CODE_128') ?></div>
+                        <div class="col-md-5"><?= form_input('barcode_format', 'Universal barcode format', $types[assets_barcode_format()], ['attrs' => ['readonly' => true], 'hint' => 'Configured in organisation settings. Existing barcodes retain their format.']) ?></div>
                         <div class="col-md-6"><?= form_select('asset_id', 'Asset', $preAsset, null, ['empty' => '— None —', 'remote' => assets_remote_url(), 'placeholder' => 'Search assets…']) ?></div>
                         <div class="col-md-6"><?= form_select('location_id', 'or Location', assets_location_options(), null, ['empty' => '— None —']) ?></div>
                         <div class="col-12"><?= form_input('notes', 'Notes', '', ['maxlength' => 255, 'wrap_class' => 'mb-0', 'hint' => 'Leave asset and location empty to pre-register spare labels.']) ?></div>
@@ -188,7 +195,7 @@ $filterLink = fn (string $key, string $label, int $n) => '<a href="' . e(url_wit
                 <tbody>
                 <?php foreach ($p['rows'] as $b): ?>
                     <tr>
-                        <td class="font-monospace fw-bold"><?= icon(in_array($b['type'], ['QR_CODE', 'DATA_MATRIX', 'AZTEC'], true) ? 'qrcode' : 'barcode', 'me-1') ?><?= e($b['value']) ?></td>
+                        <td class="font-monospace fw-bold"><a href="<?= e(url('assets/barcodes/labels', ['barcode' => $b['id']])) ?>"><img src="<?= e(url('assets/barcodes/' . $b['id'] . '/svg')) ?>" alt="<?= e($b['value']) ?>" loading="lazy" style="max-width:220px;max-height:72px;background:white"></a><div><?= e($b['value']) ?></div></td>
                         <td><?= badge($types[$b['type']] ?? $b['type'], '#2fb344') ?></td>
                         <td>
                             <?php if ($b['asset_id']): ?>
@@ -204,7 +211,7 @@ $filterLink = fn (string $key, string $label, int $n) => '<a href="' . e(url_wit
                         </td>
                         <td class="text-secondary"><?= e(truncate($b['notes'] ?? '', 60)) ?></td>
                         <td class="text-secondary"><?= e(fmt_date($b['created_at'])) ?></td>
-                        <td><?= $canEdit ? post_button(url('assets/barcodes'), '', 'trash', 'btn-sm btn-ghost-danger btn-icon', ['action' => 'delete', 'barcode_id' => $b['id']], 'Delete barcode ' . $b['value'] . '?') : '' ?></td>
+                        <td><?= btn('Print', url('assets/barcodes/labels', ['barcode' => $b['id']]), 'printer', 'btn-sm') ?><?= $canEdit ? post_button(url('assets/barcodes'), '', 'trash', 'btn-sm btn-ghost-danger btn-icon', ['action' => 'delete', 'barcode_id' => $b['id']], 'Delete barcode ' . $b['value'] . '?') : '' ?></td>
                     </tr>
                 <?php endforeach; ?>
                 </tbody>
