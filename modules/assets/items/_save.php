@@ -50,9 +50,9 @@ function asset_form_data(?array $existing = null): array
         'tag'                 => str_in('tag', 60),
         'serial'              => str_in('serial', 120) ?: null,
         'storage_location_id' => id_in('storage_location_id'),
-        'day_rate'            => dec_in('day_rate', null),
-        'week_rate'           => dec_in('week_rate', null),
-        'value'               => dec_in('value', null),
+        'day_rate'            => values_enabled() ? dec_in('day_rate', null) : ($existing['day_rate'] ?? null),
+        'week_rate'           => values_enabled() ? dec_in('week_rate', null) : ($existing['week_rate'] ?? null),
+        'value'               => values_enabled() ? dec_in('value', null) : ($existing['value'] ?? null),
         'mass_kg'             => dec_in('mass_kg', null),
         'custom_values'       => $custom ? json_encode($custom, JSON_UNESCAPED_UNICODE) : null,
         'linked_asset_id'     => id_in('linked_asset_id'),
@@ -105,7 +105,7 @@ function asset_form_data(?array $existing = null): array
     if ($data['storage_location_id'] && !DB::value('SELECT 1 FROM locations WHERE id = ?', [$data['storage_location_id']])) {
         $errors['storage_location_id'] = 'Choose a valid location.';
     }
-    foreach (['day_rate', 'week_rate', 'value', 'mass_kg'] as $k) {
+    foreach (values_enabled() ? ['day_rate', 'week_rate', 'value', 'mass_kg'] : ['mass_kg'] as $k) {
         if ($data[$k] !== null && ($data[$k] < 0 || $data[$k] > 9999999999)) {
             $errors[$k] = 'Enter a positive amount or leave blank to use the product default.';
         }

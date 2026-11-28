@@ -130,6 +130,9 @@ function form_input(string $name, string $label, mixed $value = '', array $o = [
 
 function form_money(string $name, string $label, mixed $value = '', array $o = []): string
 {
+    if (!values_enabled()) {
+        return '';
+    }
     return form_input($name, $label, $value === null ? '' : $value, $o + ['type' => 'number', 'step' => '0.01', 'min' => '0', 'prefix' => setting('business.currency_symbol', '£')]);
 }
 

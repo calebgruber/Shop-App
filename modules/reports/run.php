@@ -3,11 +3,14 @@ defined('APP_ROOT') || exit;
 require_once __DIR__ . '/_lib.php';
 
 $def = report_get(str_in('r', 80, 'get')) ?? abort(404, 'That report does not exist.');
-if (!can($def['permission'])) {
+if (!report_can_run($def)) {
     abort(403);
 }
 
 if (is_post() && input('action') === 'favourite') {
+    if (!csrf_valid()) {
+        abort(419);
+    }
     $on = report_toggle_favourite($def['slug']);
     flash('success', $on ? 'Added to your favourites.' : 'Removed from your favourites.');
     back('reports/run?r=' . $def['slug']);

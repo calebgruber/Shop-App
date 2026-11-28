@@ -96,8 +96,7 @@ if (is_post()) {
         $values = [
             'business.name'            => str_in('business_name', 120),
             'business.production_contact_label' => str_in('business_production_contact_label', 120) ?: 'Production Electrician',
-            'business.currency'        => enum_in('business_currency', array_keys($currencies), 'GBP'),
-            'business.currency_symbol' => str_in('business_currency_symbol', 5),
+            'business.values_enabled'  => bool_in('business_values_enabled') ? '1' : '0',
             'business.timezone'        => enum_in('business_timezone', $timezones, 'UTC'),
             'business.date_format'     => enum_in('business_date_format', array_keys($dateFormats), 'd M Y'),
             'business.email'           => email_in('business_email'),
@@ -105,10 +104,15 @@ if (is_post()) {
             'business.address'         => str_in('business_address', 500),
             'assets.barcode_format'     => enum_in('assets_barcode_format', array_keys(assets_barcode_types()), 'CODE_128'),
         ];
+        // Hidden currency controls cannot overwrite the saved currency, including on re-enable.
+        if (values_enabled() && $values['business.values_enabled'] === '1') {
+            $values['business.currency'] = enum_in('business_currency', array_keys($currencies), 'GBP');
+            $values['business.currency_symbol'] = str_in('business_currency_symbol', 5);
+        }
         if ($values['business.name'] === '') {
             $errors['business_name'] = 'Please enter the business name.';
         }
-        if ($values['business.currency_symbol'] === '') {
+        if (isset($values['business.currency_symbol']) && $values['business.currency_symbol'] === '') {
             $errors['business_currency_symbol'] = 'Please enter a currency symbol, e.g. £.';
         }
         if (str_in('business_email', 190) !== '' && $values['business.email'] === '') {
@@ -209,10 +213,13 @@ $cfg = (array) config('security', []);
                 <div class="col-md-6">
                     <?= form_input('business_name', 'Business name', setting('business.name', ''), ['required' => true, 'maxlength' => 120, 'icon' => 'building-store', 'hint' => 'Shown in the navigation bar, page titles and sign-in page.']) ?>
                     <?= form_input('business_production_contact_label', 'Production contact label', setting('business.production_contact_label', 'Production Electrician'), ['maxlength' => 120, 'hint' => 'Company-preferred label for the free-text show contact. Leave blank for Production Electrician.']) ?>
+                    <?= form_switch('business_values_enabled', 'Enable financial prices and asset values', values_enabled(), ['hint' => 'Disable to hide financial fields, reports and documents across this instance. Existing amounts are preserved.']) ?>
+                    <?php if (values_enabled()): ?>
                     <div class="row">
                         <div class="col-8"><?= form_select('business_currency', 'Currency', $currencies, setting('business.currency', 'GBP')) ?></div>
                         <div class="col-4"><?= form_input('business_currency_symbol', 'Symbol', setting('business.currency_symbol', '£'), ['required' => true, 'maxlength' => 5]) ?></div>
                     </div>
+                    <?php endif; ?>
                     <?= form_select('business_timezone', 'Time zone', array_combine($timezones, $timezones), setting('business.timezone', 'UTC'), ['hint' => 'Used for all dates and times. Current server time: ' . date('H:i')]) ?>
                     <?= form_select('business_date_format', 'Date format', $dateFormats, setting('business.date_format', 'd M Y')) ?>
                 </div>

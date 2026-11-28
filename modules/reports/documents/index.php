@@ -38,7 +38,8 @@ if (is_post()) {
     return;
 }
 $projects = DB::all('SELECT id,name FROM projects WHERE deleted_at IS NULL AND archived=0 ORDER BY name LIMIT 500');
-$custom = DB::all('SELECT id,name,kind FROM document_templates ORDER BY name');
+$custom = array_filter(DB::all('SELECT id,name,kind FROM document_templates ORDER BY name'),
+    fn ($t) => document_can_view($t['kind']));
 $operationKind = document_operation_kind($template['kind']);
 $revisions = $projectId && !$operationKind ? DB::all('SELECT id,revision_number,created_at FROM project_order_revisions WHERE project_id=? ORDER BY revision_number DESC', [$projectId]) : [];
 $operations = $projectId && $operationKind ? DB::all('SELECT id,created_at,quantity FROM project_asset_operations WHERE project_id=? AND operation=? ORDER BY id DESC LIMIT 500', [$projectId, $operationKind]) : [];
@@ -49,13 +50,13 @@ page(['title' => 'Documents', 'pretitle' => 'Reports', 'actions' => btn('Templat
     <div class="row g-3">
         <div class="col-md-4"><label class="form-label" for="document-show">Show</label><select class="form-select" id="document-show" name="project_id" required><option value="">Choose show</option><?php foreach ($projects as $p): ?><option value="<?= (int) $p['id'] ?>" <?= $projectId === (int) $p['id'] ? 'selected' : '' ?>><?= e($p['name']) ?></option><?php endforeach; ?></select></div>
         <div class="col-md-4"><label class="form-label" for="document-template">Template</label><select class="form-select" id="document-template" name="template">
-            <optgroup label="Built-in templates"><?php foreach (document_kinds() as $kind => $label): ?><option value="builtin:<?= e($kind) ?>" <?= $key === 'builtin:' . $kind ? 'selected' : '' ?>><?= e($label) ?></option><?php endforeach; ?></optgroup>
+            <optgroup label="Built-in templates"><?php foreach (document_visible_kinds() as $kind => $label): if (!document_can_view($kind)) continue; ?><option value="builtin:<?= e($kind) ?>" <?= $key === 'builtin:' . $kind ? 'selected' : '' ?>><?= e($label) ?></option><?php endforeach; ?></optgroup>
             <optgroup label="Custom templates"><?php foreach ($custom as $t): ?><option value="<?= (int) $t['id'] ?>" <?= $key === (string) $t['id'] ? 'selected' : '' ?>><?= e($t['name']) ?></option><?php endforeach; ?></optgroup>
         </select></div>
         <div class="col-md-4"><?php if ($operationKind): ?><label class="form-label" for="document-operation">Recorded operation</label><select class="form-select" id="document-operation" name="operation_id"><option value="0">All <?= e($operationKind) ?> operations (cumulative)</option><?php foreach ($operations as $op): ?><option value="<?= (int) $op['id'] ?>" <?= $operationId === (int) $op['id'] ? 'selected' : '' ?>>#<?= (int) $op['id'] ?> · <?= e($op['created_at']) ?> · <?= (int) $op['quantity'] ?> units</option><?php endforeach; ?></select>
         <?php else: ?><label class="form-label" for="document-revision">Order version</label><select class="form-select" id="document-revision" name="revision_id"><option value="0">Latest created revision / physical allocation fallback</option><?php foreach ($revisions as $r): ?><option value="<?= (int) $r['id'] ?>" <?= $revisionId === (int) $r['id'] ? 'selected' : '' ?>>Revision <?= (int) $r['revision_number'] ?> · <?= e($r['created_at']) ?></option><?php endforeach; ?></select><?php endif; ?></div>
     </div>
-    <p class="text-secondary small mt-3">Order documents use the latest explicitly created revision, not unsaved draft edits. Quantities are combined totals; required/spare breakdown is never exported. Cost requires finance permission. Invoice is a rental line summary, not a tax/accounting invoice; rental receipt is not proof of payment.</p>
+    <p class="text-secondary small mt-3">Order documents use the latest explicitly created revision, not unsaved draft edits. Quantities are combined totals; required/spare breakdown is never exported.<?php if (values_enabled() && can('projects.finance')): ?> Cost requires finance permission. Invoice is a rental line summary, not a tax/accounting invoice; rental receipt is not proof of payment.<?php endif; ?></p>
     <button class="btn btn-primary" type="submit">Preview document</button>
 </div></form></div>
 <?php if ($data): ?>

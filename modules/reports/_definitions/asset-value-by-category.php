@@ -5,6 +5,8 @@ return [
     'title'       => 'Asset value by category',
     'description' => 'Replacement value, count, mass and daily hire potential of the stock, per category.',
     'category'    => 'Assets',
+    'permission'  => 'assets.view',
+    'financial'   => true,
     'icon'        => 'pig-money',
     'filters'     => [
         ['type' => 'switch', 'name' => 'archived', 'label' => 'Include archived assets'],

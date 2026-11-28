@@ -57,9 +57,9 @@ $fin = $showFinance ? project_finance($project) : null;
                 <h4 class="subheader">Description</h4>
                 <div class="mb-4"><?= nl2br_e($project['description']) ?></div>
             <?php endif; ?>
-            <?php if ($project['invoice_notes'] || $project['delivery_notes']): ?>
+            <?php if ((values_enabled() && $project['invoice_notes']) || $project['delivery_notes']): ?>
                 <div class="row mb-4">
-                    <?php if ($project['invoice_notes']): ?><div class="col-md-6"><h4 class="subheader">Invoice notes</h4><div class="text-secondary"><?= nl2br_e($project['invoice_notes']) ?></div></div><?php endif; ?>
+                    <?php if (values_enabled() && $project['invoice_notes']): ?><div class="col-md-6"><h4 class="subheader">Invoice notes</h4><div class="text-secondary"><?= nl2br_e($project['invoice_notes']) ?></div></div><?php endif; ?>
                     <?php if ($project['delivery_notes']): ?><div class="col-md-6"><h4 class="subheader">Delivery notes</h4><div class="text-secondary"><?= nl2br_e($project['delivery_notes']) ?></div></div><?php endif; ?>
                 </div>
             <?php endif; ?>

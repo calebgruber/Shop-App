@@ -3,6 +3,14 @@
 defined('APP_ROOT') || exit;
 
 $log = projects_audit($pid, 200);
+if (!can('projects.finance')) {
+    $log = array_values(array_filter($log, fn ($entry) => !str_starts_with($entry['action'], 'project.payment_')));
+    foreach ($log as &$entry) {
+        $details = json_decode($entry['details'] ?? '', true);
+        $entry['details'] = is_array($details) ? json_encode(projects_order_redact_values($details)) : null;
+    }
+    unset($entry);
+}
 ?>
 <div class="card-body">
     <?php if (!$log): ?>

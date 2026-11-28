@@ -2,7 +2,7 @@
 defined('APP_ROOT') || exit;
 require_once __DIR__ . '/../_lib.php';
 
-page(['title' => 'Report library']);
+page(['title' => 'Report library', 'actions' => btn('My custom reports', url('reports/custom'), 'adjustments')]);
 
 $reports = reports_visible();
 $favs = report_favourites();

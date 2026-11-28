@@ -13,6 +13,12 @@ function document_kinds(): array
     ];
 }
 
+function document_visible_kinds(): array
+{
+    return array_filter(document_kinds(), fn ($label, $kind) => !in_array($kind, ['invoice', 'rental-receipt'], true)
+        || (values_enabled() && can('projects.finance')), ARRAY_FILTER_USE_BOTH);
+}
+
 /** Built-ins are always available, even before any custom templates are saved. */
 function document_defaults(string $kind): array
 {
@@ -211,7 +217,8 @@ function document_rows(array $rows, array $categories, bool $finance): array
         $cost = $finance ? max(0, (float) ($r['unit_cost'] ?? 0)) : null;
         $key = json_encode([$category, (int) $r['asset_type_id'], $cost]);
         if (!isset($grouped[$key])) {
-            $grouped[$key] = ['category' => $category, 'name' => (string) $r['name'], 'quantity' => 0, 'unit_cost' => $cost, 'details' => []];
+            $grouped[$key] = ['category' => $category, 'name' => (string) $r['name'], 'quantity' => 0, 'details' => []]
+                + ($finance ? ['unit_cost' => $cost] : []);
         }
         $grouped[$key]['quantity'] += $quantity;
         foreach ($r['components'] ?? [] as $component) {
@@ -237,7 +244,7 @@ function document_operation_kind(string $kind): ?string
 
 function document_can_view(string $kind): bool
 {
-    if (!can('reports.view')) {
+    if (!can('reports.view') || !isset(document_visible_kinds()[$kind])) {
         return false;
     }
     if (document_operation_kind($kind)) {
@@ -258,7 +265,7 @@ function document_data(int $projectId, string $kind, int $revisionId = 0, int $o
     foreach (DB::all('SELECT * FROM asset_categories') as $c) {
         $categories[(int) $c['id']] = $c;
     }
-    $finance = can('projects.finance');
+    $finance = values_enabled() && can('projects.finance');
     $reference = 'Show #' . $projectId . ' · current order';
     $rows = [];
     $operation = document_operation_kind($kind);
@@ -381,8 +388,8 @@ function document_data(int $projectId, string $kind, int $revisionId = 0, int $o
     return ['show' => $project['name'], 'contact' => $contact, 'client' => $contact,
         'contact_label' => ProductionContact::label(), 'business' => setting('business.name', 'RMS'), 'business_address' => setting('business.address', ''),
         'dates' => fmt_date($project['start_at'], true) . ' – ' . fmt_date($project['end_at'], true),
-        'reference' => $reference, 'barcode' => $order['barcode'] ?? '', 'finance' => $finance, 'rows' => document_rows($rows, $categories, $finance),
-        'currency' => setting('business.currency_symbol', '£')];
+        'reference' => $reference, 'barcode' => $order['barcode'] ?? '', 'finance' => $finance, 'rows' => document_rows($rows, $categories, $finance)]
+        + ($finance ? ['currency' => setting('business.currency_symbol', '£')] : []);
 }
 
 function document_text(string $text, array $data): string
@@ -474,6 +481,10 @@ function document_item_fragments(array $row, array $s, array $block): array
 function document_render(array $definition, array $data): string
 {
     $definition = document_definition($definition);
+    if (($data['mode'] ?? '') === 'report') {
+        return document_report_render($definition, $data);
+    }
+    $data['finance'] = !empty($data['finance']) && values_enabled() && can('projects.finance');
     $s = $definition['styles'];
     $reference = $s['layout'] === 'reference';
     $html = '<article class="document-paper document-' . $s['layout'] . '" style="font-family:' . $s['font'] . ';font-size:' . $s['size'] . 'pt;--doc-accent:' . $s['accent'] . ';text-align:' . $s['align'] . '">';
@@ -521,13 +532,14 @@ function document_render(array $definition, array $data): string
                 break;
             case 'items':
                 $cell = document_cell_style($s, 'item', $font * .9);
-                $count = $reference ? 5 : 4;
+                $count = $data['finance'] ? ($reference ? 5 : 4) : ($reference ? 4 : 2);
                 $html .= '<h2>' . $text . '</h2><table style="table-layout:fixed;border-collapse:' . ($s['cell_spacing'] ? 'separate' : 'collapse') . ';border-spacing:' . $s['cell_spacing'] . 'px"><colgroup>';
-                foreach ($reference ? $s['reference_widths'] : $s['column_widths'] as $width) {
-                    $html .= '<col style="width:' . $width . '%">';
+                $widths = array_slice($reference ? $s['reference_widths'] : $s['column_widths'], 0, $count);
+                foreach ($widths as $width) {
+                    $html .= '<col style="width:' . ($width / array_sum($widths) * 100) . '%">';
                 }
                 $header = '<tr class="document-column-header">';
-                foreach ($reference ? ['Line', 'ITEM', 'Description', 'Qty.', 'Item Cost'] : ['Equipment', 'Total qty', 'Unit cost', 'Line total'] as $label) {
+                foreach (array_slice($reference ? ['Line', 'ITEM', 'Description', 'Qty.', 'Item Cost'] : ['Equipment', 'Total qty', 'Unit cost', 'Line total'], 0, $count) as $label) {
                     $header .= '<th style="' . document_cell_style($s, 'table_header', $font * .9) . 'background:' . $s['table_header_background'] . ';color:' . $s['table_header_color'] . '">' . $label . '</th>';
                 }
                 $header .= '</tr>';
@@ -541,13 +553,14 @@ function document_render(array $definition, array $data): string
                     }
                     $background = $s['alternate_rows'] && $rowIndex % 2 ? $s['alternate_background'] : $s['row_background'];
                     $rowIndex++;
-                    $restricted = !$data['finance'] || $r['unit_cost'] === null;
+                    $restricted = !$data['finance'] || ($r['unit_cost'] ?? null) === null;
                     $fragments = document_item_fragments($r, $s, $b);
                     foreach ($fragments as $fragment) {
                     $continuation = $fragment['continuation'];
                     $html .= '<tr class="document-item' . ($continuation ? ' document-continuation' : '') . '">';
                     $values = $reference ? [$continuation ? '' : (string) $rowIndex, nl2br(e($fragment['name'])), nl2br(e($fragment['description'])), $continuation ? '' : (string) $r['quantity'], $continuation ? '' : ($restricted ? 'Restricted' : e(money($r['unit_cost'])))]
                         : [nl2br(e($fragment['name'])), $continuation ? '' : (string) $r['quantity'], $continuation ? '' : ($restricted ? 'Restricted' : e(money($r['unit_cost']))), $continuation ? '' : ($restricted ? 'Restricted' : e(money($r['unit_cost'] * $r['quantity'])))];
+                    $values = array_slice($values, 0, $count);
                     if (!$reference && count($fragments) === 1) {
                         $values[0] = e($r['name']) . (empty($r['details']) ? '' : '<br><small>' . implode('<br>', array_map('e', $r['details'])) . '</small>');
                     }
@@ -572,6 +585,68 @@ function document_render(array $definition, array $data): string
     return $html . '</article>';
 }
 
+/**
+ * Generic report contract: columns are trusted whitelist metadata; rows contain
+ * only selected fields. Equipment-specific blocks never manufacture show data.
+ */
+function document_report_render(array $definition, array $data): string
+{
+    $s = $definition['styles'];
+    $columns = array_filter($data['columns'], fn ($c) => ($c['type'] ?? 'text') !== 'money'
+        || (values_enabled() && can('projects.finance')));
+    $tokens = $data + ['contact' => '', 'client' => '', 'contact_label' => '', 'dates' => ''];
+    $html = '<article class="document-paper document-' . $s['layout'] . '" style="font-family:' . $s['font'] . ';font-size:' . $s['size'] . 'pt;--doc-accent:' . $s['accent'] . ';text-align:' . $s['align'] . '">';
+    foreach ($definition['blocks'] as $block) {
+        if ($block['type'] === 'barcode') {
+            continue;
+        }
+        $text = e(document_text($block['text'], $tokens));
+        $html .= '<div class="document-content-block document-block-' . $block['type'] . '" style="' . document_block_style($block, $s) . '">';
+        $font = ($block['sizing']['text_size'] ?? 0) ?: $s['size'];
+        switch ($block['type']) {
+            case 'heading':
+                $html .= ($s['layout'] === 'reference' ? '<p><strong>' . e($data['business']) . '</strong> · ' . e($data['show']) . '</p>' : '')
+                    . '<h1 style="color:' . $s['header_color'] . ';' . ($s['header_box'] ? 'background:' . $s['header_background'] . ';border:1px solid ' . $s['accent'] . ';padding:16px;' : '')
+                    . document_cell_style($s, 'heading', $font * 2) . '">' . $text . '</h1>';
+                break;
+            case 'details':
+                $html .= '<p>' . e($data['business']) . ' · ' . e($data['show']) . '<br>' . e($data['reference']) . '</p>';
+                break;
+            case 'items':
+                $widths = $s['layout'] === 'reference' ? $s['reference_widths'] : $s['column_widths'];
+                $widths = count($columns) <= count($widths) ? array_slice($widths, 0, count($columns)) : array_fill(0, count($columns), 1);
+                $html .= '<h2>' . $text . '</h2><table style="table-layout:fixed;border-collapse:' . ($s['cell_spacing'] ? 'separate' : 'collapse') . ';border-spacing:' . $s['cell_spacing'] . 'px"><colgroup>';
+                foreach ($widths as $width) {
+                    $html .= '<col style="width:' . ($width / array_sum($widths) * 100) . '%">';
+                }
+                $html .= '</colgroup><thead><tr>';
+                foreach ($columns as $column) {
+                    $html .= '<th style="' . document_cell_style($s, 'table_header', $font) . 'background:' . $s['table_header_background'] . ';color:' . $s['table_header_color'] . '">' . e($column['label']) . '</th>';
+                }
+                $html .= '</tr></thead><tbody>';
+                foreach ($data['rows'] as $i => $row) {
+                    $html .= '<tr>';
+                    foreach ($columns as $key => $column) {
+                        $value = $row[$key] ?? '';
+                        $value = $column['type'] === 'money' && $value !== '' && $value !== null ? money($value) : (string) $value;
+                        $html .= '<td style="' . document_cell_style($s, 'item', $font) . 'background:' . ($s['alternate_rows'] && $i % 2 ? $s['alternate_background'] : $s['row_background']) . '">' . nl2br(e($value)) . '</td>';
+                    }
+                    $html .= '</tr>';
+                }
+                if (!$data['rows']) {
+                    $html .= '<tr><td colspan="' . max(1, count($columns)) . '">No matching records.</td></tr>';
+                }
+                $html .= '</tbody></table>';
+                break;
+            case 'totals': $html .= '<p><strong>Rows: ' . count($data['rows']) . '</strong></p>'; break;
+            case 'signature': $html .= '<p>' . $text . ' __________________________________</p>'; break;
+            case 'text': $html .= '<p>' . nl2br($text) . '</p>'; break;
+        }
+        $html .= '</div>';
+    }
+    return $html . (empty($data['note']) ? '' : '<p>' . e($data['note']) . '</p>') . '</article>';
+}
+
 function document_csv(array $data, string $name): never
 {
     while (ob_get_level()) {
@@ -582,10 +657,12 @@ function document_csv(array $data, string $name): never
     header('Cache-Control: private, no-store');
     $out = fopen('php://output', 'w');
     $safe = static fn ($v) => preg_match('/^[\s]*[=+@-]/u', (string) $v) ? "'" . $v : $v;
-    fputcsv($out, ['Category', 'Equipment', 'Total quantity', 'Unit cost', 'Line total']);
+    $finance = !empty($data['finance']) && values_enabled() && can('projects.finance');
+    fputcsv($out, array_merge(['Category', 'Equipment', 'Total quantity'], $finance ? ['Unit cost', 'Line total'] : []));
     foreach ($data['rows'] as $r) {
         $name = $r['name'] . (empty($r['details']) ? '' : ' · ' . implode('; ', $r['details']));
-        fputcsv($out, [$safe($r['category']), $safe($name), $r['quantity'], $r['unit_cost'] ?? '', $r['unit_cost'] === null ? '' : round($r['quantity'] * $r['unit_cost'], 2)]);
+        fputcsv($out, array_merge([$safe($r['category']), $safe($name), $r['quantity']],
+            $finance ? [$r['unit_cost'] ?? '', ($r['unit_cost'] ?? null) === null ? '' : round($r['quantity'] * $r['unit_cost'], 2)] : []));
     }
     fclose($out);
     exit;

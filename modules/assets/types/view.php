@@ -120,10 +120,12 @@ $c = hex_color($type['color'], '#868e96');
             </div>
             <div class="card-body border-top">
                 <div class="datagrid">
-                    <div class="datagrid-item"><div class="datagrid-title">Day rate</div><div class="datagrid-content"><?= e(money($type['day_rate'])) ?></div></div>
+                    <?php if (values_enabled()): ?><div class="datagrid-item"><div class="datagrid-title">Day rate</div><div class="datagrid-content"><?= e(money($type['day_rate'])) ?></div></div><?php endif; ?>
                     <div class="datagrid-item"><div class="datagrid-title">Tracking</div><div class="datagrid-content"><?= e(assets_tracking_modes()[$type['tracking_mode']]) ?></div></div>
+                    <?php if (values_enabled()): ?>
                     <div class="datagrid-item"><div class="datagrid-title">Week rate</div><div class="datagrid-content"><?= e(money($type['week_rate'])) ?></div></div>
                     <div class="datagrid-item"><div class="datagrid-title">Value</div><div class="datagrid-content"><?= e(money($type['value'])) ?></div></div>
+                    <?php endif; ?>
                     <div class="datagrid-item"><div class="datagrid-title">Mass</div><div class="datagrid-content"><?= e(rtrim(rtrim(number_format((float) $type['mass_kg'], 3), '0'), '.')) ?> kg</div></div>
                     <div class="datagrid-item"><div class="datagrid-title">Manufacturer</div><div class="datagrid-content">
                         <?php if ($type['man_website']): ?><a href="<?= e($type['man_website']) ?>" target="_blank" rel="noopener"><?= e($type['man']) ?></a><?php else: ?><?= e($type['man'] ?? '—') ?><?php endif; ?></div></div>

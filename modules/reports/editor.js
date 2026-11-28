@@ -121,20 +121,22 @@
                 container.append(panel);
             }
             if (b.type === 'items') {
+                const count = data.finance ? (reference ? 5 : 4) : (reference ? 4 : 2);
                 container.append(node('h2', text(b.text)));
                 const table = node('table');
                 table.style.tableLayout = 'fixed';
                 table.style.borderCollapse = s.cell_spacing ? 'separate' : 'collapse';
                 table.style.borderSpacing = s.cell_spacing + 'px';
                 const columns = node('colgroup');
-                for (const width of reference ? s.reference_widths : s.column_widths) {
-                    const col = node('col'); col.style.width = width + '%'; columns.append(col);
+                const widths = (reference ? s.reference_widths : s.column_widths).slice(0, count);
+                for (const width of widths) {
+                    const col = node('col'); col.style.width = (width / widths.reduce((sum, w) => sum + w, 0) * 100) + '%'; columns.append(col);
                 }
                 table.append(columns);
                 const head = node('thead');
                 const header = node('tr');
                 const tableFont = font; font *= .9;
-                for (const label of reference ? ['Line', 'ITEM', 'Description', 'Qty.', 'Item Cost'] : ['Equipment', 'Total qty', 'Unit cost', 'Line total']) {
+                for (const label of (reference ? ['Line', 'ITEM', 'Description', 'Qty.', 'Item Cost'] : ['Equipment', 'Total qty', 'Unit cost', 'Line total']).slice(0, count)) {
                     const th = node('th', label); cellStyle(th, 'table_header');
                     th.style.backgroundColor = s.table_header_background; th.style.color = s.table_header_color; header.append(th);
                 }
@@ -146,7 +148,7 @@
                     if (category !== row.category) {
                         category = row.category;
                         const tr = node('tr', undefined, 'document-category');
-                        const th = node('th', category); th.colSpan = reference ? 5 : 4; cellStyle(th, 'category');
+                        const th = node('th', category); th.colSpan = count; cellStyle(th, 'category');
                         th.style.backgroundColor = s.category_background; th.style.color = s.category_color;
                         tr.append(th); body.append(tr);
                         if (reference) body.append(header.cloneNode(true));
@@ -159,7 +161,7 @@
                     const tr = node('tr', undefined, 'document-item' + (part.continuation ? ' document-continuation' : ''));
                     const values = reference ? [part.continuation ? '' : rowIndex, part.name, part.description, part.continuation ? '' : row.quantity, part.continuation ? '' : restricted ? 'Restricted' : currency(row.unit_cost)]
                         : [parts.length === 1 ? row.name : part.name, part.continuation ? '' : row.quantity, part.continuation ? '' : restricted ? 'Restricted' : currency(row.unit_cost), part.continuation ? '' : restricted ? 'Restricted' : currency(row.quantity * row.unit_cost)];
-                    for (const [i, value] of values.entries()) {
+                    for (const [i, value] of values.slice(0, count).entries()) {
                         const td = node('td', String(value)); cellStyle(td); td.style.backgroundColor = background;
                         if (reference && i === 2 || i === (reference ? 1 : 0)) td.style.whiteSpace = 'pre-line';
                         if (!reference && parts.length === 1 && i === 0 && row.details?.length) {
@@ -175,7 +177,7 @@
                 }
                 if (!data.rows.length) {
                     const tr = node('tr'); const td = node('td', 'No equipment recorded.');
-                    td.colSpan = reference ? 5 : 4; cellStyle(td); td.style.backgroundColor = s.row_background; tr.append(td); body.append(tr);
+                    td.colSpan = count; cellStyle(td); td.style.backgroundColor = s.row_background; tr.append(td); body.append(tr);
                 }
                 table.append(body); container.append(table); font = tableFont;
             }
@@ -264,15 +266,24 @@
     }
     for (const [field, prefix] of [['column_widths', 'column'], ['reference_widths', 'reference-column']]) {
     const widthControls = definition.styles[field].map((width, i) => {
-        const control = document.getElementById('style-' + prefix + '-' + i); control.value = width; return control;
-    });
+        const control = document.getElementById('style-' + prefix + '-' + i);
+        if (control) control.value = width;
+        return control;
+    }).filter(Boolean);
+    const expectedTotal = widthControls.reduce((sum, control) => sum + Number(control.value), 0);
     const updateWidths = () => {
         const total = widthControls.reduce((sum, control) => sum + Number(control.value), 0);
         const supported = widthControls.every(control => control.value && control.validity.rangeUnderflow === false && control.validity.rangeOverflow === false && control.validity.stepMismatch === false);
-        const valid = total === 100 && supported;
-        widthControls[0].setCustomValidity(valid ? '' : 'Column widths must total 100%.');
-        document.getElementById('document-' + prefix + '-warning').textContent = valid ? '' : 'Column widths total ' + total + '%; use 100% to save.';
-        if (valid) { definition.styles[field] = widthControls.map(control => Number(control.value)); renderPreview(); }
+        const valid = total === expectedTotal && supported;
+        widthControls[0].setCustomValidity(valid ? '' : 'Column widths must total ' + expectedTotal + '%.');
+        document.getElementById('document-' + prefix + '-warning').textContent = valid ? '' : 'Column widths total ' + total + '%; use ' + expectedTotal + '% to save.';
+        if (valid) {
+            definition.styles[field] = definition.styles[field].map((width, i) => {
+                const control = document.getElementById('style-' + prefix + '-' + i);
+                return control ? Number(control.value) : width;
+            });
+            renderPreview();
+        }
     };
     widthControls.forEach(control => {
         control.addEventListener('input', updateWidths);

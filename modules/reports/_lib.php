@@ -96,6 +96,10 @@ function report_normalise(string $slug, mixed $def): array
         'icon'        => preg_replace('/[^a-z0-9-]/', '', (string) ($def['icon'] ?? $meta['icon'])),
         'color'       => hex_color($def['color'] ?? null, $meta['color']),
         'permission'  => (string) ($def['permission'] ?? 'reports.view'),
+        'financial'   => (bool) ($def['financial'] ?? in_array($def['permission'] ?? '', ['projects.finance', 'reports.finance'], true)),
+        'dataset_permission' => (string) ($def['dataset_permission'] ?? match ($category) {
+            'Assets' => 'assets.view', 'Maintenance' => 'maintenance.view', 'Projects', 'Finance' => 'projects.view', default => 'reports.view',
+        }),
         'filters'     => $filters,
         'run'         => $def['run'],
     ];
@@ -109,7 +113,13 @@ function report_get(string $slug): ?array
 /** Reports the current user may run. */
 function reports_visible(): array
 {
-    return array_filter(reports_all(), fn ($r) => can($r['permission']));
+    return array_filter(reports_all(), 'report_can_run');
+}
+
+function report_can_run(array $definition): bool
+{
+    return can('reports.view') && can($definition['permission']) && can($definition['dataset_permission'] ?? 'reports.view')
+        && (empty($definition['financial']) || values_enabled());
 }
 
 function report_url(string $slug, array $query = []): string
@@ -430,7 +440,7 @@ function report_table(array $result): string
 function report_csv_safe(mixed $v): string
 {
     $s = (string) $v;
-    return $s !== '' && in_array($s[0], ['=', '+', '-', '@', "\t", "\r"], true) ? "'" . $s : $s;
+    return preg_match('/^[\s]*[=+@-]|^[\t\r]/u', $s) ? "'" . $s : $s;
 }
 
 function report_csv_value(array $col, mixed $v): string
@@ -501,7 +511,7 @@ function report_recent(): array
     $out = [];
     foreach ($_SESSION['reports_recent'] ?? [] as $r) {
         $def = is_array($r) ? report_get((string) ($r['slug'] ?? '')) : null;
-        if ($def && can($def['permission'])) {
+        if ($def && report_can_run($def)) {
             $out[] = $r + ['def' => $def];
         }
     }

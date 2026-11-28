@@ -51,6 +51,10 @@ CREATE TABLE project_order_revisions(id INTEGER PRIMARY KEY,project_id INTEGER,r
 CREATE TABLE project_asset_operations(id INTEGER PRIMARY KEY,project_id INTEGER,asset_id INTEGER,operation TEXT,quantity INTEGER,receipt_json TEXT,created_at TEXT);
 CREATE TABLE document_templates(id INTEGER PRIMARY KEY,name TEXT,kind TEXT,definition_json TEXT,version INTEGER);");
 $_SESSION = ['user_id' => 1, 'pw_fingerprint' => password_fingerprint('fixture')];
+if (in_array('--values-disabled', $argv, true)) {
+    DB::insert('settings', ['key' => 'business.values_enabled', 'value' => '0']);
+    setting('__flush__');
+}
 if (in_array('--shared-csv', $argv, true)) {
     DB::insert('project_asset_operations', ['id' => 1, 'project_id' => 1, 'asset_id' => 1, 'operation' => 'prep', 'quantity' => 5,
         'receipt_json' => json_encode(['product' => 'Recorded shared product', 'category_name' => 'Recorded', 'unit_cost' => 999,
@@ -63,20 +67,20 @@ if (in_array('--operations-only', $argv, true) || in_array('--operations-manage-
     foreach (['prep', 'pick', 'dispatch', 'return', 'qc'] as $i => $operation) {
         DB::insert('project_asset_operations', ['id' => $i + 1, 'project_id' => 1, 'asset_id' => 1, 'operation' => $operation, 'quantity' => 1, 'receipt_json' => json_encode(['product' => 'Recorded equipment', 'unit_cost' => 17])]);
         $receipt = document_data(1, $operation . '-receipt', 0, $i + 1);
-        doc_check($permission . ' receipt without legacy project permissions ' . $operation, $receipt['rows'][0]['quantity'] === 1 && $receipt['rows'][0]['unit_cost'] === null);
+        doc_check($permission . ' receipt without legacy project permissions ' . $operation, $receipt['rows'][0]['quantity'] === 1 && !array_key_exists('unit_cost', $receipt['rows'][0]));
         $_SERVER['REQUEST_METHOD'] = 'GET';
         $_GET = ['template' => 'builtin:' . $operation . '-receipt', 'project_id' => 1, 'operation_id' => $i + 1];
         ob_start();
         require __DIR__ . '/documents/index.php';
         $routeHtml = ob_get_clean();
-        doc_check('document route allows operations-only selected show and export ' . $operation, str_contains($routeHtml, 'Preview document') && str_contains($routeHtml, 'Export grouped CSV') && str_contains($routeHtml, 'Recorded equipment') && str_contains($routeHtml, 'Restricted'));
+        doc_check('document route allows operations-only selected show and export ' . $operation, str_contains($routeHtml, 'Preview document') && str_contains($routeHtml, 'Export grouped CSV') && str_contains($routeHtml, 'Recorded equipment') && !str_contains($routeHtml, 'Restricted') && !str_contains($routeHtml, 'Item Cost'));
     }
     DB::insert('project_asset_operations', ['id' => 6, 'project_id' => 1, 'asset_id' => 1, 'operation' => 'prep', 'quantity' => 3,
         'receipt_json' => json_encode(['product' => 'Shared equipment', 'allocations' => [
             ['asset_id' => 1, 'quantity' => 1, 'unit_cost' => 11], ['asset_id' => 2, 'quantity' => 2, 'unit_cost' => 23],
         ]])]);
     $receipt = document_data(1, 'prep-receipt', 0, 6);
-    doc_check('operations-only shared receipt redacts all allocation costs', count($receipt['rows']) === 1 && $receipt['rows'][0]['quantity'] === 3 && $receipt['rows'][0]['unit_cost'] === null);
+    doc_check('operations-only shared receipt redacts all allocation costs', count($receipt['rows']) === 1 && $receipt['rows'][0]['quantity'] === 3 && !array_key_exists('unit_cost', $receipt['rows'][0]));
     foreach (['shop-order', 'pull-sheet', 'invoice', 'rental-receipt'] as $kind) {
         try {
             document_data(1, $kind);
@@ -114,10 +118,25 @@ if (in_array('--editor-html', $argv, true)) {
     echo '</body></html>';
     exit;
 }
+if (in_array('--values-disabled', $argv, true)) {
+    $data = document_data(1, 'pull-sheet');
+    doc_check('disabled document payload omits currency and costs', !isset($data['currency']) && !array_key_exists('unit_cost', $data['rows'][0]));
+    foreach (['reference', 'legacy'] as $layout) {
+        $definition = document_defaults('pull-sheet');
+        $definition['styles']['layout'] = $layout;
+        $html = document_render($definition, $data);
+        doc_check('disabled ' . $layout . ' document keeps equipment but omits monetary headers/totals', str_contains($html, 'Wash light') && str_contains($html, 'Total quantity')
+            && !str_contains($html, 'Unit cost') && !str_contains($html, 'Item Cost') && !str_contains($html, 'Line total') && !str_contains($html, '£'));
+    }
+    foreach (['invoice', 'rental-receipt'] as $kind) {
+        doc_check('disabled finance kind denied ' . $kind, !document_can_view($kind) && !isset(document_visible_kinds()[$kind]));
+    }
+    exit($fail ? 1 : 0);
+}
 if (in_array('--restricted', $argv, true)) {
     DB::update('roles', ['permissions' => json_encode(['reports.view', 'projects.view', 'projects.assets'])], ['id' => 1]);
     $restricted = document_data(1, 'pull-sheet');
-    doc_check('operational user cost redaction', $restricted['rows'][0]['unit_cost'] === null);
+    doc_check('operational user cost redaction', !array_key_exists('unit_cost', $restricted['rows'][0]));
     try {
         document_data(1, 'invoice');
         doc_check('financial document denied without finance', false);
@@ -221,7 +240,7 @@ $categories[1]['parent_id'] = 3;
 doc_check('category cycle terminates', document_categories($categories, 3) === 'Root - Child - Leaf');
 $rows = [['asset_type_id' => 1, 'name' => 'Item', 'category_id' => 3, 'quantity' => 4, 'unit_cost' => 25, 'components' => [['name' => 'Cable', 'quantity' => 2]], 'linked_accessories' => [['name' => 'Case', 'tag' => 'CASE-1']]], ['asset_type_id' => 1, 'name' => 'Item', 'category_id' => 3, 'quantity' => 2, 'unit_cost' => 25]];
 doc_check('quantities aggregate', document_rows($rows, $categories, true)[0]['quantity'] === 6);
-doc_check('finance redaction', document_rows($rows, $categories, false)[0]['unit_cost'] === null);
+doc_check('finance redaction', !array_key_exists('unit_cost', document_rows($rows, $categories, false)[0]));
 doc_check('components and accessories are descriptive not double-counted', document_rows($rows, $categories, true)[0]['details'] === ['Includes 2 × Cable', 'Linked accessory: Case [CASE-1]']);
 $data = document_data(1, 'pull-sheet');
 doc_check('current contact comes from show free text, not clients table', $data['contact'] === 'Alex current' && $data['client'] === 'Alex current');
@@ -282,7 +301,7 @@ $xpath = new DOMXPath($parsedDocument);
 doc_check('block wrappers are independent siblings and tables close before blocks', $xpath->query('//article/div')->length === count($bounded['blocks']) && $xpath->query('//table//div')->length === 0 && substr_count($boundedHtml, '<div') === substr_count($boundedHtml, '</div>'));
 doc_check('oversized receipt text preserved without clipping styles', str_contains($boundedHtml, 'END-OF-RECEIPT-DATA') && !str_contains($boundedHtml, 'overflow:hidden') && !str_contains($boundedHtml, 'max-height:'));
 $boundedData['finance'] = false;
-doc_check('render redacts prices even when caller provides numeric costs', !str_contains(document_render($bounded, $boundedData), '£') && str_contains(document_render($bounded, $boundedData), 'Restricted'));
+doc_check('render omits monetary columns even when caller provides numeric costs', !str_contains(document_render($bounded, $boundedData), '£') && !str_contains(document_render($bounded, $boundedData), 'Item Cost'));
 $boundedData['finance'] = true;
 if (in_array('--sample-html', $argv, true)) {
     echo '<!doctype html><html><head><meta charset="utf-8"><style>' . file_get_contents(__DIR__ . '/documents.css') . '</style></head><body>' . $boundedHtml . '</body></html>';
@@ -337,7 +356,7 @@ $sharedCumulative = array_values(array_filter($cumulative['rows'], fn ($row) => 
 doc_check('cumulative receipts include each shared allocation once', count($sharedCumulative) === 3 && array_sum(array_column($sharedCumulative, 'quantity')) === 6);
 $redactedShared = document_rows(array_map(fn ($row) => ['asset_type_id' => 1, 'name' => 'Recorded shared product',
     'category_name' => 'Recorded - Category', 'quantity' => $row['quantity'], 'unit_cost' => $row['unit_cost']], $shared['rows']), [], false);
-doc_check('shared receipt hides costs without finance and aggregates quantities', count($redactedShared) === 1 && $redactedShared[0]['quantity'] === 6 && $redactedShared[0]['unit_cost'] === null);
+doc_check('shared receipt hides costs without finance and aggregates quantities', count($redactedShared) === 1 && $redactedShared[0]['quantity'] === 6 && !array_key_exists('unit_cost', $redactedShared[0]));
 $csvProcess = proc_open([PHP_BINARY, __FILE__, '--shared-csv'], [0 => ['pipe', 'r'], 1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $csvPipes, APP_ROOT);
 if (!is_resource($csvProcess)) {
     throw new RuntimeException('Could not start shared receipt CSV regression.');

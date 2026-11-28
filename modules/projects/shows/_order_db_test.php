@@ -95,7 +95,7 @@ $showRequest = function (int $pid,array $get,array $post=[],?array $asUser=null)
         .'$_SESSION=["user_id"=>$u["id"],"pw_fingerprint"=>password_fingerprint($u["password_hash"]),"_csrf"=>"regression-token"];'
         .'$_GET='.var_export($get,true).';$_POST='.var_export($post,true).';'
         .'$_SERVER["REQUEST_METHOD"]='.var_export($post ? 'POST' : 'GET',true).';'
-        .'$GLOBALS["APP_ROUTE"]=["ids"=>['.$pid.']];require '.var_export(__DIR__.'/view.php',true).';';
+        .'$GLOBALS["APP_ROUTE"]=["ids"=>['.$pid.']];try { require '.var_export(__DIR__.'/view.php',true).'; } catch (HttpException $e) { echo json_encode(["denied"=>$e->status]); }';
     $process = proc_open([PHP_BINARY,'-r',$code],[0=>['pipe','r'],1=>['pipe','w'],2=>['pipe','w']],$pipes,APP_ROOT);
     if (!is_resource($process)) {
         throw new RuntimeException('Could not start show regression worker.');
@@ -578,6 +578,85 @@ try {
     $createdCode=DB::value('SELECT barcode FROM project_orders WHERE project_id=?',[$barcodeShow]);
     $assert((bool)$createdCode && !DB::value('SELECT 1 FROM asset_barcodes WHERE value=?',[$createdCode]),
         'concurrent manual registration and show creation never share an identifier');
+    $policyPid = DB::insert('projects',['name'=>'Values policy regression '.bin2hex(random_bytes(4)),'invoice_notes'=>'Private invoice policy note']);
+    $projects[] = $policyPid;
+    $policyType = DB::insert('asset_types',['name'=>'Values policy stock '.bin2hex(random_bytes(4)),'tracking_mode'=>'bulk','day_rate'=>9.87,'week_rate'=>47.61,'value'=>9876.54]);
+    $types[] = $policyType;
+    $policyAsset = DB::insert('assets',['asset_type_id'=>$policyType,'tag'=>'VALUES-POLICY-'.bin2hex(random_bytes(8)),'quantity'=>10]);
+    $assets[] = $policyAsset;
+    $policyLines = [['asset_type_id'=>$policyType,'required_quantity'=>2,'spare_quantity'=>0,'rental_price'=>'47.61']];
+    $policyInitial = $save($policyPid,'order_create',0,$policyLines);
+    $policyJson = DB::value('SELECT snapshot_json FROM project_order_revisions WHERE id=?',[$policyInitial['revision_id']]);
+    $policyReceipt = $scan($policyPid,$policyAsset,'prep',1);
+    $receiptJson = DB::value('SELECT receipt_json FROM project_asset_operations WHERE id=?',[$policyReceipt['operation_id']]);
+    $nestedSnapshot = json_decode($policyJson,true);
+    $nestedSnapshot['lines'][0]['asset_type'] = ['day_rate'=>9.87,'value'=>9876.54,'currency'=>'GBP'];
+    $nestedSnapshot['finance'] = ['total'=>99,'outstanding'=>45];
+    $nestedRevision = DB::insert('project_order_revisions',['project_id'=>$policyPid,'revision_number'=>2,'snapshot_json'=>json_encode($nestedSnapshot),'created_by'=>$user['id']]);
+    $nestedReceipt = json_decode($receiptJson,true);
+    $nestedReceipt['allocations'][0]['asset_type'] = $nestedSnapshot['lines'][0]['asset_type'];
+    $nestedReceipt['allocations'][0]['finance'] = $nestedSnapshot['finance'];
+    $nestedReceiptJson = json_encode($nestedReceipt);
+    $nestedOperation = DB::insert('project_asset_operations',['project_id'=>$policyPid,'asset_id'=>$policyAsset,'operation'=>'prep','quantity'=>1,'request_key'=>bin2hex(random_bytes(16)),'receipt_json'=>$nestedReceiptJson,'created_by'=>$user['id']]);
+    $policyPayment = DB::insert('project_payments',['project_id'=>$policyPid,'type'=>'received','description'=>'Historical policy payment','amount'=>44.32,'created_by'=>$user['id']]);
+    $priorValues = DB::one('SELECT * FROM settings WHERE `key`=?',['business.values_enabled']);
+    try {
+        setting_set('business.values_enabled','0');
+        $assert(!can('projects.finance') && can('projects.assets'),'instance values policy overrides wildcard finance without blocking order edits');
+        $catalog = projects_order_catalog(projects_load($policyPid));
+        $assert($catalog===projects_order_redact_values($catalog) && isset(array_column($catalog,null,'id')[$policyType]['shop_total']),'disabled catalog has no asset type monetary fields and preserves stock totals');
+        foreach ([
+            ['order_api'=>'latest'],
+            ['order_api'=>'revision','revision_id'=>$nestedRevision],
+            ['order_api'=>'import','source_id'=>$policyPid,'revision_id'=>$nestedRevision],
+            ['order_api'=>'import_options','source_id'=>$policyPid],
+        ] as $query) {
+            $response = $import(isset($query['source_id']) ? $target : $policyPid,$query);
+            $assert($response===projects_order_redact_values($response),'disabled '.$query['order_api'].' recursively redacts financial response');
+        }
+        $live = $save($policyPid,'live',0,[]);
+        $assert($live===projects_order_redact_values($live) && !str_contains(json_encode($live),'47.61') && !str_contains(json_encode($live),'9876.54'),'disabled live operation feed recursively redacts nested receipt allocations and prices');
+        $_POST = ['barcode'=>DB::value('SELECT tag FROM assets WHERE id=?',[$policyAsset]),'operation'=>'prep','quantity'=>'1','request_key'=>DB::value('SELECT request_key FROM project_asset_operations WHERE id=?',[$policyReceipt['operation_id']])];
+        $retry = projects_order_scan(projects_load($policyPid));
+        $assert($retry['operation_id']===$policyReceipt['operation_id'] && $retry===projects_order_redact_values($retry),'disabled scan retry stays idempotent and redacts immutable receipt');
+        $html = $showRequest($policyPid,['tab'=>'order']);
+        $assert(!str_contains($html,'<th>Unit rental</th>') && !str_contains($html,'<th>Line rental</th>') && !str_contains($html,'id="orderRentalTotal"') && !str_contains($html,'tab=finance') && !str_contains($html,'47.61') && !str_contains($html,'9876.54'),'disabled order renders no finance navigation, monetary columns or sentinel prices in downloadable script data');
+        $overview = $showRequest($policyPid,['tab'=>'finance']);
+        $assert(!str_contains($overview,'Private invoice policy note') && !str_contains($overview,'Total charges'),'disabled crafted finance tab shows no monetary overview or invoice notes');
+        $pick = $showRequest($policyPid,['pick_list'=>'1']);
+        $assert(!str_contains($pick,'47.61') && !str_contains($pick,'9876.54'),'physical pick list has no monetary outputs');
+        $policyLines[0]['rental_price'] = ['crafted'=>'invalid price'];
+        $assert($save($policyPid,'order_save',1,$policyLines)['version']===2,'disabled ordinary autosave ignores crafted price and stays available');
+        unset($policyLines[0]['rental_price']);
+        $newRevision = $save($policyPid,'order_revision',2,$policyLines);
+        $assert(isset($newRevision['revision_id']) && (float)DB::value('SELECT rental_price FROM project_order_lines WHERE project_id=?',[$policyPid])===47.61,'disabled revision preserves stored unit price');
+        $assert((float)json_decode(DB::value('SELECT snapshot_json FROM project_order_revisions WHERE id=?',[$newRevision['revision_id']]),true)['lines'][0]['rental_price']===47.61,'disabled revision retains internal historical monetary data');
+        $imported = $import($target,['order_api'=>'import','source_id'=>$policyPid]);
+        $targetPrice = DB::value('SELECT rental_price FROM project_order_lines WHERE project_id=? AND asset_type_id=?',[$target,$draftType]);
+        $imported['lines'][0]['asset_type_id'] = $draftType;
+        $assert(isset($save($target,'order_save',(int)projects_order_header($target)['version'],$imported['lines'])['version'])
+            && DB::value('SELECT rental_price FROM project_order_lines WHERE project_id=? AND asset_type_id=?',[$target,$draftType])===$targetPrice,'disabled imported quantities preserve existing target price');
+        require_once __DIR__.'/_save.php';
+        $_POST = ['name'=>'Policy form','invoice_notes'=>'crafted invoice change'];
+        [$formData] = projects_form_data($policyPid);
+        $assert(!array_key_exists('invoice_notes',$formData) && DB::value('SELECT invoice_notes FROM projects WHERE id=?',[$policyPid])==='Private invoice policy note','disabled ordinary project forms ignore invoice changes and preserve stored notes');
+        $_POST = [];
+        $denied = json_decode($showRequest($policyPid,[],['action'=>'payment_add','amount'=>'99','description'=>'crafted']),true);
+        $assert(($denied['denied'] ?? 0)===403 && (int)DB::value('SELECT COUNT(*) FROM project_payments WHERE project_id=?',[$policyPid])===1,'disabled finance additions reject crafted POST even for administrator');
+        $denied = json_decode($showRequest($policyPid,[],['action'=>'payment_delete','payment_id'=>$policyPayment]),true);
+        $assert(($denied['denied'] ?? 0)===403 && (float)DB::value('SELECT amount FROM project_payments WHERE id=?',[$policyPayment])===44.32,'disabled finance deletion rejects crafted POST and preserves stored payments');
+        $assert(DB::value('SELECT snapshot_json FROM project_order_revisions WHERE id=?',[$policyInitial['revision_id']])===$policyJson && DB::value('SELECT receipt_json FROM project_asset_operations WHERE id=?',[$policyReceipt['operation_id']])===$receiptJson && DB::value('SELECT receipt_json FROM project_asset_operations WHERE id=?',[$nestedOperation])===$nestedReceiptJson,'disabled responses and saves never rewrite persisted snapshots or receipts');
+        setting_set('business.values_enabled','1');
+        $restored = $import($policyPid,['order_api'=>'latest']);
+        $assert(can('projects.finance') && (float)$restored['lines'][0]['rental_price']===47.61,'re-enabling restores stored finance data');
+    } finally {
+        if ($priorValues) {
+            setting_set('business.values_enabled',$priorValues['value']);
+        } else {
+            DB::delete('settings',['key'=>'business.values_enabled']);
+            setting('__flush__');
+        }
+    }
     if (trim((string)shell_exec('command -v node'))!=='') {
         $pid = $draftPid;
         $project = projects_load($pid);

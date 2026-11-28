@@ -87,8 +87,17 @@ function password_fingerprint(string $hash): string
     return hash('sha256', $hash);
 }
 
+/** Instance-wide financial visibility and mutation policy; existing installs stay enabled. */
+function values_enabled(): bool
+{
+    return (string) setting('business.values_enabled', '1') === '1';
+}
+
 function can(string $permission): bool
 {
+    if (!values_enabled() && ($permission === 'projects.finance' || $permission === 'reports.finance')) {
+        return false;
+    }
     $u = auth_user();
     if (!$u) {
         return false;

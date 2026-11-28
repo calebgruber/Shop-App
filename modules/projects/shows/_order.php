@@ -253,11 +253,9 @@ function projects_order_catalog(array $project): array
         $r['available'] = max(0, (int) $r['shop_total'] - (int)$r['blocked_stock'] - array_sum($reservations[$r['id']] ?? []));
         if (can('projects.finance')) {
             $r['default_rental_price'] = hire_price((float)$r['day_rate'],(float)$r['week_rate'],hire_days($project['start_at'],$project['end_at']));
-        } else {
-            unset($r['day_rate'], $r['week_rate'], $r['value']);
         }
     }
-    return $rows;
+    return can('projects.finance') ? $rows : projects_order_redact_values($rows);
 }
 
 function projects_order_snapshot(array $project): array
@@ -284,12 +282,24 @@ function projects_order_snapshot(array $project): array
 
 function projects_order_public_snapshot(array $snapshot): array
 {
-    if (!can('projects.finance')) {
-        foreach ($snapshot['lines'] as &$line) {
-            unset($line['rental_price']);
+    return can('projects.finance') ? $snapshot : projects_order_redact_values($snapshot);
+}
+
+/** Redact response copies only; persisted revisions and operation receipts remain immutable. */
+function projects_order_redact_values(array $data): array
+{
+    foreach ($data as $key => $value) {
+        if (is_string($key) && (
+            preg_match('/(?:^|_)(?:prices?|costs?|rates?|values?|amounts?|currency|discount|tax|vat|finance|financial|invoice)(?:_|$)/i', $key)
+            || preg_match('/^(?:total_(?:charges|hire|rental|sales|received|outstanding|subhire|staff)|(?:hire|rental|sales|received|outstanding|subhire|staff)_total)$/i', $key)
+            || in_array(strtolower($key), ['subtotal','total','grand_total','line_total','order_total','hire','rental','rental_total','hire_total','sales','received','outstanding','subhire','staff'], true)
+        )) {
+            unset($data[$key]);
+        } elseif (is_array($value)) {
+            $data[$key] = projects_order_redact_values($value);
         }
     }
-    return $snapshot;
+    return $data;
 }
 
 function projects_order_record_revision(array $project, array $header, bool $initial = false): array
@@ -354,13 +364,7 @@ function projects_order_legacy_transition(?array $line, string $operation, int $
 
 function projects_order_public_receipt(array $receipt): array
 {
-    if (!can('projects.finance')) {
-        unset($receipt['unit_cost']);
-        foreach ($receipt['allocations'] ?? [] as $index => $allocation) {
-            unset($receipt['allocations'][$index]['unit_cost']);
-        }
-    }
-    return $receipt;
+    return can('projects.finance') ? $receipt : projects_order_redact_values($receipt);
 }
 
 /** Quantity available at the requested lifecycle stage for one allocation. */

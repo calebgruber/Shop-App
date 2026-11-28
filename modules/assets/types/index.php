@@ -39,8 +39,8 @@ $w = 'WHERE ' . implode(' AND ', $where);
 $from = 'FROM asset_types t LEFT JOIN asset_categories c ON c.id = t.category_id LEFT JOIN manufacturers m ON m.id = t.manufacturer_id';
 $sort = sort_sql([
     'name' => 't.name', 'category' => 'c.sort_order', 'manufacturer' => 'm.name', 'assets' => 'asset_count',
-    'day_rate' => 't.day_rate', 'value' => 't.value', 'created' => 't.created_at',
-], 'name');
+    'created' => 't.created_at',
+] + (values_enabled() ? ['day_rate' => 't.day_rate', 'value' => 't.value'] : []), 'name');
 $p = paginate(
     "SELECT COUNT(*) $from $w",
     "SELECT t.*, c.name AS cat, c.color, c.icon, m.name AS man,
@@ -97,10 +97,10 @@ $manOptions = ['' => 'All manufacturers'] + assets_manufacturer_options();
                         <div class="text-secondary small mb-2"><?= e($t['man'] ?: 'No manufacturer') ?></div>
                         <?= assets_cat_badge($t['cat'], $t['color'], $t['icon']) ?>
                     </div>
-                    <div class="card-footer d-flex small text-secondary">
+                    <?php if (values_enabled()): ?><div class="card-footer d-flex small text-secondary">
                         <span><?= icon('calendar-dollar', 'me-1') ?><?= e(money($t['day_rate'])) ?>/day</span>
                         <span class="ms-auto"><?= icon('shield-dollar', 'me-1') ?><?= e(money($t['value'])) ?></span>
-                    </div>
+                    </div><?php endif; ?>
                 </a>
             </div>
         <?php endforeach; ?>
@@ -114,8 +114,10 @@ $manOptions = ['' => 'All manufacturers'] + assets_manufacturer_options();
                     <?= sort_th('Name', 'name', $sort) ?>
                     <?= sort_th('Category', 'category', $sort) ?>
                     <?= sort_th('Manufacturer', 'manufacturer', $sort) ?>
+                    <?php if (values_enabled()): ?>
                     <?= sort_th('Day rate', 'day_rate', $sort, 'text-end') ?>
                     <?= sort_th('Value', 'value', $sort, 'text-end') ?>
+                    <?php endif; ?>
                     <?= sort_th('Units owned', 'assets', $sort, 'text-end') ?>
                     <th class="w-1"></th>
                 </tr></thead>
@@ -129,8 +131,10 @@ $manOptions = ['' => 'All manufacturers'] + assets_manufacturer_options();
                                 <?php if ($t['description']): ?><span class="d-block small text-secondary"><?= e(truncate($t['description'], 70)) ?></span><?php endif; ?></span></a></td>
                         <td><?= assets_cat_badge($t['cat'], $t['color'], $t['icon']) ?></td>
                         <td class="text-secondary"><?= e($t['man'] ?? '—') ?></td>
+                        <?php if (values_enabled()): ?>
                         <td class="text-end"><?= e(money($t['day_rate'])) ?></td>
                         <td class="text-end"><?= e(money($t['value'])) ?></td>
+                        <?php endif; ?>
                         <td class="text-end"><span class="badge bg-green-lt"><?= (int) $t['asset_count'] ?></span><div class="small text-secondary"><?= e($t['tracking_mode']) ?></div></td>
                         <td>
                             <div class="dropdown">

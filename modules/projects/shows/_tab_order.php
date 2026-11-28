@@ -14,7 +14,9 @@ $importShows = $canOrder && can('projects.view') ? DB::all(
 ?>
 <div class="card-body border-bottom">
     <?php if ($legacyBlock): ?>
-    <div class="alert alert-warning" role="alert">Saving an order would replace legacy allocation hire charges. Retain this show for finance and receipts and duplicate it to create a new product order. Historical receipts and prices are not converted.</div>
+    <div class="alert alert-warning" role="alert"><?= values_enabled()
+        ? 'Saving an order would replace legacy allocation hire charges. Retain this show for finance and receipts and duplicate it to create a new product order. Historical receipts and prices are not converted.'
+        : 'Saving an order would replace legacy allocations. Retain this show for historical receipts and duplicate it to create a new product order.' ?></div>
     <?php endif; ?>
     <div class="row g-2 align-items-end">
         <div class="col-md-4"><label class="form-label" for="orderSearch">Search products in this category / order</label><input class="form-control" id="orderSearch" type="search" placeholder="Product code, name or description"></div>
@@ -29,7 +31,7 @@ $importShows = $canOrder && can('projects.view') ? DB::all(
         <?php if ($canOrder): ?><button class="btn btn-primary btn-sm" id="orderSnapshot" type="button" <?= $legacyBlock ? 'disabled' : '' ?>><?= $orderHeader['created_at'] ? 'Create revision snapshot' : 'Create initial order' ?></button><button class="btn btn-sm" id="orderSave" type="button" <?= $legacyBlock ? 'disabled' : '' ?>>Save draft now</button><?php endif; ?>
         <button class="btn btn-sm" id="orderExport" type="button">Download displayed order JSON</button>
         <a class="btn btn-sm" href="<?= e(url('projects/shows/'.$pid,['tab'=>'order'])) ?>">Reload latest</a>
-        <strong class="ms-auto" id="orderRentalTotal"></strong>
+        <?php if ($canPrice): ?><strong class="ms-auto" id="orderRentalTotal"></strong><?php endif; ?>
     </div>
     <?php if ($canOrder && can('projects.view')): ?>
     <div class="d-flex flex-wrap gap-2 align-items-end mt-3">
@@ -47,7 +49,7 @@ $importShows = $canOrder && can('projects.view') ? DB::all(
         <button class="btn btn-sm" type="button" id="orderAddPackage" <?= $legacyBlock ? 'disabled' : '' ?>>Add package contents</button>
     </div>
     <?php endif; ?>
-    <p class="text-secondary small mb-0 mt-2">Edits autosave only the draft. Explicitly create the initial order before revisions or processing new stock. Version-zero legacy shows may process existing allocations without increasing them. Only the manual revision button captures a new immutable snapshot of the current draft; initial and historical snapshots never change. Availability is advisory until physical preparation. Return releases stock; QC records a post-return check. Rental is the unit price for the entire show period. Accessories multiply required/spare quantities; packages add declared contents × count.</p>
+    <p class="text-secondary small mb-0 mt-2">Edits autosave only the draft. Explicitly create the initial order before revisions or processing new stock. Version-zero legacy shows may process existing allocations without increasing them. Only the manual revision button captures a new immutable snapshot of the current draft; initial and historical snapshots never change. Availability is advisory until physical preparation. Return releases stock; QC records a post-return check.<?php if ($canPrice): ?> Rental is the unit price for the entire show period.<?php endif; ?> Accessories multiply required/spare quantities; packages add declared contents × count.</p>
 </div>
 <div class="table-responsive">
     <table class="table table-vcenter" id="productOrder"><thead><tr><th>Include</th><th>Product / description</th><th>Shop total</th><th>Available</th><th>Required</th><th>Spare</th><th>Total</th><?php if ($canPrice): ?><th>Unit rental</th><th>Line rental</th><?php endif; ?><th>Notes</th></tr></thead><tbody></tbody></table>
@@ -95,7 +97,7 @@ $importShows = $canOrder && can('projects.view') ? DB::all(
                 if (r.querySelector('[data-field=include]').checked) total += price;
             }
         });
-        document.getElementById('orderRentalTotal').textContent = canPrice ? 'Order rental total: ' + total.toFixed(2) : '';
+        if (canPrice) document.getElementById('orderRentalTotal').textContent = 'Order rental total: ' + total.toFixed(2);
     }
     function render(lines) {
         const selected = new Map(lines.map(l => [Number(l.asset_type_id), l]));
@@ -146,7 +148,7 @@ $importShows = $canOrder && can('projects.view') ? DB::all(
     }
     async function save(action='order_save') {
         if(!canEdit || historical || revisionLoading || conflict || busy || (!dirty && action==='order_save')) return;
-        if([...body.querySelectorAll('input')].some(el => !el.checkValidity())) { msg('Not saved: fix invalid quantities or prices.',true); return; }
+        if([...body.querySelectorAll('input')].some(el => !el.checkValidity())) { msg(canPrice ? 'Not saved: fix invalid quantities or prices.' : 'Not saved: fix invalid quantities.',true); return; }
         busy = true; document.getElementById('orderSnapshot')?.toggleAttribute('disabled',true);
         const captured = generation, saved = collect(); msg('Saving…');
         try {

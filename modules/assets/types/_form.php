@@ -16,11 +16,13 @@ $manOptions = assets_manufacturer_options();
             <div class="col-md-4"><?= form_input('product_link', 'Product link', $type['product_link'] ?? '', ['type' => 'url', 'icon' => 'link', 'placeholder' => 'https://']) ?></div>
             <div class="col-md-12"><?= form_select('tracking_mode', 'Stock tracking', assets_tracking_modes(), $type['tracking_mode'] ?? 'serial', ['hint' => 'Serial creates individual units; bulk creates a quantity-bearing stock row; untracked products have no availability limit. Tracking is fixed once stock exists.']) ?></div>
         </div>
-        <h4 class="mt-2"><?= icon('cash', 'me-1') ?>Default rates &amp; value</h4>
+        <?php if (values_enabled()): ?><h4 class="mt-2"><?= icon('cash', 'me-1') ?>Default rates &amp; value</h4><?php endif; ?>
         <div class="row">
+            <?php if (values_enabled()): ?>
             <div class="col-sm-6 col-lg-3"><?= form_money('day_rate', 'Day rate', $type['day_rate'] ?? '0.00') ?></div>
             <div class="col-sm-6 col-lg-3"><?= form_money('week_rate', 'Week rate', $type['week_rate'] ?? '0.00') ?></div>
             <div class="col-sm-6 col-lg-3"><?= form_money('value', 'Replacement value', $type['value'] ?? '0.00') ?></div>
+            <?php endif; ?>
             <div class="col-sm-6 col-lg-3"><?= form_input('mass_kg', 'Mass', $type['mass_kg'] ?? '0', ['type' => 'number', 'step' => '0.001', 'min' => '0', 'suffix' => 'kg']) ?></div>
         </div>
         <?= form_textarea('custom_fields', 'Custom fields', implode("\n", assets_custom_fields($type['custom_fields'] ?? null)), ['rows' => 3, 'placeholder' => "Lamp hours\nFirmware version", 'hint' => 'One field name per line. Each stock record for this product gets these fields.']) ?>

@@ -102,4 +102,18 @@ $hold['assets_released']=1;
 $assert(projects_order_stock_hold($hold,null,null)===2,'released shows still hold physical stock');
 $hold['assets_released']=0;$hold['prepared_quantity']=0;$hold['returned_quantity']=0;$hold['start_at']=null;$hold['end_at']=null;
 $assert(projects_order_stock_hold($hold,'2030-02-01 10:00:00','2030-02-02 18:00:00')===10,'undated legacy reservations remain conservative');
+$financial = [
+    'project'=>['name'=>'Show','invoice_notes'=>'Private invoice note','finance'=>['total'=>300]],
+    'lines'=>[['asset_type_id'=>1,'required_quantity'=>2,'rental_price'=>40,'asset_type'=>['day_rate'=>10,'week_rate'=>40,'value'=>900,'currency'=>'GBP']]],
+    'allocations'=>[['unit_cost'=>40,'state'=>['prepared_quantity'=>2],'nested'=>['purchase_price'=>90,'discount_pct'=>10,'tax_amount'=>4]]],
+    'shop_total'=>12,'available'=>10,'total_quantity'=>2,'total_mass'=>5,'received_quantity'=>1,'hire_days'=>3,
+];
+$redacted = projects_order_redact_values($financial);
+$assert($redacted === [
+    'project'=>['name'=>'Show'],
+    'lines'=>[['asset_type_id'=>1,'required_quantity'=>2,'asset_type'=>[]]],
+    'allocations'=>[['state'=>['prepared_quantity'=>2],'nested'=>[]]],
+    'shop_total'=>12,'available'=>10,'total_quantity'=>2,'total_mass'=>5,'received_quantity'=>1,'hire_days'=>3,
+],'recursive redaction removes monetary fields and retains stock counts');
+$assert($financial['lines'][0]['rental_price']===40 && $financial['allocations'][0]['unit_cost']===40,'redaction does not mutate source snapshots or receipts');
 echo 'All ' . $checks . " show order tests passed\n";

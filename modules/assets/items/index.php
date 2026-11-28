@@ -68,8 +68,8 @@ $w = 'WHERE ' . implode(' AND ', $where);
 $from = 'FROM assets a JOIN asset_types t ON t.id = a.asset_type_id LEFT JOIN asset_categories c ON c.id = t.category_id LEFT JOIN locations l ON l.id = a.storage_location_id';
 $sort = sort_sql([
     'tag' => 'a.tag', 'type' => 't.name', 'category' => 'c.sort_order', 'location' => 'l.name',
-    'day_rate' => 'eff_day_rate', 'value' => 'eff_value', 'created' => 'a.created_at',
-], 'tag');
+    'created' => 'a.created_at',
+] + (values_enabled() ? ['day_rate' => 'eff_day_rate', 'value' => 'eff_value'] : []), 'tag');
 $p = paginate(
     "SELECT COUNT(*) $from $w",
     'SELECT a.id, a.tag, a.serial, a.quantity, a.archived, a.created_at, t.tracking_mode, t.id AS type_id, t.name AS type_name, c.name AS cat, c.color, c.icon, l.name AS location, '
@@ -132,8 +132,10 @@ $filters = $q !== '' || $cat || $typeId || $loc || $state !== 'active';
                         <?= sort_th('Category', 'category', $sort) ?>
                         <?= sort_th('Location', 'location', $sort) ?>
                         <th>Status</th>
+                        <?php if (values_enabled()): ?>
                         <?= sort_th('Day rate', 'day_rate', $sort, 'text-end') ?>
                         <?= sort_th('Value', 'value', $sort, 'text-end') ?>
+                        <?php endif; ?>
                         <th class="w-1"></th>
                     </tr></thead>
                     <tbody>
@@ -147,8 +149,10 @@ $filters = $q !== '' || $cat || $typeId || $loc || $state !== 'active';
                             <td><?= assets_cat_badge($a['cat'], $a['color'], $a['icon']) ?></td>
                             <td class="text-secondary"><?= e($a['location'] ?? '—') ?></td>
                             <td><?= assets_status_badges($a) ?></td>
+                            <?php if (values_enabled()): ?>
                             <td class="text-end"><?= e(money($a['eff_day_rate'])) ?></td>
                             <td class="text-end"><?= e(money($a['eff_value'])) ?></td>
+                            <?php endif; ?>
                             <td><?= btn('Open', url('assets/items/' . (int) $a['id']), '', 'btn-sm') ?></td>
                         </tr>
                     <?php endforeach; ?>

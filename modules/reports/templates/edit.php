@@ -6,6 +6,9 @@ if (!can('reports.view') || !can('reports.templates')) {
 }
 $key = str_in('template', 80, 'get') ?: 'builtin:pull-sheet';
 $t = document_template($key);
+if (!isset(document_visible_kinds()[$t['kind']])) {
+    abort(403);
+}
 $id = (int) $t['id'];
 $name = $id ? $t['name'] : $t['name'] . ' (custom)';
 $kind = $t['kind'];
@@ -18,7 +21,7 @@ if (is_post()) {
     $name = str_in('name', 190);
     $kind = str_in('kind', 40);
     try {
-        if ($name === '' || !isset(document_kinds()[$kind])) {
+        if ($name === '' || !isset(document_visible_kinds()[$kind])) {
             throw new InvalidArgumentException('Enter a name and supported document type.');
         }
         $raw = input('definition_json');
@@ -50,6 +53,14 @@ if (is_post()) {
 $definition = document_definition($definition);
 $sample = ['show' => 'Example show', 'contact' => 'Alex Example', 'client' => 'Alex Example', 'contact_label' => ProductionContact::label(), 'business' => setting('business.name', 'RMS'), 'business_address' => setting('business.address', ''), 'dates' => 'Show start – show end', 'reference' => 'Preview · sample data', 'barcode' => 'SHOW-EXAMPLE', 'finance' => true, 'currency' => setting('business.currency_symbol', '£'),
     'rows' => [['category' => 'Lighting - Fixtures - LED', 'name' => 'Example wash light', 'quantity' => 6, 'unit_cost' => 25, 'details' => ['Includes 2 × Power cable']], ['category' => 'Lighting - Fixtures - LED', 'name' => 'Example spot light', 'quantity' => 3, 'unit_cost' => 30], ['category' => 'Sound - Speakers', 'name' => 'Example speaker', 'quantity' => 2, 'unit_cost' => 40]]];
+$sample['finance'] = values_enabled() && can('projects.finance');
+if (!$sample['finance']) {
+    unset($sample['currency']);
+    foreach ($sample['rows'] as &$row) {
+        unset($row['unit_cost']);
+    }
+    unset($row);
+}
 page(['title' => $id ? 'Edit template' : 'New template', 'pretitle' => 'Reports · Templates', 'back' => url('reports/templates'), 'menu' => 'templates']);
 ?>
 <style><?= file_get_contents(__DIR__ . '/../documents.css') ?></style>
@@ -58,17 +69,19 @@ page(['title' => $id ? 'Edit template' : 'New template', 'pretitle' => 'Reports 
 <?= csrf_field() ?><input type="hidden" name="version" value="<?= (int) $t['version'] ?>"><input type="hidden" name="definition_json" id="document-definition">
 <div class="row g-3"><div class="col-lg-5"><div class="card"><div class="card-body">
     <label class="form-label" for="template-name">Template name</label><input class="form-control mb-3" id="template-name" name="name" value="<?= e($name) ?>" maxlength="190" required>
-    <label class="form-label" for="template-kind">Document type</label><select class="form-select mb-3" id="template-kind" name="kind"><?php foreach (document_kinds() as $k => $label): ?><option value="<?= e($k) ?>" <?= $kind === $k ? 'selected' : '' ?>><?= e($label) ?></option><?php endforeach; ?></select>
+    <label class="form-label" for="template-kind">Document type</label><select class="form-select mb-3" id="template-kind" name="kind"><?php foreach (document_visible_kinds() as $k => $label): ?><option value="<?= e($k) ?>" <?= $kind === $k ? 'selected' : '' ?>><?= e($label) ?></option><?php endforeach; ?></select>
     <div class="row g-2 mb-3"><div class="col-6"><label class="form-label" for="style-font">Font</label><select class="form-select" id="style-font"><option value="sans-serif">Sans serif</option><option value="serif">Serif</option><option value="monospace">Monospace</option></select></div><div class="col-6"><label class="form-label" for="style-size">Size (pt)</label><input class="form-control" id="style-size" type="number" min="9" max="20"></div><div class="col-6"><label class="form-label" for="style-accent">Accent</label><input class="form-control form-control-color" id="style-accent" type="color"></div><div class="col-6"><label class="form-label" for="style-align">Alignment</label><select class="form-select" id="style-align"><option value="left">Left</option><option value="center">Center</option><option value="right">Right</option></select></div></div>
     <fieldset class="mb-3"><legend class="h3">Equipment table layout</legend>
-        <label class="form-label" for="style-layout">Document layout</label><select class="form-select mb-3" id="style-layout"><option value="reference">Compact paperwork · three-part header, five columns</option><option value="legacy">Legacy · stacked header, four columns</option></select>
-        <p class="small text-secondary">Missing layout fields preserve saved legacy layouts. Each layout keeps its own widths; both must total 100%. Dimensions use pixels in preview, print and PDF. Maximum 0 means automatic.</p>
+        <label class="form-label" for="style-layout">Document layout</label><select class="form-select mb-3" id="style-layout"><option value="reference">Compact paperwork · three-part header</option><option value="legacy">Legacy · stacked header</option></select>
+        <p class="small text-secondary">Missing layout fields preserve saved legacy layouts. Each layout keeps its own widths; keep the displayed width total unchanged. When fields are omitted, remaining widths are proportionally expanded. Dimensions use pixels in preview, print and PDF. Maximum 0 means automatic.</p>
         <p class="small text-secondary">Content-safe height limits cap requested row whitespace, padding and barcode image height. Text and equipment tables always expand beyond a maximum when needed: no data is clipped, overlapped or silently truncated. Maximum is a preferred fit, not a hard content limit. Space after is outside the height limit.</p>
         <div class="row g-2">
         <?php foreach (['Equipment', 'Total quantity', 'Unit cost', 'Line total'] as $i => $label): ?>
+            <?php if (!$sample['finance'] && $i > 1) continue; ?>
             <div class="col-6"><label class="form-label" for="style-column-<?= $i ?>"><?= e($label) ?> width (%)</label><input class="form-control" id="style-column-<?= $i ?>" type="number" min="5" max="85" step="1" required></div>
         <?php endforeach; ?>
         <?php foreach (['Line', 'ITEM', 'Description', 'Qty.', 'Item Cost'] as $i => $label): ?>
+            <?php if (!$sample['finance'] && $i > 3) continue; ?>
             <div class="col-6"><label class="form-label" for="style-reference-column-<?= $i ?>"><?= e($label) ?> reference width (%)</label><input class="form-control" id="style-reference-column-<?= $i ?>" type="number" min="5" max="85" step="1" required></div>
         <?php endforeach; ?>
         <?php foreach (['cell_padding' => ['Cell padding (px)', 24], 'cell_spacing' => ['Cell spacing (px)', 16], 'row_height' => ['Legacy fallback row height (px)', 100]] as $field => [$label, $max]): ?>

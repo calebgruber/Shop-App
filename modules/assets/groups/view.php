@@ -113,7 +113,7 @@ $products = DB::all('SELECT t.id, t.name, t.tracking_mode, p.quantity FROM asset
 </div>
 <div class="row row-deck row-cards mb-3">
     <div class="col-sm-6 col-lg-3"><?= stat_card('Units in tagged stock', array_sum(array_column($assets, 'quantity')), 'box', $c) ?></div>
-    <div class="col-sm-6 col-lg-3"><?= stat_card('Total value', money($value), 'cash', '#2fb344') ?></div>
+    <?php if (values_enabled()): ?><div class="col-sm-6 col-lg-3"><?= stat_card('Total value', money($value), 'cash', '#2fb344') ?></div><?php endif; ?>
     <div class="col-sm-6 col-lg-3"><?= stat_card('Total mass', rtrim(rtrim(number_format($mass, 1), '0'), '.') . ' kg', 'weight', '#4299e1') ?></div>
     <div class="col-sm-6 col-lg-3"><?= stat_card('Out now', $out, 'truck-delivery', '#f76707') ?></div>
 </div>
@@ -141,7 +141,7 @@ $products = DB::all('SELECT t.id, t.name, t.tracking_mode, p.quantity FROM asset
     <?php else: ?>
         <div class="table-responsive">
             <table class="table table-vcenter card-table table-hover">
-                <thead><tr><th>Tag</th><th>Type</th><th>Location</th><th>Status</th><th class="text-end">Value</th><th class="w-1"></th></tr></thead>
+                <thead><tr><th>Tag</th><th>Type</th><th>Location</th><th>Status</th><?php if (values_enabled()): ?><th class="text-end">Value</th><?php endif; ?><th class="w-1"></th></tr></thead>
                 <tbody>
                 <?php foreach ($assets as $a): ?>
                     <tr class="<?= $a['archived'] ? 'opacity-75' : '' ?>">
@@ -151,7 +151,7 @@ $products = DB::all('SELECT t.id, t.name, t.tracking_mode, p.quantity FROM asset
                             <div class="small"><?= assets_cat_badge($a['cat'], $a['color'], $a['icon']) ?></div></td>
                         <td class="text-secondary"><?= e($a['location'] ?? '—') ?></td>
                         <td><?= assets_status_badges($a) ?></td>
-                        <td class="text-end"><?= e(money($a['eff_value'])) ?></td>
+                        <?php if (values_enabled()): ?><td class="text-end"><?= e(money($a['eff_value'])) ?></td><?php endif; ?>
                         <td><?= $canEdit ? post_button(url($self), '', 'x', 'btn-sm btn-ghost-danger btn-icon', ['action' => 'remove', 'asset_id' => $a['id']], 'Remove ' . $a['tag'] . ' from this group?') : '' ?></td>
                     </tr>
                 <?php endforeach; ?>

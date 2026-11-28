@@ -5,7 +5,9 @@ if (PHP_SAPI !== 'cli') {
     exit;
 }
 $root = dirname(__DIR__);
-$process = proc_open([PHP_BINARY, $root . '/modules/reports/_documents_test.php', '--editor-html'], [0 => ['pipe', 'r'], 1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes, $root);
+$command = [PHP_BINARY, $root . '/modules/reports/_documents_test.php', '--editor-html'];
+if (in_array('--values-disabled', $argv, true)) $command[] = '--values-disabled';
+$process = proc_open($command, [0 => ['pipe', 'r'], 1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes, $root);
 fclose($pipes[0]);
 $html = stream_get_contents($pipes[1]);
 $error = stream_get_contents($pipes[2]);
@@ -38,7 +40,10 @@ elements.get('document-editor').checkValidity = () => [...elements.values()].eve
 for (const [key,value] of Object.entries(initial.definition.styles)) {
     if (Array.isArray(value)) {
         const prefix=key==='column_widths'?'column':'reference-column';
-        value.forEach((_,i)=>{const el=new Element('input');el.id='style-'+prefix+'-'+i;el.type='number';el.min=5;el.max=85;});
+        value.forEach((_,i)=>{
+            if (!initial.data.finance && i >= (key==='column_widths'?2:4)) return;
+            const el=new Element('input');el.id='style-'+prefix+'-'+i;el.type='number';el.min=5;el.max=85;
+        });
     } else {
         const el=new Element('input');el.id='style-'+key;el.type=typeof value==='number'?'number':typeof value==='boolean'?'checkbox':'select';el.min=0;el.max=key.endsWith('_height')?600:100;
     }
@@ -69,6 +74,13 @@ set('style-reference-column-0',6);check(!elements.get('style-reference-column-0'
 const old=saved().blocks.map(b=>b.type);
 sortable.onEnd({oldIndex:2,newIndex:0});check(saved().blocks[0].type===old[2],'sortable reorders definitions');
 check(saved().styles.column_widths.join(',')==='50,14,18,18','legacy widths retained');
+if (!initial.data.finance) {
+    check(!('currency' in initial.data) && !('unit_cost' in initial.data.rows[0]),'no monetary preview payload');
+    check(!elements.has('style-column-2') && !elements.has('style-reference-column-4'),'no monetary controls');
+    const flatten=el=>(el.textContent||'')+' '+(el.children||[]).map(child=>typeof child==='string'?child:flatten(child)).join(' ');
+    const preview=flatten(elements.get('document-live-preview'));
+    check(!preview.includes('Item Cost') && !preview.includes('Unit cost') && !preview.includes('Line total'),'no monetary preview headers or totals');
+}
 console.log('Document editor: '+checks+' checks passed');
 JS;
 $javascript = str_replace(['__INITIAL__', '__SCRIPT__'], [$match[1], json_encode(file_get_contents($root . '/modules/reports/editor.js'), JSON_THROW_ON_ERROR)], $javascript);

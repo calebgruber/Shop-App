@@ -31,7 +31,9 @@ try {
             throw new RuntimeException('Another editor changed this order. Your edits are retained locally; reload latest before continuing.', 409);
         }
         if ($version === 0 && DB::value('SELECT 1 FROM project_assets WHERE project_id=? LIMIT 1', [$pid])) {
-            throw new InvalidArgumentException('Saving an order would replace legacy allocation hire charges. Retain this show for finance and receipts and duplicate it to create a new product order. Legacy prices and receipts are not converted.');
+            throw new InvalidArgumentException(values_enabled()
+                ? 'Saving an order would replace legacy allocation hire charges. Retain this show for finance and receipts and duplicate it to create a new product order. Legacy prices and receipts are not converted.'
+                : 'Saving an order would replace legacy allocations. Retain this show for historical receipts and duplicate it to create a new product order.');
         }
         $raw = input('lines', '[]');
         if (!is_string($raw) || strlen($raw) > 1000000) {

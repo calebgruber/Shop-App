@@ -110,7 +110,7 @@ $maxTop = $topTypes ? max(array_map(fn ($r) => (int) $r['n'], $topTypes)) : 1;
 <div class="row row-deck row-cards mt-0">
     <div class="col-sm-6 col-lg-4 col-xxl"><?= stat_card('Products / models', $typeCount, 'category', $color, url('assets/types')) ?></div>
     <div class="col-sm-6 col-lg-4 col-xxl"><?= stat_card('Individual assets', $assetCount, 'box', '#4299e1', url('assets/items')) ?></div>
-    <div class="col-sm-6 col-lg-4 col-xxl"><?= stat_card('Total value', money($totalValue), 'cash', '#ae3ec9', '', 'Replacement value of active assets') ?></div>
+    <?php if (values_enabled()): ?><div class="col-sm-6 col-lg-4 col-xxl"><?= stat_card('Total value', money($totalValue), 'cash', '#ae3ec9', '', 'Replacement value of active assets') ?></div><?php endif; ?>
     <div class="col-sm-6 col-lg-4 col-xxl"><?= stat_card('Out on projects', $outNow, 'truck-delivery', '#f76707', '', 'Right now') ?></div>
     <div class="col-sm-6 col-lg-4 col-xxl"><?= stat_card('Flagged by maintenance', $flagged, 'flag', '#d63939', can('maintenance.view') ? url('maintenance/jobs') : '') ?></div>
 </div>
@@ -127,7 +127,7 @@ $maxTop = $topTypes ? max(array_map(fn ($r) => (int) $r['n'], $topTypes)) : 1;
             </div>
         </div>
     </div>
-    <div class="col-lg-6">
+    <?php if (values_enabled()): ?><div class="col-lg-6">
         <div class="card">
             <div class="card-header"><h3 class="card-title"><?= icon('chart-bar', 'me-2') ?>Value by category</h3></div>
             <div class="card-body">
@@ -138,7 +138,7 @@ $maxTop = $topTypes ? max(array_map(fn ($r) => (int) $r['n'], $topTypes)) : 1;
                 <?php endif; ?>
             </div>
         </div>
-    </div>
+    </div><?php endif; ?>
 
     <div class="col-lg-7">
         <div class="card">

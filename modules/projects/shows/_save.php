@@ -21,6 +21,9 @@ function projects_form_data(int $projectId = 0): array
         'invoice_notes'  => text_in('invoice_notes', 5000) ?: null,
         'delivery_notes' => text_in('delivery_notes', 5000) ?: null,
     ];
+    if (!values_enabled()) {
+        unset($data['invoice_notes']);
+    }
     $errors = [];
     $contact = $_POST['contact_name'] ?? '';
     if (!is_string($contact) || !mb_check_encoding($contact, 'UTF-8') || mb_strlen($contact) > 190) {

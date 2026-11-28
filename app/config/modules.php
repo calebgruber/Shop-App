@@ -76,6 +76,7 @@ return [
         'menu'       => [
             ['label' => 'Overview', 'path' => '',        'icon' => 'layout-dashboard'],
             ['label' => 'Library',  'path' => 'library', 'icon' => 'books'],
+            ['label' => 'My reports', 'path' => 'custom', 'icon' => 'adjustments'],
             ['label' => 'Documents', 'path' => 'documents', 'icon' => 'file-text'],
             ['label' => 'Templates', 'path' => 'templates', 'icon' => 'layout', 'permission' => 'reports.templates'],
         ],

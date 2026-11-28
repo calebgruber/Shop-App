@@ -44,6 +44,21 @@ own sub-menu, and pages inside a module use tabs.
   to a *Sign in with passkey* button; otherwise it slides open the password box. Passkeys are added, renamed and
   removed under *My account › Security*.
 
+### Instance financial-value policy
+
+**Admin › Settings › Instance › Enable financial values** is on by default (`business.values_enabled=1`).
+Switch it off to run the app without financial/value data: monetary fields, controls, navigation, filters/sorts,
+financial reports and invoice/rental templates are omitted. JSON responses, print/PDF/CSV exports and editor
+sample data omit prices, values and currency rather than hiding them with CSS. Ordinary equipment paperwork,
+quantities and order/operation workflows remain available. Financial audit events/details and audit search
+are withheld while disabled.
+
+Existing prices, rates, currency settings, payments, invoice notes and historical order/receipt snapshots
+remain stored unchanged. Nonfinancial edits ignore crafted monetary inputs and preserve stored prices/notes;
+monetary mutation endpoints reject access. Re-enable the setting to restore financial access (subject to
+normal permissions). Saved reports are not destroyed: hidden monetary columns are omitted, and reports
+with restricted financial predicates cannot run or reveal those predicates until financial access returns.
+
 ### Shop workflow
 1. Create a **Product / model**, choose serial, bulk or untracked inventory, and add its stock quantity.
    Serial stock generates individual items; bulk stock uses quantity-bearing records; untracked products do not
@@ -103,7 +118,28 @@ own sub-menu, and pages inside a module use tabs.
    counters and distinct success/warning/error sounds. Every operation creates a logged receipt; safe retries do not
    record an operation twice. Show labels and paperwork always use **PDF417**, independently of the product barcode
    setting; a 2D scanner that supports PDF417 is required to scan them.
-6. Open **Reports › Documents** to select the show, revision or operation and export paperwork. **Templates** provides
+6. Open **Reports › My reports** (`/reports/custom`) to build private, reusable custom reports.
+   Creating, editing and deleting definitions requires `reports.templates`; running requires `reports.view`
+   and the selected dataset's view permission. Supported datasets are inventory products, stock, shows and
+   maintenance jobs. Select included fields, up to 12 typed conditions with **ALL** or **ANY** logic,
+   a row cap (default 500, maximum 2,000), and a built-in or saved document template. Conditions support
+   equality, numeric/date comparisons, literal text contains/starts-with, and SQL NULL/missing checks.
+   Dates use `YYYY-MM-DD HH:MM:SS`, booleans use `0`/`1`; NULL checks do not match empty strings.
+   Fields, operators and SQL expressions are whitelisted; user input never becomes SQL/PHP.
+   Save a name, then run, edit or export from your library. Edits and deletes reject stale versions.
+   Other users cannot read your definitions. CSV, browser print and server PDF require `reports.export`;
+   CSV neutralizes spreadsheet formulas, including formulas preceded by whitespace.
+   Print/PDF uses the chosen template's styles, layout and block order, with exactly the selected columns:
+   its equipment block becomes the generic report table, totals count rows, details show report metadata,
+   and show barcode blocks are skipped (no fabricated equipment/show rows). Customize a template copy to
+   change its headings, text, sizing or layout. Finance fields/conditions require `projects.finance`.
+   Running saved reports rechecks permissions: unavailable monetary columns are omitted with a warning;
+   restricted predicates or templates prevent running rather than changing the meaning of a filter.
+   Definitions containing unavailable fields, conditions or templates cannot be edited until access is
+   restored, so their saved values are not exposed or overwritten. Install migration
+   `0010_custom_reports.sql` (also included in `schema.sql`); it is safe to rerun.
+
+7. Open **Reports › Documents** to select the show, revision or operation and export paperwork. **Templates** provides
    a visual block editor, drag ordering and live preview, modern boxed headers and detailed equipment-table controls:
    column widths, cell padding, row height, alternating backgrounds and header/category colours.
    Built-ins use compact white paperwork: business/address, centred show and title/real totals,
@@ -111,11 +147,13 @@ own sub-menu, and pages inside a module use tabs.
    continuous line numbers and striped equipment rows. Choose **Legacy** to retain stacked headings
    and the original four columns; missing new fields in saved templates retain that appearance.
    Reference and legacy column widths are stored separately. Item Cost is the recorded unit cost,
-   not a calculated invoice total; finance-restricted documents never show costs or financial totals.
+   not a calculated invoice total; finance-restricted documents omit monetary columns, payload keys and financial totals.
    Independently set minimum/maximum heights for equipment rows, column headers, categories and
    document headings. Each editable block also supports width, minimum/maximum height, padding,
    text size and space after (including the equipment table and barcode image).
    Dimensions are bounded whole pixels; text sizes are points (0 inherits), and maximum 0 is automatic.
+   When financial columns are unavailable, their width controls are omitted, their stored dimensions are retained,
+   and the remaining column widths expand proportionally. Keep the displayed width total unchanged when editing.
    Row/header/category/heading heights are limited to 600 px to fit printable A4 pages.
    Maxima are content-safe preferred fits: they cap requested row whitespace, padding and barcode
    image height, but wrapped text and complete tables expand when needed rather than clipping,

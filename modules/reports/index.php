@@ -4,7 +4,7 @@ require_once __DIR__ . '/_lib.php';
 
 page([
     'title'   => 'Reports',
-    'actions' => btn('Documents', url('reports/documents'), 'files') . ' ' . btn('Templates', url('reports/templates'), 'template') . ' ' . btn('Report library', url('reports/library'), 'books', 'btn-primary'),
+    'actions' => btn('My custom reports', url('reports/custom'), 'adjustments') . ' ' . btn('Documents', url('reports/documents'), 'files') . ' ' . btn('Templates', url('reports/templates'), 'template') . ' ' . btn('Report library', url('reports/library'), 'books', 'btn-primary'),
 ]);
 
 $reports = reports_visible();
@@ -12,7 +12,7 @@ $byCategory = [];
 foreach ($reports as $r) {
     $byCategory[$r['category']][] = $r;
 }
-$favs = array_values(array_filter(array_map('report_get', report_favourites()), fn ($r) => $r && can($r['permission'])));
+$favs = array_values(array_filter(array_map('report_get', report_favourites()), fn ($r) => $r && report_can_run($r)));
 $recent = report_recent();
 ?>
 <div class="row row-deck row-cards mb-3">

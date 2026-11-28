@@ -45,7 +45,7 @@ $pid = (int) ($project['id'] ?? 0);
             <div class="card">
                 <div class="card-header"><h3 class="card-title"><?= icon('notes', 'me-2') ?>Paperwork notes</h3></div>
                 <div class="card-body">
-                    <?= form_textarea('invoice_notes', 'Invoice notes', $project['invoice_notes'] ?? '', ['rows' => 2]) ?>
+                    <?php if (values_enabled()): ?><?= form_textarea('invoice_notes', 'Invoice notes', $project['invoice_notes'] ?? '', ['rows' => 2]) ?><?php endif; ?>
                     <?= form_textarea('delivery_notes', 'Delivery notes', $project['delivery_notes'] ?? '', ['rows' => 2]) ?>
                 </div>
             </div>

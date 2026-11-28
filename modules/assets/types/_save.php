@@ -17,9 +17,9 @@ function asset_type_form_data(?array $existing = null): array
         'category_id'  => id_in('category_id'),
         'description'  => text_in('description', 5000) ?: null,
         'product_link' => url_in('product_link') ?: null,
-        'day_rate'     => dec_in('day_rate', 0.0),
-        'week_rate'    => dec_in('week_rate', 0.0),
-        'value'        => dec_in('value', 0.0),
+        'day_rate'     => values_enabled() ? dec_in('day_rate', 0.0) : ($existing['day_rate'] ?? 0.0),
+        'week_rate'    => values_enabled() ? dec_in('week_rate', 0.0) : ($existing['week_rate'] ?? 0.0),
+        'value'        => values_enabled() ? dec_in('value', 0.0) : ($existing['value'] ?? 0.0),
         'mass_kg'      => dec_in('mass_kg', 0.0),
         'custom_fields'=> $fields ? json_encode(array_slice($fields, 0, 30), JSON_UNESCAPED_UNICODE) : null,
     ];
@@ -38,7 +38,7 @@ function asset_type_form_data(?array $existing = null): array
     if (str_in('product_link') !== '' && !$data['product_link']) {
         $errors['product_link'] = 'That link is not a valid URL.';
     }
-    foreach (['day_rate', 'week_rate', 'value', 'mass_kg'] as $k) {
+    foreach (values_enabled() ? ['day_rate', 'week_rate', 'value', 'mass_kg'] : ['mass_kg'] as $k) {
         if ($data[$k] < 0 || $data[$k] > 9999999999) {
             $errors[$k] = 'Enter a positive amount.';
         }

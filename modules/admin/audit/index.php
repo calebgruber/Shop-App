@@ -13,7 +13,8 @@ $from = $valid(str_in('from', 10, 'get'));
 $to = $valid(str_in('to', 10, 'get'));
 $q = trim(str_in('q', 100, 'get'));
 
-$where = [];
+$financialEvents = "action NOT IN ('project.payment_add', 'project.payment_delete')";
+$where = values_enabled() ? [] : ['a.' . $financialEvents];
 $params = [];
 if ($userId) {
     $where[] = 'a.user_id = :user';
@@ -41,8 +42,11 @@ if ($to !== '') {
     $params['to'] = date('Y-m-d', strtotime($to . ' +1 day')) . ' 00:00:00';
 }
 if ($q !== '') {
-    $where[] = '(a.details LIKE :q1 OR a.ip LIKE :q2 OR a.entity_id = :q3)';
-    $params += ['q1' => DB::like($q), 'q2' => DB::like($q), 'q3' => ctype_digit($q) ? (int) $q : -1];
+    $where[] = values_enabled() ? '(a.details LIKE :q1 OR a.ip LIKE :q2 OR a.entity_id = :q3)' : '(a.ip LIKE :q2 OR a.entity_id = :q3)';
+    $params += ['q2' => DB::like($q), 'q3' => ctype_digit($q) ? (int) $q : -1];
+    if (values_enabled()) {
+        $params['q1'] = DB::like($q);
+    }
 }
 $w = $where ? 'WHERE ' . implode(' AND ', $where) : '';
 $p = paginate(
@@ -57,7 +61,7 @@ foreach (DB::all('SELECT id, first_name, last_name, color, email, deleted_at FRO
     $userOptions[$u['id']] = ['label' => full_name($u) . ($u['deleted_at'] ? ' (deleted)' : ''), 'color' => $u['color'] ?: '#066fd1', 'sub' => $u['email']];
 }
 $actionOptions = [];
-foreach (DB::all('SELECT action, COUNT(*) AS n FROM audit_log GROUP BY action ORDER BY action') as $r) {
+foreach (DB::all('SELECT action, COUNT(*) AS n FROM audit_log' . (values_enabled() ? '' : ' WHERE ' . $financialEvents) . ' GROUP BY action ORDER BY action') as $r) {
     $prefix = strstr($r['action'], '.', true);
     if ($prefix !== false && !isset($actionOptions[$prefix . '.'])) {
         $actionOptions[$prefix . '.'] = ['label' => $prefix . '.*', 'sub' => 'All ' . $prefix . ' actions', 'color' => admin_action_color($r['action'])];
@@ -75,7 +79,7 @@ $filtered = $userId || $action !== '' || $entity !== '' || $from !== '' || $to !
             <div class="col-md-4 col-xl-2"><?= form_select('entity', 'Item type', $entityOptions, $entity, ['empty' => 'Any type', 'placeholder' => 'Any type']) ?></div>
             <div class="col-md-4 col-xl-2"><?= form_date('from', 'From', $from) ?></div>
             <div class="col-md-4 col-xl-2"><?= form_date('to', 'To', $to) ?></div>
-            <div class="col-md-8 col-xl-2"><?= form_input('q', 'Search details', $q, ['type' => 'search', 'placeholder' => 'Text, IP or item #']) ?></div>
+            <div class="col-md-8 col-xl-2"><?= form_input('q', values_enabled() ? 'Search details' : 'Search IP or item', $q, ['type' => 'search', 'placeholder' => values_enabled() ? 'Text, IP or item #' : 'IP or item #']) ?></div>
             <div class="col-md-4 col-xl-12 mb-3 d-flex gap-2 justify-content-end">
                 <?php if ($filtered): ?><a href="<?= e(url('admin/audit')) ?>" class="btn btn-link">Clear</a><?php endif; ?>
                 <button type="submit" class="btn btn-primary"><?= icon('filter') ?> Filter</button>
@@ -93,7 +97,7 @@ $filtered = $userId || $action !== '' || $entity !== '' || $from !== '' || $to !
                     $eid = $a['entity_id'] !== null ? (int) $a['entity_id'] : null;
                     $link = str_ends_with($a['action'], '.delete') ? null : admin_entity_url($a['entity_type'], $eid);
                     $details = null;
-                    if ($a['details'] !== null && $a['details'] !== '') {
+                    if (values_enabled() && $a['details'] !== null && $a['details'] !== '') {
                         $decoded = json_decode($a['details'], true);
                         $details = json_last_error() === JSON_ERROR_NONE
                             ? json_encode($decoded, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE)

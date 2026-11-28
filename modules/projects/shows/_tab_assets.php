@@ -152,11 +152,10 @@ $days = hire_days($project['start_at'], $project['end_at']);
                         <td class="text-secondary small"><?= e($l['comment']) ?></td>
                         <td class="text-nowrap">
                             <?php if ($canAssets): ?>
-                                <button type="button" class="btn btn-sm btn-icon btn-ghost-primary" title="Edit price / comment"
+                                <button type="button" class="btn btn-sm btn-icon btn-ghost-primary" title="<?= $showPrices ? 'Edit price / comment' : 'Edit comment' ?>"
                                     <?= projects_fill_attrs('#lineModal', [
                                         'line_id' => (int) $l['id'],
-                                        'custom_price' => $l['custom_price'],
-                                        'discount_pct' => (float) $l['discount_pct'],
+                                        ...($showPrices ? ['custom_price' => $l['custom_price'], 'discount_pct' => (float) $l['discount_pct']] : []),
                                         'comment' => (string) $l['comment'],
                                     ], 'Edit ' . $l['tag'] . ' – ' . $l['type_name']) ?>><?= icon('edit') ?></button>
                                 <?= post_button($here, '', 'x', 'btn-sm btn-icon btn-ghost-danger', ['action' => 'asset_remove', 'line_id' => $l['id'], 'tab' => 'assets'], 'Remove ' . $l['tag'] . ' from this project?') ?>

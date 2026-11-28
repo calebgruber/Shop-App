@@ -27,11 +27,13 @@ $def = fn (string $k, string $unit = 'money') => $type ? 'Product default: ' . (
             <div class="col-md-6"><?= form_select('linked_asset_id', 'Linked asset', $linked, $asset['linked_asset_id'] ?? null, ['empty' => '— None —', 'remote' => assets_remote_url(), 'placeholder' => 'Search by tag or type…', 'hint' => 'e.g. a lamp linked to its fixture, a case linked to its contents.']) ?></div>
         </div>
 
-        <h4 class="mt-2"><?= icon('cash', 'me-1') ?>Per-unit overrides <span class="text-secondary fw-normal small">– leave blank to use the product default</span></h4>
+        <?php if (values_enabled()): ?><h4 class="mt-2"><?= icon('cash', 'me-1') ?>Per-unit overrides <span class="text-secondary fw-normal small">– leave blank to use the product default</span></h4><?php endif; ?>
         <div class="row">
+            <?php if (values_enabled()): ?>
             <div class="col-sm-6 col-lg-3"><?= form_money('day_rate', 'Day rate', $asset['day_rate'] ?? '', ['hint' => $def('day_rate')]) ?></div>
             <div class="col-sm-6 col-lg-3"><?= form_money('week_rate', 'Week rate', $asset['week_rate'] ?? '', ['hint' => $def('week_rate')]) ?></div>
             <div class="col-sm-6 col-lg-3"><?= form_money('value', 'Value', $asset['value'] ?? '', ['hint' => $def('value')]) ?></div>
+            <?php endif; ?>
             <div class="col-sm-6 col-lg-3"><?= form_input('mass_kg', 'Mass', $asset['mass_kg'] ?? '', ['type' => 'number', 'step' => '0.001', 'min' => '0', 'suffix' => 'kg', 'hint' => $def('mass_kg', 'kg')]) ?></div>
         </div>
 

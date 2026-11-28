@@ -14,7 +14,7 @@ if ($q !== '') {
     $where = 'WHERE (g.name LIKE :q1 OR g.description LIKE :q2)';
     $params = ['q1' => DB::like($q), 'q2' => DB::like($q)];
 }
-$sort = sort_sql(['name' => 'g.name', 'assets' => 'n', 'value' => 'total_value'], 'name');
+$sort = sort_sql(['name' => 'g.name', 'assets' => 'n'] + (values_enabled() ? ['value' => 'total_value'] : []), 'name');
 $p = paginate(
     "SELECT COUNT(*) FROM asset_groups g $where",
     "SELECT g.*, u.first_name, u.last_name, u.color AS ucolor,
@@ -43,7 +43,7 @@ $p = paginate(
                 <thead><tr>
                     <?= sort_th('Package', 'name', $sort) ?>
                     <?= sort_th('Assets', 'assets', $sort, 'text-end') ?>
-                    <?= sort_th('Total value', 'value', $sort, 'text-end') ?>
+                    <?php if (values_enabled()): ?><?= sort_th('Total value', 'value', $sort, 'text-end') ?><?php endif; ?>
                     <th>Created by</th>
                     <th class="w-1"></th>
                 </tr></thead>
@@ -54,7 +54,7 @@ $p = paginate(
                             <span class="avatar avatar-sm me-2" style="background-color: <?= e($c) ?>22; color: <?= e($c) ?>"><?= icon('stack-2') ?></span>
                             <span><span class="fw-bold"><?= e($g['name']) ?></span><?php if ($g['description']): ?><span class="d-block small text-secondary"><?= e(truncate($g['description'], 80)) ?></span><?php endif; ?></span></a></td>
                         <td class="text-end"><span class="badge bg-green-lt"><?= (int) $g['n'] ?> units</span><div class="small text-secondary"><?= (int) $g['product_count'] ?> products</div></td>
-                        <td class="text-end"><?= e(money($g['total_value'])) ?></td>
+                        <?php if (values_enabled()): ?><td class="text-end"><?= e(money($g['total_value'])) ?></td><?php endif; ?>
                         <td><?php if ($g['created_by']): ?><?= avatar(['first_name' => $g['first_name'], 'last_name' => $g['last_name'], 'color' => $g['ucolor']], 'xs') ?> <span class="text-secondary ms-1"><?= e(full_name($g)) ?></span><?php else: ?><span class="text-secondary">—</span><?php endif; ?></td>
                         <td><?= btn('Open', url('assets/groups/' . (int) $g['id']), '', 'btn-sm') ?></td>
                     </tr>

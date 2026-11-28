@@ -192,9 +192,11 @@ $canEdit = can('assets.edit') && !$deleted;
             </div>
             <div class="card-body border-top">
                 <div class="datagrid">
+                    <?php if (values_enabled()): ?>
                     <div class="datagrid-item"><div class="datagrid-title">Day rate</div><div class="datagrid-content"><?= e(money($asset['eff_day_rate'])) ?><?= $override('day_rate') ?></div></div>
                     <div class="datagrid-item"><div class="datagrid-title">Week rate</div><div class="datagrid-content"><?= e(money($asset['eff_week_rate'])) ?><?= $override('week_rate') ?></div></div>
                     <div class="datagrid-item"><div class="datagrid-title">Value</div><div class="datagrid-content"><?= e(money($asset['eff_value'])) ?><?= $override('value') ?></div></div>
+                    <?php endif; ?>
                     <div class="datagrid-item"><div class="datagrid-title">Mass</div><div class="datagrid-content"><?= e($kg($asset['eff_mass_kg'])) ?><?= $override('mass_kg') ?></div></div>
                     <div class="datagrid-item"><div class="datagrid-title">Serial</div><div class="datagrid-content"><?= e($asset['serial'] ?? '—') ?></div></div>
                     <div class="datagrid-item"><div class="datagrid-title">Tracking / quantity</div><div class="datagrid-content"><?= e($asset['tracking_mode']) ?> · <?= (int) $asset['quantity'] ?> units</div></div>
