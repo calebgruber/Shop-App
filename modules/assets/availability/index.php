@@ -112,7 +112,7 @@ page(['title' => '30-day availability', 'menu' => 'availability', 'actions' => b
                 $rows = array_filter($allocations, fn ($r) => (int) $r['asset_type_id'] === (int) $type['id']);
                 ?>
                 <tr>
-                    <td><div class="small font-monospace"><?= e($productCodes[(int) $type['id']] ?? '') ?></div><a href="<?= e(url('assets/types/' . $type['id'])) ?>"><?= e($type['name']) ?></a><div class="small text-secondary"><?= e($type['category'] ?: 'Uncategorised') ?> · <?= e($type['tracking_mode']) ?></div></td>
+                    <td><div class="small font-monospace text-break"><?= e($productCodes[(int) $type['id']] ?? '') ?></div><a href="<?= e(url('assets/types/' . $type['id'])) ?>"><?= e($type['name']) ?></a><div class="small text-secondary"><?= e($type['category'] ?: 'Uncategorised') ?> · <?= e($type['tracking_mode']) ?></div></td>
                     <td><?= $untracked ? 'Unlimited' : $usable ?><div class="small text-secondary"><?= $total ?> owned · <?= $blocked ?> blocked</div></td>
                     <?php foreach ($days as $day):
                         $demand = assets_day_allocations($rows, $day);
