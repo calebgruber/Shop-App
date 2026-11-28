@@ -32,10 +32,7 @@ if (query('operations_api') === 'live') {
     $receipts = [];
     foreach (DB::all('SELECT id,receipt_json FROM project_asset_operations WHERE project_id=? AND id>? ORDER BY id LIMIT 50',[$pid,id_in('after_id','get') ?? 0]) as $operation) {
         $receipt = json_decode($operation['receipt_json'],true);
-        if (!can('projects.finance')) {
-            unset($receipt['unit_cost']);
-        }
-        $receipts[] = ['operation_id'=>(int)$operation['id'],'receipt'=>$receipt];
+        $receipts[] = ['operation_id'=>(int)$operation['id'],'receipt'=>projects_order_public_receipt($receipt)];
     }
     json_response(['allocations'=>$allocations,'receipts'=>$receipts,'version'=>(int)projects_order_header($pid)['version']]);
 }

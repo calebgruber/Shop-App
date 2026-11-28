@@ -39,19 +39,25 @@ if (is_post() && in_array(input('action'), ['component_save', 'component_remove'
 
 if (is_post() && input('action') === 'delete') {
     require_perm('assets.delete');
-    $n = (int) DB::value('SELECT COUNT(*) FROM assets WHERE asset_type_id = ?', [$typeId]);
-    if (DB::value('SELECT 1 FROM asset_type_components WHERE component_type_id = ? LIMIT 1', [$typeId])
-        || DB::value('SELECT 1 FROM asset_group_products WHERE asset_type_id = ? LIMIT 1', [$typeId])
-        || DB::value('SELECT 1 FROM project_order_lines WHERE asset_type_id = ? LIMIT 1', [$typeId])) {
-        flash('danger', 'Remove this product from components, packages and show order lines before deleting it.');
+    $error = DB::transaction(function () use ($typeId, $type) {
+        assets_lock_identifiers();
+        $n = (int) DB::value('SELECT COUNT(*) FROM assets WHERE asset_type_id = ?', [$typeId]);
+        if (DB::value('SELECT 1 FROM asset_type_components WHERE component_type_id = ? LIMIT 1', [$typeId])
+            || DB::value('SELECT 1 FROM asset_group_products WHERE asset_type_id = ? LIMIT 1', [$typeId])
+            || DB::value('SELECT 1 FROM project_order_lines WHERE asset_type_id = ? LIMIT 1', [$typeId])) {
+            return 'Remove this product from components, packages and show order lines before deleting it.';
+        }
+        if ($n > 0) {
+            return 'This product still has ' . $n . ' stock record' . ($n === 1 ? '' : 's') . ' (including deleted ones) and cannot be deleted.';
+        }
+        DB::delete('asset_types', ['id' => $typeId]);
+        audit('asset_type.delete', 'asset_type', $typeId, ['name' => $type['name']]);
+        return null;
+    });
+    if ($error) {
+        flash('danger', $error);
         redirect('assets/types/' . $typeId);
     }
-    if ($n > 0) {
-        flash('danger', 'This product still has ' . $n . ' stock record' . ($n === 1 ? '' : 's') . ' (including deleted ones) and cannot be deleted.');
-        redirect('assets/types/' . $typeId);
-    }
-    DB::delete('asset_types', ['id' => $typeId]);
-    audit('asset_type.delete', 'asset_type', $typeId, ['name' => $type['name']]);
     flash('success', 'Product deleted.');
     redirect('assets/types');
 }

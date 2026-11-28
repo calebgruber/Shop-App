@@ -146,6 +146,37 @@ function assets_barcode_format(): string
     return array_key_exists($format, assets_barcode_types()) ? $format : 'CODE_128';
 }
 
+/** All identifier writers must hold this row lock until their transaction commits. */
+function assets_lock_identifiers(): void
+{
+    DB::run("INSERT INTO settings (`key`, `value`) VALUES ('assets.identifier_lock', '1')
+             ON DUPLICATE KEY UPDATE `value` = `value`");
+}
+
+function assets_barcode_collision(string $value, ?int $assetId, string $format): bool
+{
+    $owner = $assetId ? DB::one('SELECT a.id, a.asset_type_id, a.tag, t.tracking_mode FROM assets a JOIN asset_types t ON t.id=a.asset_type_id WHERE a.id=?', [$assetId]) : null;
+    if ($owner && DB::value("SELECT `value` FROM settings WHERE `key`='assets.structured_tags'") === '1' && $owner['tag'] !== $value) {
+        return true;
+    }
+    if (DB::value('SELECT 1 FROM project_orders WHERE barcode=? LIMIT 1', [$value])) { return true; }
+    foreach (DB::all('SELECT a.id, a.asset_type_id, a.tag, a.serial, t.tracking_mode FROM assets a JOIN asset_types t ON t.id=a.asset_type_id WHERE a.tag=? OR a.serial=?', [$value, $value]) as $row) {
+        if ($owner && (int) $row['id'] === (int) $owner['id']) { continue; }
+        if (!$owner || $owner['tracking_mode'] === 'serial' || $row['tracking_mode'] === 'serial'
+            || (int) $owner['asset_type_id'] !== (int) $row['asset_type_id'] || $owner['tag'] !== $value
+            || $row['tag'] !== $value || (string) $row['serial'] === $value) { return true; }
+    }
+    foreach (DB::all('SELECT b.asset_id, b.type, a.asset_type_id, a.tag, t.tracking_mode FROM asset_barcodes b LEFT JOIN assets a ON a.id=b.asset_id LEFT JOIN asset_types t ON t.id=a.asset_type_id WHERE b.value=?', [$value]) as $row) {
+        if ($owner && (int) $row['asset_id'] === (int) $owner['id']) {
+            if ($row['type'] === $format) { return true; }
+            continue;
+        }
+        if (!$owner || !$row['asset_id'] || $owner['tracking_mode'] === 'serial' || $row['tracking_mode'] === 'serial'
+            || (int) $owner['asset_type_id'] !== (int) $row['asset_type_id'] || $owner['tag'] !== $value || $row['tag'] !== $value) { return true; }
+    }
+    return false;
+}
+
 function assets_identifier_collision(string $value, int $assetId = 0): bool
 {
     return (bool) DB::value('SELECT 1 FROM assets WHERE (tag = ? OR serial = ?) AND id <> ? LIMIT 1', [$value, $value, $assetId])
@@ -397,7 +428,8 @@ function assets_valid_components(array $edges): bool
 
 function assets_attach_generated_barcode(int $assetId): void
 {
-    $format = assets_barcode_format();
+    $format = DB::value("SELECT `value` FROM settings WHERE `key`='assets.barcode_format'") ?: 'CODE_128';
+    if (!isset(assets_barcode_types()[$format])) { $format = 'CODE_128'; }
     $barcodeId = DB::insert('asset_barcodes', ['asset_id' => $assetId, 'value' => 'pending-' . bin2hex(random_bytes(16)), 'type' => $format]);
     for ($attempt = 0; $attempt < 100; $attempt++) {
         $value = assets_generated_barcode($barcodeId + $attempt, $format);

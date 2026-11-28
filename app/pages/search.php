@@ -25,21 +25,28 @@ if ($q !== '') {
         $productCodes = assets_product_code_map();
         $codeIds = array_keys(array_filter($productCodes, fn ($code) => stripos($code, $q) !== false));
         $codeMatch = implode(',', $codeIds ?: [0]);
-        // exact barcode / tag hit jumps straight to the asset
-        $hit = DB::value(
-            'SELECT a.id FROM assets a LEFT JOIN asset_barcodes b ON b.asset_id = a.id
-              WHERE a.deleted_at IS NULL AND (a.tag = :q1 OR b.value = :q2 OR a.serial = :q3) LIMIT 1',
-            ['q1' => $q, 'q2' => $q, 'q3' => $q]
+        $hits = DB::all(
+            'SELECT DISTINCT a.id,a.asset_type_id,t.tracking_mode,(a.serial=:q0) AS serial_match
+               FROM assets a JOIN asset_types t ON t.id=a.asset_type_id LEFT JOIN asset_barcodes b ON b.asset_id=a.id
+              WHERE a.deleted_at IS NULL AND (a.tag = :q1 OR b.value = :q2 OR a.serial = :q3) ORDER BY a.id',
+            ['q0'=>$q, 'q1' => $q, 'q2' => $q, 'q3' => $q]
         );
-        if ($hit && $type === 'all' && query('format') !== 'json') {
-            redirect('assets/items/' . (int) $hit);
+        if ($type === 'all' && query('format') !== 'json') {
+            if (count($hits) === 1) {
+                redirect('assets/items/' . (int)$hits[0]['id']);
+            }
+            if (count($hits)>1 && count(array_unique(array_column($hits,'asset_type_id')))===1
+                && !in_array('serial',array_column($hits,'tracking_mode'),true)
+                && !array_filter($hits,fn($hit)=>(bool)$hit['serial_match'])) {
+                redirect('assets/types/' . (int)$hits[0]['asset_type_id']);
+            }
         }
         foreach (DB::all(
             'SELECT a.id, a.tag, t.id AS type_id, t.name, c.color, c.icon FROM assets a JOIN asset_types t ON t.id = a.asset_type_id
                LEFT JOIN asset_categories c ON c.id = t.category_id
-              WHERE a.deleted_at IS NULL AND (a.tag LIKE :q1 OR a.serial LIKE :q2 OR t.name LIKE :q3 OR t.id IN (' . $codeMatch . '))
+              WHERE a.deleted_at IS NULL AND (a.tag LIKE :q1 OR a.serial LIKE :q2 OR t.name LIKE :q3 OR t.id IN (' . $codeMatch . ') OR EXISTS (SELECT 1 FROM asset_barcodes b WHERE b.asset_id=a.id AND b.value LIKE :q4))
               ORDER BY a.tag LIMIT 25',
-            ['q1' => $like, 'q2' => $like, 'q3' => $like]
+            ['q1' => $like, 'q2' => $like, 'q3' => $like, 'q4'=>$like]
         ) as $r) {
             $results['assets'][] = ['value' => (int) $r['id'], 'text' => $r['tag'] . ' – ' . $r['name'], 'sub' => $productCodes[(int) $r['type_id']], 'color' => $r['color'], 'icon' => $r['icon'], 'url' => url('assets/items/' . (int) $r['id'])];
         }

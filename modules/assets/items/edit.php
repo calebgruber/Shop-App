@@ -10,6 +10,7 @@ page(['title' => 'Edit ' . $asset['tag'], 'pretitle' => $type['name'] ?? 'Asset'
 
 if (is_post()) {
     $errors = DB::transaction(function () use ($asset) {
+        assets_lock_identifiers();
         $current = DB::one('SELECT * FROM assets WHERE id = ? AND deleted_at IS NULL FOR UPDATE', [$asset['id']]) ?? abort(404);
         [$data, $errors] = asset_form_data($current);
         if (!$errors) {

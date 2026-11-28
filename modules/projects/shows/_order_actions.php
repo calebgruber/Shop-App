@@ -8,8 +8,11 @@ if (!csrf_valid()) {
 if (!$project['uses_assets'] && !(input('action') === 'order_scan' && in_array(input('operation'),['return','qc'],true))) {
     json_response(['error'=>'This project does not use assets.'], 400);
 }
-projects_order_header($pid, true);
 try {
+    DB::transaction(function () use ($pid) {
+        assets_lock_identifiers();
+        projects_order_header($pid, true);
+    });
     if (input('action') === 'order_scan') {
         json_response(projects_order_scan($project));
     }

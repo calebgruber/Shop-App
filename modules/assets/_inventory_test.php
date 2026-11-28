@@ -32,6 +32,8 @@ foreach ([1 => true, 100 => true, 101 => true, 300 => true, 301 => false, 0 => f
 }
 $check('invalid creation quantity rejected', !asset_creation_quantity_valid(null, 'serial'));
 $check('bulk creation limit unchanged', asset_creation_quantity_valid(1000000, 'bulk') && !asset_creation_quantity_valid(1000001, 'bulk'));
+$check('supplied batch serial belongs only to first stock unit', asset_batch_serial('MANUFACTURER-1', 0) === 'MANUFACTURER-1'
+    && asset_batch_serial('MANUFACTURER-1', 1) === null && asset_batch_serial('MANUFACTURER-1', 2) === null);
 $check('EAN-13 checksum', assets_generated_barcode(400638133393, 'EAN_13') === '4006381333931');
 $check('EAN-8 checksum', assets_generated_barcode(9638507, 'EAN_8') === '96385074');
 $check('UPC-A checksum', assets_generated_barcode(3600029145, 'UPC_A') === '036000291452');
@@ -98,6 +100,12 @@ foreach (array_keys(assets_barcode_types()) as $format) {
 $check('all formats generate registered barcodes', (int) DB::value('SELECT COUNT(*) FROM asset_barcodes') === 12);
 $check('no placeholder barcode persisted', (int) DB::value("SELECT COUNT(*) FROM asset_barcodes WHERE value LIKE 'pending-%'") === 0);
 $check('existing serial preserved', DB::value('SELECT serial FROM assets WHERE id = 1') === 'Original-serial');
+$firstSerial = asset_batch_serial('BATCH-SERIAL', 0);
+$check('first supplied serial is available', !assets_identifier_collision($firstSerial));
+$pdo->exec('INSERT INTO assets (asset_type_id,tag,serial,quantity) VALUES (1,"BATCH-1","BATCH-SERIAL",1)');
+$nextSerial = asset_batch_serial('BATCH-SERIAL', 1);
+$check('next batch unit does not reuse already inserted manufacturer serial', $nextSerial === null);
+$pdo->exec('DELETE FROM assets WHERE tag="BATCH-1"');
 $pdo->exec('INSERT INTO project_orders VALUES (1, "SHOW-EXISTING");
 INSERT INTO asset_barcodes (asset_id,value,type) VALUES (1,"A-0002","CODE_128");');
 $check('show barcode collision detected', assets_identifier_collision('SHOW-EXISTING'));

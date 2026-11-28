@@ -11,6 +11,11 @@ function asset_creation_quantity_valid(?int $quantity, string $mode): bool
     return $quantity !== null && $quantity >= 1 && $quantity <= asset_creation_quantity_limit($mode);
 }
 
+function asset_batch_serial(?string $serial, int $index): ?string
+{
+    return $index === 0 ? $serial : null;
+}
+
 /**
  * Validate the asset form. $existing = current asset row when editing.
  * Returns [data, errors].
@@ -54,7 +59,8 @@ function asset_form_data(?array $existing = null): array
         'notes'               => text_in('notes', 5000) ?: null,
         'quantity'            => ($type['tracking_mode'] ?? 'serial') === 'serial' ? 1 : (isset($_POST['quantity']) ? int_in('quantity') : 1),
     ];
-    if (!$existing && $data['tag'] === '') {
+    $structured = DB::value("SELECT `value` FROM settings WHERE `key`='assets.structured_tags'") === '1';
+    if (!$existing && !$structured && $data['tag'] === '') {
         $data['tag'] = assets_next_tag();
     }
     if ($data['quantity'] === null || $data['quantity'] < 1 || $data['quantity'] > 1000000) {
@@ -79,12 +85,22 @@ function asset_form_data(?array $existing = null): array
             $errors['quantity'] = 'Quantity cannot fall below outstanding show reservations (' . $reserved . '). Return or remove allocations first.';
         }
     }
-    if ($data['tag'] === '') {
+    if ($structured && !$existing) {
+        $data['tag'] = '';
+    } elseif ($structured && $existing && $data['tag'] !== ($existing['tag'] ?? null)) {
+        $errors['tag'] = 'Structured tags cannot be edited individually. Change the category or product tag and regenerate all stock labels.';
+    } elseif ($existing && isset($existing['tag']) && $data['tag'] === $existing['tag']) {
+        // Existing shared bulk tags are valid and need not be revalidated as a new identifier.
+    } elseif ($data['tag'] === '') {
         $errors['tag'] = 'Every asset needs a tag.';
     } elseif (DB::value('SELECT 1 FROM assets WHERE tag = ? AND id <> ?', [$data['tag'], (int) ($existing['id'] ?? 0)])) {
         $errors['tag'] = 'That tag is already used by another asset.';
     } elseif (assets_identifier_collision($data['tag'], (int) ($existing['id'] ?? 0))) {
         $errors['tag'] = 'That tag is already a barcode or identifier for other stock / a show.';
+    }
+    if ($data['serial'] !== null && (!$existing || $data['serial'] !== ($existing['serial'] ?? null))
+        && assets_identifier_collision($data['serial'], (int) ($existing['id'] ?? 0))) {
+        $errors['serial'] = 'That serial conflicts with another stock identifier, barcode or show.';
     }
     if ($data['storage_location_id'] && !DB::value('SELECT 1 FROM locations WHERE id = ?', [$data['storage_location_id']])) {
         $errors['storage_location_id'] = 'Choose a valid location.';

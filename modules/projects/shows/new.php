@@ -17,6 +17,7 @@ if (is_post()) {
     }
     $data['created_by'] = auth_id();
     $id = DB::transaction(function () use ($data) {
+        assets_lock_identifiers();
         $id = DB::insert('projects',$data);
         projects_order_header($id,true);
         return $id;

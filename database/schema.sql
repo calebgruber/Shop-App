@@ -289,7 +289,7 @@ CREATE TABLE IF NOT EXISTS assets (
   updated_at           DATETIME     NULL ON UPDATE CURRENT_TIMESTAMP,
   deleted_at           DATETIME     NULL,
   PRIMARY KEY (id),
-  UNIQUE KEY uq_assets_tag (tag),
+  KEY idx_assets_tag (tag),
   KEY idx_assets_type (asset_type_id),
   CONSTRAINT fk_assets_type     FOREIGN KEY (asset_type_id)       REFERENCES asset_types (id) ON DELETE RESTRICT,
   CONSTRAINT fk_assets_location FOREIGN KEY (storage_location_id) REFERENCES locations (id)   ON DELETE SET NULL,
@@ -322,7 +322,8 @@ CREATE TABLE IF NOT EXISTS asset_barcodes (
   notes       VARCHAR(255) NULL,
   created_at  DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP,
   PRIMARY KEY (id),
-  UNIQUE KEY uq_barcode_value (value),
+  KEY idx_barcode_value (value),
+  UNIQUE KEY uq_barcode_asset_value_type (asset_id, value, type),
   CONSTRAINT fk_bc_asset    FOREIGN KEY (asset_id)    REFERENCES assets (id)    ON DELETE CASCADE,
   CONSTRAINT fk_bc_location FOREIGN KEY (location_id) REFERENCES locations (id) ON DELETE CASCADE
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;

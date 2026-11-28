@@ -14,6 +14,7 @@ if (is_post() && query('action') === 'category_order') {
         json_response(['error' => 'Too many categories'], 422);
     }
     $ok = DB::transaction(function () use ($posted) {
+        assets_lock_identifiers();
         $existing = DB::all('SELECT id, parent_id FROM asset_categories ORDER BY id FOR UPDATE');
         $parents = [];
         foreach ($posted as $item) {
@@ -59,6 +60,7 @@ if (is_post()) {
             try {
             $data['tag'] = assets_tag_input(input('tag', ''), $data['name'], 'CAT' . (int) $id);
             DB::transaction(function () use ($id, $data) {
+                assets_lock_identifiers();
                 $rows = DB::all('SELECT id, parent_id FROM asset_categories ORDER BY id FOR UPDATE');
                 $parents = array_column($rows, 'parent_id', 'id');
                 if ($data['parent_id'] && !array_key_exists($data['parent_id'], $parents)) {
@@ -85,16 +87,23 @@ if (is_post()) {
             flash('success', 'Category saved.');
             $back('categories');
         case 'category_delete':
-            $n = (int) DB::value('SELECT COUNT(*) FROM asset_types WHERE category_id = ?', [(int) $id]);
-            if (DB::value('SELECT 1 FROM asset_categories WHERE parent_id = ? LIMIT 1', [(int) $id])) {
-                flash('danger', 'Move or delete child categories first.');
-            } elseif ($n) {
-                flash('danger', 'This category is used by ' . $n . ' product' . ($n === 1 ? '' : 's') . ' and cannot be deleted.');
-            } elseif ($row = DB::one('SELECT * FROM asset_categories WHERE id = ?', [(int) $id])) {
-                DB::delete('asset_categories', ['id' => $id]);
-                audit('asset_category.delete', 'asset_category', $id, ['name' => $row['name']]);
-                flash('success', 'Category deleted.');
-            }
+            [$level, $message] = DB::transaction(function () use ($id) {
+                assets_lock_identifiers();
+                $n = (int) DB::value('SELECT COUNT(*) FROM asset_types WHERE category_id = ?', [(int) $id]);
+                if (DB::value('SELECT 1 FROM asset_categories WHERE parent_id = ? LIMIT 1', [(int) $id])) {
+                    return ['danger', 'Move or delete child categories first.'];
+                }
+                if ($n) {
+                    return ['danger', 'This category is used by ' . $n . ' product' . ($n === 1 ? '' : 's') . ' and cannot be deleted.'];
+                }
+                if ($row = DB::one('SELECT * FROM asset_categories WHERE id = ?', [(int) $id])) {
+                    DB::delete('asset_categories', ['id' => $id]);
+                    audit('asset_category.delete', 'asset_category', $id, ['name' => $row['name']]);
+                    return ['success', 'Category deleted.'];
+                }
+                return ['warning', 'Category not found.'];
+            });
+            flash($level, $message);
             $back('categories');
         case 'manufacturer_save':
             $data = [

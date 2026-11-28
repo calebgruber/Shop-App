@@ -9,6 +9,7 @@ page(['title' => 'Edit ' . $type['name'], 'pretitle' => assets_product_code($typ
 
 if (is_post()) {
     $errors = DB::transaction(function () use ($type) {
+        assets_lock_identifiers();
         $current = DB::one('SELECT * FROM asset_types WHERE id = ? FOR UPDATE', [$type['id']]) ?? abort(404);
         [$data, $errors] = asset_type_form_data($current);
         if (!$errors) {

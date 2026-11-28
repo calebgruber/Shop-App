@@ -51,29 +51,34 @@ if (is_post()) {
             $type = assets_barcode_format();
             if ($value === '') {
                 flash('danger', 'Enter or scan a barcode value.');
-            } elseif ($other = DB::one('SELECT b.asset_id, a.tag FROM asset_barcodes b LEFT JOIN assets a ON a.id = b.asset_id WHERE b.value = ?', [$value])) {
-                flash('danger', 'That barcode is already registered' . ($other['tag'] ? ' to ' . $other['tag'] : '') . '.');
-            } elseif (assets_identifier_collision($value, $id)) {
-                flash('danger', 'That value already identifies other stock or a show.');
             } else {
                 try { assets_barcode_svg($value, $type); }
                 catch (DomainException $ex) {
                     flash('danger', $ex->getMessage());
                     redirect($self, ['tab' => 'barcodes']);
                 }
-                $bid = DB::insert('asset_barcodes', ['value' => $value, 'type' => $type, 'asset_id' => $id, 'notes' => str_in('notes', 255) ?: null]);
-                audit('asset.barcode_add', 'asset', $id, ['barcode' => $value, 'barcode_id' => $bid]);
-                flash('success', 'Barcode added.');
+                $bid = DB::transaction(function () use ($value, $type, $id) {
+                    assets_lock_identifiers();
+                    if (assets_barcode_collision($value, $id, $type)) { return null; }
+                    $bid = DB::insert('asset_barcodes', ['value' => $value, 'type' => $type, 'asset_id' => $id, 'notes' => str_in('notes', 255) ?: null]);
+                    audit('asset.barcode_add', 'asset', $id, ['barcode' => $value, 'barcode_id' => $bid]);
+                    return $bid;
+                });
+                flash($bid ? 'success' : 'danger', $bid ? 'Barcode added.' : 'This barcode conflicts with another identifier or is already registered for this format.');
             }
             redirect($self, ['tab' => 'barcodes']);
         case 'barcode_remove':
             require_perm('assets.edit');
-            $b = DB::one('SELECT * FROM asset_barcodes WHERE id = ? AND asset_id = ?', [id_in('barcode_id') ?? 0, $id]);
-            if ($b) {
+            $removed = DB::transaction(function () use ($id) {
+                assets_lock_identifiers();
+                $b = DB::one('SELECT * FROM asset_barcodes WHERE id = ? AND asset_id = ?', [id_in('barcode_id') ?? 0, $id]);
+                if (!$b) { return false; }
+                if (DB::value("SELECT `value` FROM settings WHERE `key`='assets.structured_tags'") === '1' && (int) DB::value('SELECT COUNT(*) FROM asset_barcodes WHERE asset_id=?', [$id]) <= 1) { return false; }
                 DB::delete('asset_barcodes', ['id' => $b['id']]);
                 audit('asset.barcode_remove', 'asset', $id, ['barcode' => $b['value']]);
-                flash('success', 'Barcode removed.');
-            }
+                return true;
+            });
+            flash($removed ? 'success' : 'warning', $removed ? 'Barcode removed.' : 'Barcode not found or it is the last barcode for structured stock.');
             redirect($self, ['tab' => 'barcodes']);
         case 'group_add':
             require_perm('assets.edit');

@@ -57,6 +57,20 @@ own sub-menu, and pages inside a module use tabs.
    Migration `0008` gives legacy categories/products safe ID-based defaults. Editing tags never changes existing stock
    tags, serials or barcodes. New order snapshots capture product codes; old snapshots and receipts are not backfilled,
    and historical rows without a captured code do not substitute a current one.
+   To switch stock to numeric structured labels, first enter a numeric tag on each product and every category in its
+   path (including ancestors), then **back up the database** and use **Admin › Settings › Business › Regenerate stock
+   tags and barcodes**. The literal segments are concatenated without separators: categories `1`, `3`, `5`, product
+   `8`, and serial sequence `3` produce `13583`; bulk/untracked stock for that product uses `1358`. Serial sequences
+   start at 1 per product and follow stock creation order, including deleted records. Multiple bulk records for one
+   product share the code.
+   Regeneration checks the complete plan before changing anything and rejects missing/non-numeric segments, invalid
+   hierarchies, identifiers over 60 digits, collisions with other stock, serials, locations or show codes, and values
+   incompatible with any retained barcode symbology. For example, retail formats require the exact length and check
+   digit, and ITF requires an even length. If a stock item has multiple barcodes of the same symbology, resolve them
+   first. Existing barcode formats are retained; every stock barcode value is replaced. **Reprint all stock labels**;
+   previous labels may no longer scan. Manufacturer serials, historical receipts and order snapshots are not changed.
+   After regeneration, newly created stock uses the same structured scheme. If category/product tags subsequently
+   change, regenerate again before creating stock; editing a tag alone does not update printed labels.
    Paperwork uses the full category hierarchy joined by hyphens. Define packages containing products, and component
    recipes for accessories such as safety cables or adapters.
 3. Open **Assets › Availability** for a searchable, filtered 30-day forecast. It compares planned demand with physical
@@ -234,3 +248,6 @@ php modules/reports/_documents_test.php              # safe templates and docume
 
 On an installed **disposable MySQL sandbox**, `php modules/projects/shows/_order_db_test.php` additionally checks
 stock transitions and competing scans. It creates/removes fixtures and requires an active administrator.
+`SHOP_TAG_REBUILD_SANDBOX=1 php tests/product-tags.php` additionally creates and drops a randomly named disposable
+database for whole-table regeneration, rerun, collision and rollback checks. The configured MySQL account must have
+`CREATE DATABASE` and `DROP DATABASE` privileges; never run destructive tests against production.

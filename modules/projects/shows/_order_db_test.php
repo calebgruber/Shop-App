@@ -18,7 +18,9 @@ $_SESSION = ['user_id'=>$user['id'],'pw_fingerprint'=>password_fingerprint($user
 $projects = [];
 $types = [];
 $assets = [];
+$barcodes = [];
 $projectTypes = [];
+$assignmentStatuses = [];
 $testUsers = [];
 $testRoles = [];
 $children = [];
@@ -152,6 +154,73 @@ try {
     $assert((int)$legacyState['quantity']===2 && (int)$legacyState['returned_quantity']===1,'legacy workflow preserves reservation quantity and returns stock');
     $assert((int)projects_order_header($legacyFlow)['version']===0 && project_finance(projects_load($legacyFlow))['hire']===$legacyHire && (float)DB::value('SELECT rental_price FROM project_order_lines WHERE project_id=? AND asset_type_id=?',[$legacyFlow,$draftType])===1.0,'legacy scans do not change finance or draft prices');
     $assert((int)DB::value('SELECT COUNT(*) FROM project_assets WHERE project_id=?',[$legacyFlow])===1,'legacy scan never creates physical allocations');
+    $sharedShow = DB::insert('projects',['name'=>'Shared stock flow '.bin2hex(random_bytes(4))]);
+    $projects[] = $sharedShow;
+    projects_order_header($sharedShow,true);
+    $sharedTag = 'SHARED-'.bin2hex(random_bytes(8));
+    $sharedA = DB::insert('assets',['asset_type_id'=>$draftType,'tag'=>$sharedTag,'quantity'=>2]);
+    $sharedB = DB::insert('assets',['asset_type_id'=>$draftType,'tag'=>$sharedTag,'quantity'=>3]);
+    $assets[]=$sharedA; $assets[]=$sharedB;
+    DB::insert('project_assets',['project_id'=>$sharedShow,'asset_id'=>$sharedA,'quantity'=>2,'custom_price'=>10]);
+    DB::insert('project_assets',['project_id'=>$sharedShow,'asset_id'=>$sharedB,'quantity'=>3,'custom_price'=>20]);
+    $sharedKey = bin2hex(random_bytes(16));
+    $_POST = ['barcode'=>$sharedTag,'operation'=>'prep','quantity'=>'5','request_key'=>$sharedKey];
+    DB::update('assets',['archived'=>1],['id'=>$sharedB]);
+    $reject(fn()=>projects_order_scan(projects_load($sharedShow)),'shared prep does not use archived batches');
+    $assert((int)DB::value('SELECT SUM(prepared_quantity) FROM project_assets WHERE project_id=?',[$sharedShow])===0, 'insufficient shared prep rolls back all batches');
+    DB::update('assets',['archived'=>0],['id'=>$sharedB]);
+    $otherShow = DB::insert('projects',['name'=>'Shared stock reservation '.bin2hex(random_bytes(4))]);
+    $projects[]=$otherShow;
+    DB::insert('project_assets',['project_id'=>$otherShow,'asset_id'=>$sharedB,'quantity'=>3]);
+    $reject(fn()=>projects_order_scan(projects_load($sharedShow)),'shared prep respects overlapping reservations');
+    DB::delete('project_assets',['project_id'=>$otherShow,'asset_id'=>$sharedB]);
+    $sharedReceipt = projects_order_scan(projects_load($sharedShow));
+    $assert(array_column($sharedReceipt['receipt']['allocations'],'asset_id')===[$sharedA,$sharedB]
+        && array_column($sharedReceipt['receipt']['allocations'],'quantity')===[2,3], 'shared prep deterministically spans existing batches');
+    $assert(array_map('floatval',array_column($sharedReceipt['receipt']['allocations'],'unit_cost'))===[10.0,20.0], 'multirow receipt snapshots each allocation price');
+    $assert(projects_order_scan(projects_load($sharedShow))['operation_id']===$sharedReceipt['operation_id'], 'multirow retry has one immutable receipt');
+    DB::update('assets',['tag'=>$sharedTag.'-changed'],['id'=>$sharedA]);
+    $assert(projects_order_scan(projects_load($sharedShow))['operation_id']===$sharedReceipt['operation_id'], 'retry uses recorded input after identifiers change');
+    DB::update('assets',['tag'=>$sharedTag],['id'=>$sharedA]);
+    $_POST['quantity']='4';
+    $reject(fn()=>projects_order_scan(projects_load($sharedShow)),'multirow key cannot be reused with changed quantity');
+    DB::update('assets',['serial'=>$sharedTag],['id'=>$sharedA]);
+    $_POST=['barcode'=>$sharedTag,'operation'=>'pick','quantity'=>'1','request_key'=>bin2hex(random_bytes(16))];
+    $reject(fn()=>projects_order_scan(projects_load($sharedShow)),'manufacturer serial collision is not treated as a shared code');
+    DB::update('assets',['serial'=>null],['id'=>$sharedA]);
+    foreach (['pick','dispatch','return','qc'] as $step) {
+        $_POST=['barcode'=>$sharedTag,'operation'=>$step,'quantity'=>'3','request_key'=>bin2hex(random_bytes(16))];
+        $result=projects_order_scan(projects_load($sharedShow));
+        $assert(array_column($result['receipt']['allocations'],'quantity')===[2,1], 'shared '.$step.' follows per-batch lifecycle');
+    }
+    $_POST=['barcode'=>$sharedTag,'operation'=>'qc','quantity'=>'3','request_key'=>bin2hex(random_bytes(16))];
+    $reject(fn()=>projects_order_scan(projects_load($sharedShow)),'shared QC cannot exceed returned quantities');
+    $assert((int)DB::value('SELECT SUM(qc_quantity) FROM project_assets WHERE project_id=?',[$sharedShow])===3, 'failed shared scan leaves every batch unchanged');
+    $foreignType = DB::insert('asset_types',['name'=>'Conflicting product '.bin2hex(random_bytes(4)),'tracking_mode'=>'bulk']);
+    $types[]=$foreignType;
+    $foreignAsset = DB::insert('assets',['asset_type_id'=>$foreignType,'tag'=>$sharedTag,'quantity'=>1]);
+    $assets[]=$foreignAsset;
+    $_POST=['barcode'=>$sharedTag,'operation'=>'pick','quantity'=>'1','request_key'=>bin2hex(random_bytes(16))];
+    $reject(fn()=>projects_order_scan(projects_load($sharedShow)),'cross-product identifier ambiguity rejected');
+    DB::delete('assets',['id'=>$foreignAsset]);
+    $orderedShow = DB::insert('projects',['name'=>'Shared product order '.bin2hex(random_bytes(4))]);
+    $projects[]=$orderedShow;
+    projects_order_header($orderedShow,true);
+    DB::update('project_orders',['created_at'=>date('Y-m-d H:i:s')],['project_id'=>$orderedShow]);
+    DB::insert('project_order_lines',['project_id'=>$orderedShow,'asset_type_id'=>$draftType,'required_quantity'=>4,'rental_price'=>11]);
+    $orderedTag = 'ORDERED-'.bin2hex(random_bytes(8));
+    $orderedA=DB::insert('assets',['asset_type_id'=>$draftType,'tag'=>$orderedTag,'quantity'=>2]);
+    $orderedB=DB::insert('assets',['asset_type_id'=>$draftType,'tag'=>$orderedTag,'quantity'=>3]);
+    $assets[]=$orderedA; $assets[]=$orderedB;
+    $alias='ALIAS-'.bin2hex(random_bytes(8));
+    DB::insert('asset_barcodes',['asset_id'=>$orderedA,'value'=>$alias,'type'=>'CODE_128']);
+    DB::insert('asset_barcodes',['asset_id'=>$orderedB,'value'=>$alias,'type'=>'CODE_128']);
+    $_POST=['barcode'=>$alias,'operation'=>'prep','quantity'=>'5','request_key'=>bin2hex(random_bytes(16))];
+    $reject(fn()=>projects_order_scan(projects_load($orderedShow)),'shared prep respects product order total');
+    $_POST['quantity']='4';
+    $orderedReceipt=projects_order_scan(projects_load($orderedShow));
+    $assert(array_column($orderedReceipt['receipt']['allocations'],'quantity')===[2,2], 'shared barcode creates deterministic order allocations');
+    $assert((int)DB::value('SELECT COUNT(*) FROM project_assets WHERE project_id=?',[$orderedShow])===2, 'shared prep creates all allocation rows');
     $legacyCode = 'require '.var_export(APP_ROOT.'/app/bootstrap.php',true).';require '.var_export(__DIR__.'/../_lib.php',true).';require '.var_export(__DIR__.'/_order.php',true).';'
         .'$u=DB::one("SELECT id,password_hash FROM users WHERE id=?",['.(int)$user['id'].']);'
         .'$_SESSION=["user_id"=>$u["id"],"pw_fingerprint"=>password_fingerprint($u["password_hash"])];'
@@ -163,6 +232,38 @@ try {
     fclose($pipes[0]); stream_get_contents($pipes[1]); $legacyError=stream_get_contents($pipes[2]); fclose($pipes[1]); fclose($pipes[2]);
     $assert(proc_close($worker)===0,'legacy add request handled: '.$legacyError);
     $assert((int)DB::value('SELECT COUNT(*) FROM project_assets WHERE project_id=?',[$draftPid])===0,'legacy direct asset add cannot bypass order and scans');
+    $mappingAsset = DB::insert('assets',['asset_type_id'=>$draftType,'tag'=>'MAPPING-'.bin2hex(random_bytes(8)),'quantity'=>2]);
+    $assets[] = $mappingAsset;
+    $oldTag = DB::value('SELECT tag FROM assets WHERE id=?',[$draftAsset]);
+    $ambiguousTag = 'SHARED-MAPPING-'.bin2hex(random_bytes(8));
+    DB::insert('asset_barcodes',['asset_id'=>$legacyStock,'value'=>$ambiguousTag,'type'=>'CODE_128']);
+    DB::insert('asset_barcodes',['asset_id'=>$draftAsset,'value'=>$ambiguousTag,'type'=>'CODE_128']);
+    DB::pdo()->beginTransaction();
+    assets_lock_identifiers();
+    $resolveCode = 'require '.var_export(APP_ROOT.'/app/bootstrap.php',true).';require '.var_export(__DIR__.'/../_lib.php',true).';require '.var_export(__DIR__.'/_order.php',true).';'
+        .'$_POST=["action"=>"test_unknown"];$pid='.$draftPid.';$project=projects_load($pid);try{require '.var_export(__DIR__.'/_actions.php',true).';}catch(HttpException $e){}'
+        .'echo "ready\n";flush();$warnings=[];$ids=projects_order_transaction(function()use($resolveLegacyAssetTags,&$warnings){assets_lock_identifiers();return $resolveLegacyAssetTags(['.$legacyStock.'],['.var_export($oldTag,true).','.var_export($ambiguousTag,true).'],$warnings);});'
+        .'echo json_encode(["ids"=>$ids,"warnings"=>$warnings]);';
+    $resolver = proc_open([PHP_BINARY,'-r',$resolveCode],[0=>['pipe','r'],1=>['pipe','w'],2=>['pipe','w']],$resolvePipes,APP_ROOT);
+    if (!is_resource($resolver)) {
+        throw new RuntimeException('Could not start legacy identifier resolver.');
+    }
+    fclose($resolvePipes[0]);
+    $children[] = [$resolver,$resolvePipes];
+    $assert(trim((string)fgets($resolvePipes[1]))==='ready','legacy identifier resolver starts while namespace locked');
+    usleep(300000);
+    $assert(proc_get_status($resolver)['running'],'legacy identifier lookup waits for namespace lock');
+    DB::update('assets',['tag'=>'CHANGED-'.bin2hex(random_bytes(8))],['id'=>$draftAsset]);
+    DB::update('assets',['tag'=>$oldTag],['id'=>$mappingAsset]);
+    DB::pdo()->commit();
+    $resolvedOutput=stream_get_contents($resolvePipes[1]); $resolvedError=stream_get_contents($resolvePipes[2]);
+    fclose($resolvePipes[1]); fclose($resolvePipes[2]);
+    $assert(proc_close($resolver)===0,'legacy identifier resolver completed: '.$resolvedError);
+    $children = [];
+    $resolved=json_decode($resolvedOutput,true,32,JSON_THROW_ON_ERROR);
+    $expected=[$legacyStock,$mappingAsset]; sort($expected,SORT_NUMERIC);
+    $assert($resolved['ids']===$expected && count($resolved['warnings'])===1 && str_contains($resolved['warnings'][0],'matches multiple assets'),
+        'legacy typed code uses post-lock owner, rejects ambiguous code and retains explicit selections');
     $reject(fn()=>$scan($draftPid,$draftAsset,'prep',1),'fresh prep request on draft-only order rejected');
     $assert((int)DB::value('SELECT COUNT(*) FROM project_asset_operations WHERE project_id=?',[$draftPid])===0,'draft-only scan creates no receipt or stock movement');
     $assert(isset($save($draftPid,'order_revision',1,$draftLines)['error']),'manual revision before initial order rejected');
@@ -190,6 +291,14 @@ try {
     $limitedUser = DB::insert('users',['first_name'=>'Import','email'=>bin2hex(random_bytes(8)).'@example.invalid','password_hash'=>'test-hash','role_id'=>$role]);
     $testUsers[] = $limitedUser;
     $limited = ['id'=>$limitedUser];
+    $scanRole = DB::insert('roles',['name'=>'Scan regression '.bin2hex(random_bytes(4)),'permissions'=>json_encode(['operations.view'])]);
+    $testRoles[] = $scanRole;
+    $scanUser = DB::insert('users',['first_name'=>'Scanner','email'=>bin2hex(random_bytes(8)).'@example.invalid','password_hash'=>'test-hash','role_id'=>$scanRole]);
+    $testUsers[] = $scanUser;
+    $restrictedLive = $save($sharedShow,'live',0,[],[],['id'=>$scanUser]);
+    $restrictedReceipt = $restrictedLive['receipts'][0]['receipt'];
+    $assert(!isset($restrictedReceipt['unit_cost']) && !isset($restrictedReceipt['allocations'][0]['unit_cost'])
+        && !isset($restrictedReceipt['allocations'][1]['unit_cost']), 'live multirow receipts redact all prices without finance permission');
     $options = $import($target,['order_api'=>'import_options','source_id'=>$draftPid],$limited);
     $assert(count($options['revisions'])===2,'source revisions listed for authorized editor');
     $source = $import($target,['order_api'=>'import','source_id'=>$draftPid,'revision_id'=>$initial['revision_id']],$limited);
@@ -268,6 +377,26 @@ try {
     $showRequest($legacy,[],['action'=>'asset_update','line_id'=>$receiptLine,'comment'=>'tampered','custom_price'=>'1','discount_pct'=>'0']);
     $showRequest($legacy,[],['action'=>'asset_remove','line_id'=>$receiptLine]);
     $assert(DB::value('SELECT comment FROM project_assets WHERE id=?',[$receiptLine])==='Receipt pick comment','receipted allocation cannot be edited or removed even with zero counters');
+    $secondaryAsset = DB::insert('assets',['asset_type_id'=>$draftType,'tag'=>'SECONDARY-'.bin2hex(random_bytes(8)),'quantity'=>2]);
+    $freeAsset = DB::insert('assets',['asset_type_id'=>$draftType,'tag'=>'FREE-'.bin2hex(random_bytes(8)),'quantity'=>2]);
+    $assets[]=$secondaryAsset; $assets[]=$freeAsset;
+    $status = DB::insert('assignment_statuses',['name'=>'Receipt guard '.bin2hex(random_bytes(4))]);
+    $assignmentStatuses[] = $status;
+    $secondaryLine = DB::insert('project_assets',['project_id'=>$legacy,'asset_id'=>$secondaryAsset,'quantity'=>1,'comment'=>'Secondary receipt']);
+    $freeLine = DB::insert('project_assets',['project_id'=>$legacy,'asset_id'=>$freeAsset,'quantity'=>1,'comment'=>'Unscanned allocation']);
+    DB::insert('project_asset_operations',['project_id'=>$legacy,'asset_id'=>$receiptAsset,'operation'=>'return','quantity'=>2,'request_key'=>bin2hex(random_bytes(16)),
+        'receipt_json'=>json_encode(['allocations'=>[['asset_id'=>$receiptAsset,'quantity'=>1,'unit_cost'=>18],['asset_id'=>$secondaryAsset,'quantity'=>1,'unit_cost'=>9]]])]);
+    $showRequest($legacy,[],['action'=>'asset_status','line_id'=>(string)$secondaryLine,'assignment_status_id'=>(string)$status]);
+    $showRequest($legacy,[],['action'=>'asset_update','line_id'=>(string)$secondaryLine,'comment'=>'tampered','custom_price'=>'1','discount_pct'=>'0']);
+    $showRequest($legacy,[],['action'=>'asset_remove','line_id'=>(string)$secondaryLine]);
+    $secondary = DB::one('SELECT * FROM project_assets WHERE id=?',[$secondaryLine]);
+    $assert($secondary && $secondary['comment']==='Secondary receipt' && $secondary['assignment_status_id']===null,'secondary receipt allocation blocks individual legacy edits and removal with zero counters');
+    $showRequest($legacy,[],['action'=>'assets_bulk','line_ids'=>[(string)$secondaryLine,(string)$freeLine],'assignment_status_id'=>(string)$status]);
+    $assert(DB::value('SELECT assignment_status_id FROM project_assets WHERE id=?',[$secondaryLine])===null
+        && (int)DB::value('SELECT assignment_status_id FROM project_assets WHERE id=?',[$freeLine])===$status,'bulk status skips secondary receipt but updates unscanned allocation');
+    $showRequest($legacy,[],['action'=>'assets_bulk','bulk'=>'remove','line_ids'=>[(string)$secondaryLine,(string)$freeLine]]);
+    $assert((bool)DB::value('SELECT 1 FROM project_assets WHERE id=?',[$secondaryLine])
+        && !DB::value('SELECT 1 FROM project_assets WHERE id=?',[$freeLine]),'bulk removal retains secondary receipt but removes unscanned allocation');
     DB::update('roles',['permissions'=>json_encode(['projects.view','projects.assets'])],['id'=>$role]);
     $showRequest($legacy,[],['action'=>'asset_update','line_id'=>$legacyLine,'comment'=>'Edited legacy comment','custom_price'=>'1','discount_pct'=>'0'],$limited);
     $assert((float)DB::value('SELECT custom_price FROM project_assets WHERE id=?',[$legacyLine])===23.0,'legacy edit without finance permission preserves price');
@@ -313,13 +442,13 @@ try {
         }
         $waiting = 0;
         for ($attempt=0;$attempt<50;$attempt++) {
-            $waiting = (int)DB::value("SELECT COUNT(*) FROM information_schema.PROCESSLIST WHERE ID<>CONNECTION_ID() AND INFO LIKE '%eff_day_rate%FOR UPDATE%'");
+            $waiting = (int)DB::value("SELECT COUNT(*) FROM information_schema.PROCESSLIST WHERE ID<>CONNECTION_ID() AND (INFO LIKE '%eff_day_rate%FOR UPDATE%' OR INFO LIKE '%assets.identifier_lock%')");
             if ($waiting>=2) {
                 break;
             }
             usleep(100000);
         }
-        $assert($waiting>=2,$mode.' both competing workers wait on the asset lock');
+        $assert($waiting>=2,$mode.' competing workers wait on stock and identifier locks');
         DB::pdo()->commit();
         $results = [];
         foreach ($workers as $pid => [$process,$pipes]) {
@@ -362,6 +491,93 @@ try {
         $lastReceipt = max(array_column($live['receipts'],'operation_id'));
         $assert($save($winner,'live',0,[],['after_id'=>$lastReceipt])['receipts']===[],$mode.' live receipts cursor prevents duplicate history');
     }
+    $raceTag='RACE-SHARED-'.bin2hex(random_bytes(8));
+    $raceA=DB::insert('assets',['asset_type_id'=>$draftType,'tag'=>$raceTag,'quantity'=>2]);
+    $raceB=DB::insert('assets',['asset_type_id'=>$draftType,'tag'=>$raceTag,'quantity'=>3]);
+    $assets[]=$raceA; $assets[]=$raceB;
+    $raceShows=[];
+    for ($i=0;$i<2;$i++) {
+        $raceShow=DB::insert('projects',['name'=>'Shared scan race '.bin2hex(random_bytes(4))]);
+        $projects[]=$raceShow; $raceShows[]=$raceShow;
+        projects_order_header($raceShow,true);
+        DB::update('project_orders',['created_at'=>date('Y-m-d H:i:s')],['project_id'=>$raceShow]);
+        DB::insert('project_order_lines',['project_id'=>$raceShow,'asset_type_id'=>$draftType,'required_quantity'=>5]);
+    }
+    DB::pdo()->beginTransaction();
+    DB::one('SELECT id FROM assets WHERE id=? FOR UPDATE',[$raceA]);
+    $raceWorkers=[];
+    foreach ($raceShows as $raceShow) {
+        $code='require '.var_export(APP_ROOT.'/app/bootstrap.php',true).';require '.var_export(__DIR__.'/../_lib.php',true).';require '.var_export(__DIR__.'/_order.php',true).';'
+            .'$u=DB::one("SELECT id,password_hash FROM users WHERE id=?",['.(int)$user['id'].']);'
+            .'$_SESSION=["user_id"=>$u["id"],"pw_fingerprint"=>password_fingerprint($u["password_hash"])];'
+            .'$_POST=["barcode"=>'.var_export($raceTag,true).',"operation"=>"prep","quantity"=>"5","request_key"=>bin2hex(random_bytes(16))];'
+            .'echo "ready\n";flush();try{projects_order_scan(projects_load('.$raceShow.'));echo "success\n";}catch(InvalidArgumentException $e){echo "rejected\n";}';
+        $process=proc_open([PHP_BINARY,'-r',$code],[0=>['pipe','r'],1=>['pipe','w'],2=>['pipe','w']],$pipes,APP_ROOT);
+        if (!is_resource($process)) { throw new RuntimeException('Could not start shared race worker.'); }
+        fclose($pipes[0]); $children[]=[$process,$pipes]; $raceWorkers[]=[$process,$pipes];
+        $assert(trim((string)fgets($pipes[1]))==='ready','shared race worker ready');
+    }
+    $waiting=0;
+    for ($attempt=0;$attempt<50;$attempt++) {
+        $waiting=(int)DB::value("SELECT COUNT(*) FROM information_schema.PROCESSLIST WHERE ID<>CONNECTION_ID() AND (INFO LIKE '%eff_day_rate%FOR UPDATE%' OR INFO LIKE '%assets.identifier_lock%')");
+        if ($waiting>=2) { break; }
+        usleep(100000);
+    }
+    $assert($waiting>=2,'shared race workers contend before stock changes');
+    DB::pdo()->commit();
+    $raceResults=[];
+    foreach ($raceWorkers as [$process,$pipes]) {
+        $raceResults[]=trim(stream_get_contents($pipes[1])); $error=stream_get_contents($pipes[2]);
+        fclose($pipes[1]); fclose($pipes[2]);
+        $assert(proc_close($process)===0,'shared race worker completed: '.$error);
+    }
+    $children=[];
+    $assert(count(array_filter($raceResults,fn($result)=>$result==='success'))===1
+        && count(array_filter($raceResults,fn($result)=>$result==='rejected'))===1, 'shared race has exactly one winner');
+    $assert((int)DB::value('SELECT SUM(prepared_quantity) FROM project_assets WHERE asset_id IN (?,?)',[$raceA,$raceB])===5,
+        'shared race never overallocates across batches');
+    $barcodeShow=DB::insert('projects',['name'=>'Show barcode race '.bin2hex(random_bytes(4))]);
+    $projects[]=$barcodeShow;
+    $showCode='SHOW-'.$barcodeShow;
+    DB::pdo()->beginTransaction();
+    assets_lock_identifiers();
+    $barcodeWorkers=[];
+    foreach (['show','manual'] as $kind) {
+        $code='require '.var_export(APP_ROOT.'/app/bootstrap.php',true).';require '.var_export(__DIR__.'/../_lib.php',true).';require '.var_export(__DIR__.'/_order.php',true).';'
+            .'echo "ready\n";flush();';
+        if ($kind==='show') {
+            $code.='ini_set("display_errors","0");$u=DB::one("SELECT id,password_hash FROM users WHERE id=?",['.(int)$user['id'].']);'
+                .'$_SESSION=["user_id"=>$u["id"],"pw_fingerprint"=>password_fingerprint($u["password_hash"]),"_csrf"=>"regression-token"];'
+                .'$_POST=["action"=>"order_save","version"=>"0","lines"=>"[]","_csrf"=>"regression-token"];'
+                .'$pid='.$barcodeShow.';$project=projects_load($pid);require '.var_export(__DIR__.'/_order_actions.php',true).';';
+        } else {
+            $code.='DB::transaction(function(){assets_lock_identifiers();if(!assets_barcode_collision('.var_export($showCode,true).',null,"CODE_128"))'
+                .'{DB::insert("asset_barcodes",["value"=>'.var_export($showCode,true).',"type"=>"CODE_128"]);}});echo "done\n";';
+        }
+        $process=proc_open([PHP_BINARY,'-r',$code],[0=>['pipe','r'],1=>['pipe','w'],2=>['pipe','w']],$pipes,APP_ROOT);
+        if (!is_resource($process)) { throw new RuntimeException('Could not start barcode race worker.'); }
+        fclose($pipes[0]); $children[]=[$process,$pipes]; $barcodeWorkers[]=[$process,$pipes,$kind];
+        $assert(trim((string)fgets($pipes[1]))==='ready',$kind.' barcode race worker ready');
+    }
+    $waiting=0;
+    for ($attempt=0;$attempt<50;$attempt++) {
+        $waiting=(int)DB::value("SELECT COUNT(*) FROM information_schema.PROCESSLIST WHERE ID<>CONNECTION_ID() AND INFO LIKE '%assets.identifier_lock%'");
+        if ($waiting>=2) { break; }
+        usleep(100000);
+    }
+    $assert($waiting>=2,'show and manual barcode writers contend on the namespace');
+    DB::pdo()->commit();
+    foreach ($barcodeWorkers as [$process,$pipes,$kind]) {
+        $output=trim(stream_get_contents($pipes[1])); $error=stream_get_contents($pipes[2]);
+        fclose($pipes[1]); fclose($pipes[2]);
+        $valid=$kind==='manual' ? $output==='done' : is_array(json_decode($output,true));
+        $assert(proc_close($process)===0 && $valid,'barcode race worker completed: '.$output.' '.$error);
+    }
+    $children=[];
+    $barcodes=array_merge($barcodes,array_column(DB::all('SELECT id FROM asset_barcodes WHERE value=? AND asset_id IS NULL',[$showCode]),'id'));
+    $createdCode=DB::value('SELECT barcode FROM project_orders WHERE project_id=?',[$barcodeShow]);
+    $assert((bool)$createdCode && !DB::value('SELECT 1 FROM asset_barcodes WHERE value=?',[$createdCode]),
+        'concurrent manual registration and show creation never share an identifier');
     if (trim((string)shell_exec('command -v node'))!=='') {
         $pid = $draftPid;
         $project = projects_load($pid);
@@ -409,11 +625,17 @@ try {
     foreach ($assets as $id) {
         DB::delete('assets',['id'=>$id]);
     }
+    foreach ($barcodes as $id) {
+        DB::delete('asset_barcodes',['id'=>$id]);
+    }
     foreach ($types as $id) {
         DB::delete('asset_types',['id'=>$id]);
     }
     foreach ($projectTypes as $id) {
         DB::delete('project_types',['id'=>$id]);
+    }
+    foreach ($assignmentStatuses as $id) {
+        DB::delete('assignment_statuses',['id'=>$id]);
     }
     foreach ($testUsers as $id) {
         DB::delete('users',['id'=>$id]);

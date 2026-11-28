@@ -9,7 +9,7 @@ $manOptions = assets_manufacturer_options();
     <div class="card-body">
         <div class="row">
             <div class="col-md-6"><?= form_input('name', 'Name', $type['name'] ?? '', ['required' => true, 'icon' => 'tag', 'maxlength' => 190, 'placeholder' => 'e.g. ETC Source Four 750W']) ?></div>
-            <div class="col-md-6"><?= form_input('tag', 'Product tag', $type['tag'] ?? '', ['maxlength' => 30, 'attrs' => ['pattern' => '[A-Za-z0-9]{1,30}'], 'hint' => 'ASCII letters and digits only; blank generates an abbreviation. Product codes include category tags and the stable product ID. Stock labels do not change.']) ?></div>
+            <div class="col-md-6"><?= form_input('tag', 'Product tag', $type['tag'] ?? '', ['maxlength' => 30, 'attrs' => ['pattern' => '[A-Za-z0-9]{1,30}'], 'hint' => 'ASCII letters and digits; blank generates an abbreviation. Regeneration requires numeric tags and changes stock labels only when explicitly run.']) ?></div>
             <div class="col-md-3"><?= form_select('category_id', 'Category', assets_category_options(), $type['category_id'] ?? null, ['empty' => '— Uncategorised —']) ?></div>
             <div class="col-md-3"><?= form_select('manufacturer_id', 'Manufacturer', $manOptions, $type['manufacturer_id'] ?? null, ['empty' => '— None —', 'create' => true, 'placeholder' => 'Pick or type a new name', 'hint' => 'Type a new name to add a manufacturer.']) ?></div>
             <div class="col-md-8"><?= form_textarea('description', 'Description', $type['description'] ?? '', ['rows' => 4]) ?></div>

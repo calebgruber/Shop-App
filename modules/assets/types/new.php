@@ -11,9 +11,20 @@ if (is_post()) {
     if ($errors) {
         fail_back($errors);
     }
-    $data['manufacturer_id'] = assets_resolve_manufacturer(str_in('manufacturer_id', 190));
-    $id = DB::insert('asset_types', $data);
-    audit('asset_type.create', 'asset_type', $id, ['name' => $data['name']]);
+    try {
+    $id = DB::transaction(function () use ($data) {
+        assets_lock_identifiers();
+        if ($data['category_id'] && !DB::value('SELECT 1 FROM asset_categories WHERE id=?', [$data['category_id']])) {
+            throw new DomainException('The category was deleted. Reload and select another category.');
+        }
+        $data['manufacturer_id'] = assets_resolve_manufacturer(str_in('manufacturer_id', 190));
+        $id = DB::insert('asset_types', $data);
+        audit('asset_type.create', 'asset_type', $id, ['name' => $data['name']]);
+        return $id;
+    });
+    } catch (DomainException $ex) {
+        fail_back(['category_id' => $ex->getMessage()]);
+    }
     flash('success', 'Product created. Now add stock to it.');
     redirect('assets/types/' . $id);
 }

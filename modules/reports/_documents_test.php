@@ -51,6 +51,12 @@ CREATE TABLE project_order_revisions(id INTEGER PRIMARY KEY,project_id INTEGER,r
 CREATE TABLE project_asset_operations(id INTEGER PRIMARY KEY,project_id INTEGER,asset_id INTEGER,operation TEXT,quantity INTEGER,receipt_json TEXT,created_at TEXT);
 CREATE TABLE document_templates(id INTEGER PRIMARY KEY,name TEXT,kind TEXT,definition_json TEXT,version INTEGER);");
 $_SESSION = ['user_id' => 1, 'pw_fingerprint' => password_fingerprint('fixture')];
+if (in_array('--shared-csv', $argv, true)) {
+    DB::insert('project_asset_operations', ['id' => 1, 'project_id' => 1, 'asset_id' => 1, 'operation' => 'prep', 'quantity' => 5,
+        'receipt_json' => json_encode(['product' => 'Recorded shared product', 'category_name' => 'Recorded', 'unit_cost' => 999,
+            'allocations' => [['asset_id' => 1, 'quantity' => 2, 'unit_cost' => 12.5], ['asset_id' => 2, 'quantity' => 3, 'unit_cost' => 7]]])]);
+    document_csv(document_data(1, 'prep-receipt', 0, 1), 'shared-test');
+}
 if (in_array('--operations-only', $argv, true) || in_array('--operations-manage-only', $argv, true)) {
     $permission = in_array('--operations-manage-only', $argv, true) ? 'operations.manage' : 'operations.view';
     DB::update('roles', ['permissions' => json_encode(['reports.view', 'reports.export', $permission])], ['id' => 1]);
@@ -65,6 +71,12 @@ if (in_array('--operations-only', $argv, true) || in_array('--operations-manage-
         $routeHtml = ob_get_clean();
         doc_check('document route allows operations-only selected show and export ' . $operation, str_contains($routeHtml, 'Preview document') && str_contains($routeHtml, 'Export grouped CSV') && str_contains($routeHtml, 'Recorded equipment') && str_contains($routeHtml, 'Restricted'));
     }
+    DB::insert('project_asset_operations', ['id' => 6, 'project_id' => 1, 'asset_id' => 1, 'operation' => 'prep', 'quantity' => 3,
+        'receipt_json' => json_encode(['product' => 'Shared equipment', 'allocations' => [
+            ['asset_id' => 1, 'quantity' => 1, 'unit_cost' => 11], ['asset_id' => 2, 'quantity' => 2, 'unit_cost' => 23],
+        ]])]);
+    $receipt = document_data(1, 'prep-receipt', 0, 6);
+    doc_check('operations-only shared receipt redacts all allocation costs', count($receipt['rows']) === 1 && $receipt['rows'][0]['quantity'] === 3 && $receipt['rows'][0]['unit_cost'] === null);
     foreach (['shop-order', 'pull-sheet', 'invoice', 'rental-receipt'] as $kind) {
         try {
             document_data(1, $kind);
@@ -247,6 +259,43 @@ doc_check('operation receipt snapshot', $data['rows'][0]['name'] === 'Prepared o
 doc_check('historical receipt contact alias remains immutable', $data['contact'] === 'Legacy receipt contact');
 DB::insert('project_asset_operations', ['id' => 21, 'project_id' => 1, 'asset_id' => 1, 'operation' => 'prep', 'quantity' => 1, 'receipt_json' => json_encode(['product' => 'Originally uncategorised', 'unit_cost' => 17, 'category_name' => null])]);
 doc_check('receipt null category never falls back to current hierarchy', document_data(1, 'prep-receipt', 0, 21)['rows'][0]['category'] === 'Uncategorised');
+$sharedReceipt = ['product' => 'Recorded shared product', 'category_name' => 'Recorded - Category', 'show_name' => 'Recorded show',
+    'contact_name' => 'Recorded contact', 'unit_cost' => 999, 'components' => [['name' => 'Original component', 'quantity' => 2]],
+    'linked_accessories' => [['name' => 'Original accessory', 'tag' => 'OLD']],
+    'allocations' => [
+        ['asset_id' => 1, 'quantity' => 2, 'unit_cost' => 12.5],
+        ['asset_id' => 2, 'quantity' => 3, 'unit_cost' => 7],
+        ['asset_id' => 3, 'quantity' => 1, 'unit_cost' => 0],
+    ]];
+DB::insert('project_asset_operations', ['id' => 22, 'project_id' => 1, 'asset_id' => 1, 'operation' => 'prep', 'quantity' => 6, 'receipt_json' => json_encode($sharedReceipt)]);
+$shared = document_data(1, 'prep-receipt', 0, 22);
+$byCost = [];
+foreach ($shared['rows'] as $row) {
+    $byCost[(string) $row['unit_cost']] = $row;
+}
+doc_check('shared receipt uses each allocation quantity and cost', count($shared['rows']) === 3 && $byCost['12.5']['quantity'] === 2 && $byCost['7']['quantity'] === 3 && $byCost['0']['quantity'] === 1);
+doc_check('shared receipt preserves recorded identity and details', $shared['show'] === 'Recorded show' && $shared['contact'] === 'Recorded contact'
+    && $byCost['7']['category'] === 'Recorded - Category' && $byCost['7']['name'] === 'Recorded shared product'
+    && in_array('Includes 2 × Original component', $byCost['7']['details'], true)
+    && in_array('Linked accessory: Original accessory [OLD]', $byCost['7']['details'], true));
+$cumulative = document_data(1, 'prep-receipt');
+$sharedCumulative = array_values(array_filter($cumulative['rows'], fn ($row) => $row['name'] === 'Recorded shared product'));
+doc_check('cumulative receipts include each shared allocation once', count($sharedCumulative) === 3 && array_sum(array_column($sharedCumulative, 'quantity')) === 6);
+$redactedShared = document_rows(array_map(fn ($row) => ['asset_type_id' => 1, 'name' => 'Recorded shared product',
+    'category_name' => 'Recorded - Category', 'quantity' => $row['quantity'], 'unit_cost' => $row['unit_cost']], $shared['rows']), [], false);
+doc_check('shared receipt hides costs without finance and aggregates quantities', count($redactedShared) === 1 && $redactedShared[0]['quantity'] === 6 && $redactedShared[0]['unit_cost'] === null);
+$csvProcess = proc_open([PHP_BINARY, __FILE__, '--shared-csv'], [0 => ['pipe', 'r'], 1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $csvPipes, APP_ROOT);
+if (!is_resource($csvProcess)) {
+    throw new RuntimeException('Could not start shared receipt CSV regression.');
+}
+fclose($csvPipes[0]);
+$csv = stream_get_contents($csvPipes[1]);
+$csvError = stream_get_contents($csvPipes[2]);
+fclose($csvPipes[1]);
+fclose($csvPipes[2]);
+$csvExit = proc_close($csvProcess);
+doc_check('shared receipt CSV exports allocation quantities and line totals', $csvExit === 0 && $csvError === ''
+    && str_contains($csv, ',"Recorded shared product",2,12.5,25') && str_contains($csv, ',"Recorded shared product",3,7,21'));
 foreach (['dispatch', 'qc'] as $i => $operation) {
     $id = 30 + $i;
     DB::insert('project_asset_operations', ['id' => $id, 'project_id' => 1, 'asset_id' => 1, 'operation' => $operation, 'quantity' => 1, 'receipt_json' => json_encode(['product' => ucfirst($operation) . ' original', 'unit_cost' => 7])]);

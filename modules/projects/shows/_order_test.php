@@ -48,6 +48,12 @@ $reject(fn()=>projects_order_transition($empty,'return',1),'unpicked return reje
 $reject(fn()=>projects_order_transition($empty,'pick',1),'unprepared pick rejected');
 $reject(fn()=>projects_order_transition($empty,'prep',0),'zero operation rejected');
 $reject(fn()=>projects_order_transition($empty,'delete',1),'unknown operation rejected');
+$assert(projects_order_stage_capacity(null,'prep')===PHP_INT_MAX,'new allocation can prepare');
+$assert(projects_order_stage_capacity(null,'pick')===0,'missing allocation cannot pick');
+$assert(projects_order_stage_capacity($checked,'pick')===2,'pick capacity uses unpicked preparations');
+$assert(projects_order_stage_capacity($checked,'dispatch')===1,'dispatch capacity uses undispatched picks');
+$assert(projects_order_stage_capacity($checked,'return')===0,'return capacity excludes already returned stock');
+$assert(projects_order_stage_capacity($checked,'qc')===1,'QC capacity excludes already checked stock');
 $legacy = ['quantity'=>2,'prepared_quantity'=>0,'picked_quantity'=>0,'dispatched_quantity'=>0,'returned_quantity'=>0,'qc_quantity'=>0];
 $reject(fn()=>projects_order_legacy_transition(null,'prep',1),'legacy scan cannot add an allocation');
 $reject(fn()=>projects_order_legacy_transition($legacy,'prep',3),'legacy preparation cannot exceed allocation');

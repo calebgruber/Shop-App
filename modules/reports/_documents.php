@@ -234,7 +234,8 @@ function document_data(int $projectId, string $kind, int $revisionId = 0, int $o
             LEFT JOIN project_assets pa ON pa.project_id=o.project_id AND pa.asset_id=o.asset_id
             LEFT JOIN project_order_lines l ON l.project_id=o.project_id AND l.asset_type_id=t.id
             WHERE o.project_id=? AND o.operation=?$where ORDER BY o.id", $params);
-        foreach ($rows as &$row) {
+        $operationRows = [];
+        foreach ($rows as $row) {
             $receipt = json_decode($row['receipt_json'], true);
             $row['unit_cost'] = $receipt['unit_cost'] ?? $row['rental_price'] ?? hire_price((float) $row['day_rate'], (float) $row['week_rate'],
                 hire_days($project['start_at'], $project['end_at']), $row['custom_price'] === null ? null : (float) $row['custom_price'], (float) ($row['discount_pct'] ?? 0));
@@ -254,12 +255,22 @@ function document_data(int $projectId, string $kind, int $revisionId = 0, int $o
                     $project['contact_name'] = $receipt['client_name'];
                 }
             }
+            if (is_array($receipt['allocations'] ?? null)) {
+                foreach ($receipt['allocations'] as $allocation) {
+                    $allocationRow = $row;
+                    $allocationRow['quantity'] = $allocation['quantity'];
+                    $allocationRow['unit_cost'] = $allocation['unit_cost'];
+                    $operationRows[] = $allocationRow;
+                }
+            } else {
+                $operationRows[] = $row;
+            }
         }
-        unset($row);
         if ($operationId && !$rows) {
             abort(404, 'Operation not found for this show and receipt type.');
         }
         $reference = $operationId ? 'Operation #' . $operationId . ' · ' . fmt_date($rows[0]['created_at'] ?? null, true) : ucfirst($operation) . ' operations · cumulative';
+        $rows = $operationRows;
     } elseif ($revisionId) {
         $revision = DB::one('SELECT * FROM project_order_revisions WHERE id=? AND project_id=?', [$revisionId, $projectId]) ?? abort(404);
         $snapshot = json_decode($revision['snapshot_json'], true);

@@ -18,6 +18,40 @@ $back = function (string $tab = '') use ($pid, $backTab): never {
 };
 $defaultAssignment = fn () => DB::value('SELECT id FROM assignment_statuses ORDER BY sort_order, id LIMIT 1') ?: null;
 
+$receiptedAssets = function () use ($pid): array {
+    $ids = [];
+    foreach (DB::all('SELECT asset_id,receipt_json FROM project_asset_operations WHERE project_id=?', [$pid]) as $operation) {
+        $ids[(int) $operation['asset_id']] = true;
+        $receipt = json_decode($operation['receipt_json'], true);
+        foreach (is_array($receipt['allocations'] ?? null) ? $receipt['allocations'] : [] as $allocation) {
+            if (is_array($allocation) && (int) ($allocation['asset_id'] ?? 0) > 0) {
+                $ids[(int) $allocation['asset_id']] = true;
+            }
+        }
+    }
+    return $ids;
+};
+
+$resolveLegacyAssetTags = static function (array $ids, array $tags, array &$warnings): array {
+    foreach (array_slice(array_unique($tags), 0, 200) as $tag) {
+        $hits = DB::all(
+            'SELECT DISTINCT a.id FROM assets a LEFT JOIN asset_barcodes b ON b.asset_id = a.id
+              WHERE a.deleted_at IS NULL AND (a.tag = :t1 OR b.value = :t2) LIMIT 2',
+            ['t1' => $tag, 't2' => $tag]
+        );
+        if (count($hits) === 1) {
+            $ids[] = (int) $hits[0]['id'];
+        } elseif ($hits) {
+            $warnings[] = 'Tag/barcode “' . $tag . '” matches multiple assets; use Operations instead.';
+        } else {
+            $warnings[] = 'No asset found with tag/barcode “' . $tag . '”.';
+        }
+    }
+    $ids = array_values(array_unique($ids));
+    sort($ids, SORT_NUMERIC);
+    return $ids;
+};
+
 /** Load a child row and make sure it belongs to this project. */
 $owned = function (string $table, string $key) use ($pid): array {
     DB::assertIdent($table);
@@ -86,6 +120,7 @@ switch ($action) {
     case 'duplicate':
         require_perm('projects.create');
         $newId = DB::transaction(function () use ($pid) {
+            assets_lock_identifiers();
             $src = DB::one('SELECT * FROM projects WHERE id = ?', [$pid]);
             $copy = array_intersect_key($src, array_flip([
                 'parent_id', 'client_id', 'contact_name', 'location_id', 'manager_id', 'type_id', 'description',
@@ -117,31 +152,18 @@ switch ($action) {
         $ids = ids_in('asset_ids');
         $warnings = [];
         $tags = preg_split('/[\s,;]+/', text_in('tags', 5000), -1, PREG_SPLIT_NO_EMPTY) ?: [];
-        foreach (array_slice(array_unique($tags), 0, 200) as $tag) {
-            $hit = DB::value(
-                'SELECT a.id FROM assets a LEFT JOIN asset_barcodes b ON b.asset_id = a.id
-                  WHERE a.deleted_at IS NULL AND (a.tag = :t1 OR b.value = :t2) LIMIT 1',
-                ['t1' => $tag, 't2' => $tag]
-            );
-            if ($hit) {
-                $ids[] = (int) $hit;
-            } else {
-                $warnings[] = 'No asset found with tag/barcode “' . $tag . '”.';
-            }
-        }
-        $ids = array_values(array_unique($ids));
-        if (!$ids) {
-            if ($warnings) {
-                flash('warning', implode(' ', $warnings));
-            } else {
-                flash('warning', 'Choose at least one asset or enter a tag.');
-            }
+        if (!$ids && !$tags) {
+            flash('warning', 'Choose at least one asset or enter a tag.');
             $back('assets');
         }
         $as = $defaultAssignment();
         $added = [];
-        sort($ids, SORT_NUMERIC);
-        projects_order_transaction(function () use ($ids,$pid,$project,$as,&$added,&$warnings) {
+        projects_order_transaction(function () use ($ids,$tags,$pid,$project,$as,$resolveLegacyAssetTags,&$added,&$warnings) {
+        assets_lock_identifiers();
+        $ids = $resolveLegacyAssetTags($ids, $tags, $warnings);
+        if (!$ids) {
+            return;
+        }
         DB::one('SELECT id FROM projects WHERE id=? FOR UPDATE',[$pid]);
         projects_order_header($pid,true);
         DB::one('SELECT project_id FROM project_orders WHERE project_id=? FOR UPDATE',[$pid]);
@@ -200,11 +222,11 @@ switch ($action) {
         if ($sid && !DB::value('SELECT 1 FROM assignment_statuses WHERE id = ?', [$sid])) {
             abort(400);
         }
-        $changed = DB::transaction(function () use ($pid,$line,$sid) {
+        $changed = DB::transaction(function () use ($pid,$line,$sid,$receiptedAssets) {
             DB::one('SELECT id FROM projects WHERE id=? FOR UPDATE',[$pid]);
             $current = DB::one('SELECT * FROM project_assets WHERE id=? AND project_id=? FOR UPDATE',[$line['id'],$pid]);
             if (!$current || (int)$current['prepared_quantity'] || (int)$current['picked_quantity'] || (int)$current['dispatched_quantity'] || (int)$current['returned_quantity'] || (int)$current['qc_quantity']
-                || DB::value('SELECT 1 FROM project_asset_operations WHERE project_id=? AND asset_id=? LIMIT 1',[$pid,$line['asset_id']])) {
+                || isset($receiptedAssets()[(int) $current['asset_id']])) {
                 return false;
             }
             DB::update('project_assets', ['assignment_status_id' => $sid], ['id' => $line['id']]);
@@ -235,11 +257,11 @@ switch ($action) {
             fail_back($errors);
         }
         $comment = str_in('comment', 255) ?: null;
-        $changed = DB::transaction(function () use ($pid,$line,$custom,$discount,$comment,$showPrices) {
+        $changed = DB::transaction(function () use ($pid,$line,$custom,$discount,$comment,$showPrices,$receiptedAssets) {
             DB::one('SELECT id FROM projects WHERE id=? FOR UPDATE',[$pid]);
             $current = DB::one('SELECT * FROM project_assets WHERE id=? AND project_id=? FOR UPDATE',[$line['id'],$pid]);
             if (!$current || (int)$current['prepared_quantity'] || (int)$current['picked_quantity'] || (int)$current['dispatched_quantity'] || (int)$current['returned_quantity'] || (int)$current['qc_quantity']
-                || DB::value('SELECT 1 FROM project_asset_operations WHERE project_id=? AND asset_id=? LIMIT 1',[$pid,$line['asset_id']])) {
+                || isset($receiptedAssets()[(int) $current['asset_id']])) {
                 return false;
             }
             DB::update('project_assets', [
@@ -260,13 +282,14 @@ switch ($action) {
     case 'asset_remove':
         require_perm('projects.assets');
         $line = $owned('project_assets', 'line_id');
-        $removed = DB::transaction(function () use ($pid,$line) {
+        $removed = DB::transaction(function () use ($pid,$line,$receiptedAssets) {
+            assets_lock_identifiers();
             DB::one('SELECT id FROM projects WHERE id=? FOR UPDATE',[$pid]);
             projects_order_header($pid,true);
             DB::one('SELECT project_id FROM project_orders WHERE project_id=? FOR UPDATE',[$pid]);
             $current = DB::one('SELECT * FROM project_assets WHERE id=? AND project_id=? FOR UPDATE',[$line['id'],$pid]);
             if (!$current || (int)$current['prepared_quantity'] || (int)$current['picked_quantity'] || (int)$current['dispatched_quantity'] || (int)$current['returned_quantity'] || (int)$current['qc_quantity']
-                || DB::value('SELECT 1 FROM project_asset_operations WHERE project_id=? AND asset_id=? LIMIT 1',[$pid,$line['asset_id']])) {
+                || isset($receiptedAssets()[(int) $current['asset_id']])) {
                 flash('warning','Scanned allocations cannot be removed: their counters and immutable receipts must be retained.');
                 return false;
             }
@@ -294,13 +317,22 @@ switch ($action) {
         }
         $in = implode(',', array_fill(0, count($valid), '?'));
         if (input('bulk') === 'remove') {
-            DB::transaction(function () use ($pid,$in,$valid) {
+            DB::transaction(function () use ($pid,$in,$valid,$receiptedAssets) {
+                assets_lock_identifiers();
                 DB::one('SELECT id FROM projects WHERE id=? FOR UPDATE',[$pid]);
                 projects_order_header($pid,true);
                 DB::one('SELECT project_id FROM project_orders WHERE project_id=? FOR UPDATE',[$pid]);
+                $protected = $receiptedAssets();
+                $eligible = array_values(array_filter(DB::all("SELECT id,asset_id FROM project_assets WHERE project_id=? AND id IN ($in)", array_merge([$pid],$valid)),
+                    fn ($line) => !isset($protected[(int) $line['asset_id']])));
+                if (!$eligible) {
+                    return;
+                }
+                $ids = array_column($eligible, 'id');
+                $in = implode(',', array_fill(0, count($ids), '?'));
                 DB::run("DELETE pa FROM project_assets pa WHERE pa.project_id=? AND pa.id IN ($in)
                          AND pa.prepared_quantity=0 AND pa.picked_quantity=0 AND pa.dispatched_quantity=0 AND pa.returned_quantity=0 AND pa.qc_quantity=0
-                         AND NOT EXISTS (SELECT 1 FROM project_asset_operations o WHERE o.project_id=pa.project_id AND o.asset_id=pa.asset_id)", array_merge([$pid],$valid));
+                         AND NOT EXISTS (SELECT 1 FROM project_asset_operations o WHERE o.project_id=pa.project_id AND o.asset_id=pa.asset_id)", array_merge([$pid],$ids));
             });
             audit('project.asset_remove', 'project', $pid, ['lines' => count($valid)]);
             flash('success', 'Removed unscanned selected allocations. Scanned allocations and their receipts are retained.');
@@ -309,11 +341,19 @@ switch ($action) {
             if ($sid && !DB::value('SELECT 1 FROM assignment_statuses WHERE id = ?', [$sid])) {
                 abort(400);
             }
-            DB::transaction(function () use ($pid,$sid,$in,$valid) {
+            DB::transaction(function () use ($pid,$sid,$in,$valid,$receiptedAssets) {
                 DB::one('SELECT id FROM projects WHERE id=? FOR UPDATE',[$pid]);
+                $protected = $receiptedAssets();
+                $eligible = array_values(array_filter(DB::all("SELECT id,asset_id FROM project_assets WHERE project_id=? AND id IN ($in)", array_merge([$pid],$valid)),
+                    fn ($line) => !isset($protected[(int) $line['asset_id']])));
+                if (!$eligible) {
+                    return;
+                }
+                $ids = array_column($eligible, 'id');
+                $in = implode(',', array_fill(0, count($ids), '?'));
                 DB::run("UPDATE project_assets pa SET assignment_status_id = ? WHERE pa.project_id=? AND pa.id IN ($in)
                          AND pa.prepared_quantity=0 AND pa.picked_quantity=0 AND pa.dispatched_quantity=0 AND pa.returned_quantity=0 AND pa.qc_quantity=0
-                         AND NOT EXISTS (SELECT 1 FROM project_asset_operations o WHERE o.project_id=pa.project_id AND o.asset_id=pa.asset_id)", array_merge([$sid,$pid],$valid));
+                         AND NOT EXISTS (SELECT 1 FROM project_asset_operations o WHERE o.project_id=pa.project_id AND o.asset_id=pa.asset_id)", array_merge([$sid,$pid],$ids));
             });
             audit('project.asset_bulk', 'project', $pid, ['lines' => count($valid), 'status' => $sid ? DB::value('SELECT name FROM assignment_statuses WHERE id = ?', [$sid]) : null]);
             flash('success', 'Updated eligible legacy allocations; scanned allocations were retained unchanged.');

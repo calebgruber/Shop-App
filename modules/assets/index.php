@@ -2,19 +2,25 @@
 defined('APP_ROOT') || exit;
 require_once __DIR__ . '/_lib.php';
 
-// Quick find: exact tag / serial / barcode jumps straight to the asset
+// A shared product code must not arbitrarily select one stock row.
 $find = str_in('find', 120, 'get');
 if ($find !== '') {
-    $hit = DB::value(
-        'SELECT a.id FROM assets a LEFT JOIN asset_barcodes b ON b.asset_id = a.id
+    $hits = DB::all(
+        'SELECT DISTINCT a.id,a.asset_type_id,t.tracking_mode,(a.serial = :q0) AS serial_match
+           FROM assets a JOIN asset_types t ON t.id=a.asset_type_id LEFT JOIN asset_barcodes b ON b.asset_id = a.id
           WHERE a.deleted_at IS NULL AND (a.tag = :q1 OR a.serial = :q2 OR b.value = :q3)
-          ORDER BY a.archived, a.id LIMIT 1',
-        ['q1' => $find, 'q2' => $find, 'q3' => $find]
+          ORDER BY a.id',
+        ['q0'=>$find, 'q1' => $find, 'q2' => $find, 'q3' => $find]
     );
-    if ($hit) {
-        redirect('assets/items/' . (int) $hit);
+    if (count($hits) === 1) {
+        redirect('assets/items/' . (int)$hits[0]['id']);
     }
-    redirect('assets/items', ['q' => $find]);
+    if (count($hits)>1 && count(array_unique(array_column($hits,'asset_type_id')))===1
+        && !in_array('serial',array_column($hits,'tracking_mode'),true)
+        && !array_filter($hits,fn($hit)=>(bool)$hit['serial_match'])) {
+        redirect('assets/types/' . (int)$hits[0]['asset_type_id']);
+    }
+    redirect('assets/items', ['q' => $find, 'state'=>'all']);
 }
 
 $color = module_color('assets');

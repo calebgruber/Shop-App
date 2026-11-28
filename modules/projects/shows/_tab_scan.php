@@ -39,7 +39,7 @@ $canExportReceipts = can('reports.view') && can('reports.export');
     <div class="table-responsive"><table class="table table-sm"><thead><tr><th>Item</th><th>Product</th><th>Allocated</th><th>Prepared</th><th>Picked</th><th>Dispatched</th><th>Returned</th><th>QC passed</th></tr></thead><tbody id="scanAllocationRows"><?php foreach($scanLines as $line): ?><tr data-asset="<?= (int)$line['asset_id'] ?>"><td><?= e($line['tag']) ?></td><td><?= e($line['name']) ?></td><?php foreach(['quantity','prepared_quantity','picked_quantity','dispatched_quantity','returned_quantity','qc_quantity'] as $field): ?><td data-counter="<?= e($field) ?>"><?= (int)$line[$field] ?></td><?php endforeach; ?></tr><?php endforeach; ?></tbody></table></div>
     <h4 class="mt-3">Immutable operation receipts (latest 100)</h4>
     <ol id="scanReceipts" class="list-group list-group-numbered">
-        <?php foreach($operations as $operation): $receipt=json_decode($operation['receipt_json'],true); if (!can('projects.finance')) unset($receipt['unit_cost']); ?>
+        <?php foreach($operations as $operation): $receipt=projects_order_public_receipt(json_decode($operation['receipt_json'],true)); ?>
         <li class="list-group-item"><details><summary>#<?= (int)$operation['id'] ?> · <?= e($operation['created_at'].' · '.($receipt['operation']??'').' · '.($receipt['tag']??'').' × '.($receipt['quantity']??'')) ?></summary><pre class="mb-0"><?= e(json_encode($receipt,JSON_PRETTY_PRINT|JSON_UNESCAPED_UNICODE)) ?></pre></details><?php if ($canExportReceipts): ?><a class="btn btn-sm mt-2" href="<?= e(url('reports/documents',['project_id'=>$pid,'operation_id'=>$operation['id'],'template'=>'builtin:'.$receipt['operation'].'-receipt'])) ?>">Export receipt</a><?php endif; ?></li>
         <?php endforeach; ?>
     </ol>
@@ -78,7 +78,8 @@ $canExportReceipts = can('reports.view') && can('reports.export');
         <?php if($canExportReceipts): ?>
         if(result.operation_id) { const link=document.createElement('a'); link.className='btn btn-sm mt-2'; link.textContent='Export receipt'; const base=<?= json_encode(url('reports/documents'),JSON_HEX_TAG) ?>; link.href=base+(base.includes('?')?'&':'?')+new URLSearchParams({project_id:String(r.project_id),operation_id:String(result.operation_id),template:'builtin:'+r.operation+'-receipt'}); li.append(link); }
         <?php endif; ?>
-        updateAllocation(r);
+        if(r.allocations?.length) r.allocations.forEach(a => updateAllocation({...a,product:r.product}));
+        else updateAllocation(r);
     }
     function updateAllocation(r) {
         const rows = document.getElementById('scanAllocationRows'); let row = rows.querySelector('[data-asset="' + r.asset_id + '"]');

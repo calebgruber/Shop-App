@@ -2,6 +2,7 @@
 defined('APP_ROOT') || exit;
 require_perm('assets.create');
 require_once __DIR__ . '/../_lib.php';
+require_once __DIR__ . '/../_tag_rebuild.php';
 require __DIR__ . '/_save.php';
 
 page(['title' => 'New asset', 'back' => url('assets/items'), 'menu' => 'items']);
@@ -18,6 +19,48 @@ if (is_post()) {
     }
     try {
     $ids = DB::transaction(function () use ($data, $qty, $mode) {
+        assets_lock_identifiers();
+        $structured = DB::value("SELECT `value` FROM settings WHERE `key`='assets.structured_tags'") === '1';
+        if ($structured) {
+            $current = DB::one('SELECT id, tracking_mode FROM asset_types WHERE id = ?', [$data['asset_type_id']]);
+            if (!$current || $current['tracking_mode'] !== $mode) {
+                throw new DomainException('The product tracking mode changed. Reload and create stock again.');
+            }
+            if ($data['serial'] !== null && assets_identifier_collision($data['serial'])) {
+                throw new DomainException('The supplied serial conflicts with another identifier. Reload and try again.');
+            }
+            $ids = [];
+            for ($i = 0; $i < ($mode === 'serial' ? $qty : 1); $i++) {
+                $row = $data;
+                $row['tag'] = 'pending-' . bin2hex(random_bytes(16));
+                $row['serial'] = asset_batch_serial($row['serial'], $i);
+                $row['quantity'] = $mode === 'serial' ? 1 : $qty;
+                $ids[] = DB::insert('assets', $row);
+            }
+            $format = DB::value("SELECT `value` FROM settings WHERE `key`='assets.barcode_format'") ?: 'CODE_128';
+            $plan = assets_structured_plan($format);
+            foreach ($plan as $id => $entry) {
+                if (!in_array($id, $ids, true)) {
+                    $actual = DB::value('SELECT tag FROM assets WHERE id=?', [$id]);
+                    if ($actual !== $entry['value']) {
+                        throw new DomainException('Category or product tags changed since the last regeneration. Regenerate all stock labels first.');
+                    }
+                    if (!$entry['barcodes']) {
+                        throw new DomainException('A stock record has no barcode. Regenerate all stock labels first.');
+                    }
+                    foreach ($entry['barcodes'] as $barcode) {
+                        if ($barcode['value'] !== $entry['value']) {
+                            throw new DomainException('Stock barcodes differ from their structured tags. Regenerate all stock labels first.');
+                        }
+                    }
+                    continue;
+                }
+                DB::update('assets', ['tag' => $entry['value']], ['id' => $id]);
+                DB::insert('asset_barcodes', ['asset_id' => $id, 'value' => $entry['value'], 'type' => $format]);
+                audit('asset.create', 'asset', $id, ['tag' => $entry['value'], 'type' => $data['asset_type_id']]);
+            }
+            return $ids;
+        }
         $current = DB::one('SELECT id, tracking_mode FROM asset_types WHERE id = ? FOR UPDATE', [$data['asset_type_id']]);
         if (!$current || $current['tracking_mode'] !== $mode) {
             throw new DomainException('The product tracking mode changed. Reload and create stock again.');
@@ -26,8 +69,12 @@ if (is_post()) {
         $tag = $data['tag'];
         for ($i = 0; $i < ($mode === 'serial' ? $qty : 1); $i++) {
             $row = $data;
+            $row['serial'] = asset_batch_serial($row['serial'], $i);
             if (assets_identifier_collision($tag)) {
                 $tag = assets_increment_tag($tag);
+            }
+            if ($row['serial'] !== null && assets_identifier_collision($row['serial'])) {
+                throw new DomainException('The supplied serial conflicts with another identifier. Reload and try again.');
             }
             $row['tag'] = $tag;
             if ($i > 0 || $row['serial'] === null) {

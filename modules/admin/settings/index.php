@@ -3,6 +3,7 @@ defined('APP_ROOT') || exit;
 require_perm('admin.settings');
 require_once __DIR__ . '/../_lib.php';
 require_once APP_ROOT . '/modules/assets/_lib.php';
+require_once APP_ROOT . '/modules/assets/_tag_rebuild.php';
 
 $tab = enum_in('tab', ['business', 'appearance', 'security'], 'business', 'get');
 $defaults = require APP_ROOT . '/app/config/modules.php';
@@ -35,7 +36,20 @@ $save = function (array $values): array {
 };
 
 if (is_post()) {
-    $section = enum_in('section', ['business', 'appearance', 'logo', 'logo_remove', 'background', 'background_remove'], '');
+    $section = enum_in('section', ['business', 'appearance', 'logo', 'logo_remove', 'background', 'background_remove', 'rebuild_tags'], '');
+    if ($section === 'rebuild_tags') {
+        if (input('confirm_rebuild') !== 'REBUILD') {
+            flash('danger', 'Type REBUILD to confirm the operation.');
+        } else {
+            try {
+                $count = assets_rebuild_tags();
+                flash('success', 'Regenerated tags and barcodes for ' . $count . ' stock records. Reprint all stock labels.');
+            } catch (DomainException $ex) {
+                flash('danger', 'Nothing changed: ' . $ex->getMessage());
+            }
+        }
+        redirect('admin/settings', ['tab' => 'business']);
+    }
     if (in_array($section, ['logo', 'logo_remove', 'background', 'background_remove'], true)) {
         $kind = str_starts_with($section, 'background') ? 'background' : 'logo';
         $old = brand_logo_path($kind);
@@ -135,7 +149,9 @@ if (is_post()) {
     if ($errors) {
         fail_back($errors, 'admin/settings?tab=' . $section);
     }
-    $changed = $save($values);
+    $changed = $section === 'business'
+        ? DB::transaction(function () use ($save, $values) { assets_lock_identifiers(); return $save($values); })
+        : $save($values);
     if ($changed) {
         audit('settings.update', 'settings', null, ['section' => $section, 'keys' => $changed]);
         flash('success', count($changed) . ' setting' . (count($changed) === 1 ? '' : 's') . ' saved.');
@@ -212,6 +228,19 @@ $cfg = (array) config('security', []);
             <button type="submit" class="btn btn-primary"><?= icon('device-floppy') ?> Save business settings</button>
         </div>
     </form>
+
+    <div class="card-body border-top">
+        <h3 class="card-title">Regenerate stock tags and barcodes</h3>
+        <p>Back up the database first. This changes every stock tag and barcode, including archived and deleted stock. All existing stock labels must be reprinted; old labels may no longer scan. Manufacturer serials and historical receipts are not changed.</p>
+        <p>Set numeric tags on the product and every category in its hierarchy first. Their digits are concatenated; serial units append a sequence starting at 1. Bulk and untracked stock of the same product share a code. Any collision, missing tag, incompatible barcode format or duplicate symbology blocks the entire operation.</p>
+        <form method="post" action="<?= e(url('admin/settings', ['tab' => 'business'])) ?>" data-confirm="Regenerate all stock tags and barcodes? Back up first and reprint all stock labels.">
+            <?= csrf_field() ?>
+            <input type="hidden" name="section" value="rebuild_tags">
+            <label class="form-label" for="confirm-rebuild">Type REBUILD to confirm</label>
+            <input class="form-control mb-2" id="confirm-rebuild" name="confirm_rebuild" required autocomplete="off" pattern="REBUILD">
+            <button type="submit" class="btn btn-danger">Regenerate all stock tags and barcodes</button>
+        </form>
+    </div>
 
 <?php elseif ($tab === 'appearance'): ?>
     <div class="card-body border-bottom">

@@ -352,6 +352,35 @@ function projects_order_legacy_transition(?array $line, string $operation, int $
     return $state;
 }
 
+function projects_order_public_receipt(array $receipt): array
+{
+    if (!can('projects.finance')) {
+        unset($receipt['unit_cost']);
+        foreach ($receipt['allocations'] ?? [] as $index => $allocation) {
+            unset($receipt['allocations'][$index]['unit_cost']);
+        }
+    }
+    return $receipt;
+}
+
+/** Quantity available at the requested lifecycle stage for one allocation. */
+function projects_order_stage_capacity(?array $line, string $operation): int
+{
+    if ($operation === 'prep') {
+        return PHP_INT_MAX;
+    }
+    if (!$line) {
+        return 0;
+    }
+    $stages = ['pick'=>['prepared_quantity','picked_quantity'], 'dispatch'=>['picked_quantity','dispatched_quantity'],
+        'return'=>['dispatched_quantity','returned_quantity'], 'qc'=>['returned_quantity','qc_quantity']];
+    if (!isset($stages[$operation])) {
+        return 0;
+    }
+    [$prior,$current] = $stages[$operation];
+    return max(0,(int)($line[$prior] ?? 0)-(int)($line[$current] ?? 0));
+}
+
 function projects_order_scan(array $project): array
 {
     $pid = (int) $project['id'];
@@ -362,24 +391,36 @@ function projects_order_scan(array $project): array
     if (!$barcode || !$operation || !preg_match('/^[a-zA-Z0-9-]{16,64}$/D', $key)) {
         throw new InvalidArgumentException('Enter a barcode, operation and valid request key.');
     }
-    $show = DB::one('SELECT o.project_id,p.name FROM project_orders o JOIN projects p ON p.id=o.project_id WHERE o.barcode=? AND p.deleted_at IS NULL', [$barcode]);
-    if (!$show && preg_match('/^SHOW-([1-9]\d*)$/D', $barcode, $match)) {
-        $show = DB::one(
-            'SELECT p.id AS project_id,p.name FROM projects p WHERE p.id=? AND p.deleted_at IS NULL
-             AND NOT EXISTS(SELECT 1 FROM project_orders o WHERE o.project_id=p.id)
-             AND NOT EXISTS(SELECT 1 FROM asset_barcodes b WHERE b.value=?)
-             AND NOT EXISTS(SELECT 1 FROM assets a WHERE a.tag=? OR a.serial=?)',
-            [(int)$match[1],$barcode,$barcode,$barcode]
-        );
-    }
-    if ($show) {
-        return ['level' => 'success', 'message' => 'Selected show: ' . $show['name'], 'redirect_url' => url('operations/'.$operation, ['show_id' => $show['project_id']])];
-    }
     return projects_order_transaction(function () use ($project, $pid, $barcode, $operation, $quantity, $key) {
+        assets_lock_identifiers();
         DB::one('SELECT id FROM projects WHERE id=? FOR UPDATE',[$pid]);
         $project = projects_load($pid);
         if (!$project) {
             throw new InvalidArgumentException('This show was deleted. Reload before continuing.');
+        }
+        $previous = DB::one('SELECT * FROM project_asset_operations WHERE project_id=? AND request_key=?', [$pid, $key]);
+        if ($previous) {
+            $receipt = json_decode($previous['receipt_json'], true);
+            $sameCode = isset($receipt['scanned_code']) ? $receipt['scanned_code'] === $barcode
+                : (in_array($barcode,[$receipt['tag'] ?? '',DB::value('SELECT serial FROM assets WHERE id=?',[$previous['asset_id']])],true)
+                    || DB::value('SELECT 1 FROM asset_barcodes WHERE asset_id=? AND value=?',[$previous['asset_id'],$barcode]));
+            if ($previous['operation'] !== $operation || (int)$previous['quantity'] !== $quantity || !$sameCode) {
+                throw new InvalidArgumentException('Request key was already used for a different operation.');
+            }
+            return ['level' => 'warning', 'message' => 'Already recorded; retry did not change stock.', 'receipt' => projects_order_public_receipt($receipt), 'operation_id'=>(int)$previous['id']];
+        }
+        $show = DB::one('SELECT o.project_id,p.name FROM project_orders o JOIN projects p ON p.id=o.project_id WHERE o.barcode=? AND p.deleted_at IS NULL', [$barcode]);
+        if (!$show && preg_match('/^SHOW-([1-9]\d*)$/D', $barcode, $match)) {
+            $show = DB::one(
+                'SELECT p.id AS project_id,p.name FROM projects p WHERE p.id=? AND p.deleted_at IS NULL
+                 AND NOT EXISTS(SELECT 1 FROM project_orders o WHERE o.project_id=p.id)
+                 AND NOT EXISTS(SELECT 1 FROM asset_barcodes b WHERE b.value=?)
+                 AND NOT EXISTS(SELECT 1 FROM assets a WHERE a.tag=? OR a.serial=?)',
+                [(int)$match[1],$barcode,$barcode,$barcode]
+            );
+        }
+        if ($show) {
+            return ['level' => 'success', 'message' => 'Selected show: ' . $show['name'], 'redirect_url' => url('operations/'.$operation, ['show_id' => $show['project_id']])];
         }
         if (!$project['uses_assets'] && !in_array($operation,['return','qc'],true)) {
             throw new InvalidArgumentException('This project no longer uses assets.');
@@ -389,76 +430,103 @@ function projects_order_scan(array $project): array
         if (empty($header['created_at']) && !$legacy && !in_array($operation,['return','qc'],true)) {
             throw new InvalidArgumentException('Create the initial order before processing stock.');
         }
-        $previous = DB::one('SELECT * FROM project_asset_operations WHERE project_id=? AND request_key=?', [$pid, $key]);
-        if ($previous) {
-            $receipt = json_decode($previous['receipt_json'], true);
-            if ($previous['operation'] !== $operation || (int)$previous['quantity'] !== $quantity || !in_array($barcode,[$receipt['tag'] ?? '',DB::value('SELECT serial FROM assets WHERE id=?',[$previous['asset_id']])],true)
-                && !DB::value('SELECT 1 FROM asset_barcodes WHERE asset_id=? AND value=?',[$previous['asset_id'],$barcode])) {
-                throw new InvalidArgumentException('Request key was already used for a different operation.');
-            }
-            if (!can('projects.finance')) {
-                unset($receipt['unit_cost']);
-            }
-            return ['level' => 'warning', 'message' => 'Already recorded; retry did not change stock.', 'receipt' => $receipt, 'operation_id'=>(int)$previous['id']];
+        $hits = DB::all('SELECT DISTINCT a.id,a.asset_type_id,t.tracking_mode,(a.serial=?) AS serial_match FROM assets a JOIN asset_types t ON t.id=a.asset_type_id LEFT JOIN asset_barcodes b ON b.asset_id=a.id WHERE a.deleted_at IS NULL AND (a.tag=? OR a.serial=? OR b.value=?) ORDER BY a.id', [$barcode,$barcode,$barcode,$barcode]);
+        if (!$hits) {
+            throw new InvalidArgumentException('No item found. Use manual tag, serial or barcode lookup.');
         }
-        $hits = DB::all('SELECT DISTINCT a.id FROM assets a LEFT JOIN asset_barcodes b ON b.asset_id=a.id WHERE a.deleted_at IS NULL AND (a.tag=? OR a.serial=? OR b.value=?)', [$barcode,$barcode,$barcode]);
-        if (count($hits) !== 1) {
-            throw new InvalidArgumentException(count($hits) ? 'Ambiguous lookup; use the unique asset tag or barcode.' : 'No item found. Use manual tag, serial or barcode lookup.');
+        if (count($hits)>1 && (count(array_unique(array_column($hits,'asset_type_id')))!==1
+            || in_array('serial',array_column($hits,'tracking_mode'),true)
+            || array_filter($hits,fn($hit)=>(bool)$hit['serial_match']))) {
+            throw new InvalidArgumentException('Ambiguous lookup; use a unique asset tag or barcode.');
         }
-        $asset = DB::one('SELECT a.*,t.name,t.tracking_mode,t.category_id,COALESCE(a.day_rate,t.day_rate) AS eff_day_rate,COALESCE(a.week_rate,t.week_rate) AS eff_week_rate FROM assets a JOIN asset_types t ON t.id=a.asset_type_id WHERE a.id=? FOR UPDATE', [$hits[0]['id']]);
-        $line = DB::one('SELECT * FROM project_assets WHERE project_id=? AND asset_id=? FOR UPDATE', [$pid,$asset['id']]);
-        $orderLine = DB::one('SELECT * FROM project_order_lines WHERE project_id=? AND asset_type_id=?', [$pid,$asset['asset_type_id']]);
-        if ($legacy && !in_array($operation,['return','qc'],true)) {
-            $state = projects_order_legacy_transition($line, $operation, $quantity);
-        } elseif (!$line && ($operation !== 'prep' || !$orderLine)) {
-            throw new InvalidArgumentException('Item is not allocated to this show. Add its product to the order, then prepare it.');
-        } else {
-            $state = projects_order_transition($line ?: ['quantity'=>0,'prepared_quantity'=>0,'picked_quantity'=>0,'returned_quantity'=>0], $operation, $quantity);
+        if ($quantity < 1) {
+            throw new InvalidArgumentException('Scan quantity must be at least one.');
         }
-        $line = $line ?: ['quantity'=>0,'prepared_quantity'=>0,'picked_quantity'=>0,'returned_quantity'=>0];
-        if ($asset['tracking_mode'] === 'serial' && ($quantity !== 1 || $state['prepared_quantity'] > 1)) {
-            throw new InvalidArgumentException('Serial items can be prepared, picked and returned only once.');
+        $active = !in_array($operation,['return','qc'],true);
+        if ($active && $project['assets_released']) {
+            throw new InvalidArgumentException('This show has released its stock. Change its status before preparing or picking.');
         }
-        if (!in_array($operation,['return','qc'],true)) {
-            if ($project['assets_released']) {
-                throw new InvalidArgumentException('This show has released its stock. Change its status before preparing or picking.');
+        $assets = [];
+        foreach ($hits as $hit) {
+            $asset = DB::one('SELECT a.*,t.name,t.tracking_mode,t.category_id,COALESCE(a.day_rate,t.day_rate) AS eff_day_rate,COALESCE(a.week_rate,t.week_rate) AS eff_week_rate FROM assets a JOIN asset_types t ON t.id=a.asset_type_id WHERE a.id=? FOR UPDATE', [$hit['id']]);
+            if (!$asset || $asset['deleted_at']) {
+                throw new InvalidArgumentException('Stock changed during lookup. Retry the scan.');
             }
-            if ($asset['archived']) {
-                throw new InvalidArgumentException('Archived stock cannot be prepared or picked.');
+            $assets[] = $asset;
+        }
+        $first = $assets[0];
+        $orderLine = DB::one('SELECT * FROM project_order_lines WHERE project_id=? AND asset_type_id=?', [$pid,$first['asset_type_id']]);
+        if ($operation === 'prep' && !$legacy && $orderLine) {
+            $prepared = (int) DB::value('SELECT COALESCE(SUM(pa.prepared_quantity),0) FROM project_assets pa JOIN assets a ON a.id=pa.asset_id WHERE pa.project_id=? AND a.asset_type_id=?', [$pid,$first['asset_type_id']]);
+            if ($prepared + $quantity > (int)$orderLine['required_quantity'] + (int)$orderLine['spare_quantity']) {
+                throw new InvalidArgumentException('Preparing this quantity would exceed the product order total.');
             }
-            foreach (asset_open_jobs((int) $asset['id']) as $job) {
-                if ($job['block_assets']) {
-                    throw new InvalidArgumentException('Stock blocked by maintenance: ' . $job['title']);
+        }
+        $remaining = $quantity;
+        $allocations = [];
+        foreach ($assets as $asset) {
+            $line = DB::one('SELECT * FROM project_assets WHERE project_id=? AND asset_id=? FOR UPDATE', [$pid,$asset['id']]);
+            if (!$line && ($operation !== 'prep' || !$orderLine || $legacy)) {
+                continue;
+            }
+            $capacity = projects_order_stage_capacity($line,$operation);
+            if ($active) {
+                if ($asset['archived'] || array_filter(asset_open_jobs((int)$asset['id']),fn($job)=>$job['block_assets'])) {
+                    continue;
+                }
+                if ($asset['tracking_mode'] !== 'untracked') {
+                    $limit = (int)$asset['quantity'] - projects_order_occupied_stock((int)$asset['id'],$project) + (int)($line['returned_quantity'] ?? 0);
+                    if ((int)($line['quantity'] ?? 0) > $limit) {
+                        continue;
+                    }
+                    if ($operation === 'prep') {
+                        $capacity = min($capacity,max(0,$limit-(int)($line['prepared_quantity'] ?? 0)));
+                    }
+                }
+                if ($legacy && $operation === 'prep') {
+                    $capacity = min($capacity,max(0,(int)$line['quantity']-(int)$line['prepared_quantity']));
                 }
             }
-            if ($asset['tracking_mode'] !== 'untracked') {
-                $other = projects_order_occupied_stock((int)$asset['id'],$project);
-                if ($other + $state['quantity'] - $state['returned_quantity'] > (int) $asset['quantity']) {
-                    throw new InvalidArgumentException('Insufficient physical stock; this item is allocated to an overlapping show.');
+            if ($asset['tracking_mode'] === 'serial') {
+                $capacity = min($capacity,1);
+                if ($operation === 'prep' && (int)($line['prepared_quantity'] ?? 0)>0) {
+                    $capacity = 0;
                 }
             }
-            if ($operation === 'prep' && $orderLine && !$legacy) {
-                $prepared = (int) DB::value('SELECT COALESCE(SUM(pa.prepared_quantity),0) FROM project_assets pa JOIN assets a ON a.id=pa.asset_id WHERE pa.project_id=? AND a.asset_type_id=?', [$pid,$asset['asset_type_id']]);
-                if ($prepared + $quantity > (int) $orderLine['required_quantity'] + (int) $orderLine['spare_quantity']) {
-                    throw new InvalidArgumentException('Preparing this quantity would exceed the product order total.');
-                }
+            $take = min($remaining,$capacity);
+            if (!$take) {
+                continue;
+            }
+            $before = $line ?: ['quantity'=>0,'prepared_quantity'=>0,'picked_quantity'=>0,'returned_quantity'=>0];
+            $state = $legacy && $active
+                ? projects_order_legacy_transition($line,$operation,$take)
+                : projects_order_transition($before,$operation,$take);
+            $cost = (!$legacy ? ($orderLine['rental_price'] ?? null) : null) ?? hire_price((float)$asset['eff_day_rate'],(float)$asset['eff_week_rate'],hire_days($project['start_at'],$project['end_at']),$before['custom_price'] ?? null,(float)($before['discount_pct'] ?? 0));
+            $allocations[] = ['asset_id'=>(int)$asset['id'],'tag'=>$asset['tag'],'quantity'=>$take,'state'=>$state,'unit_cost'=>$cost,'line_id'=>$line['id'] ?? null];
+            $remaining -= $take;
+            if (!$remaining) {
+                break;
             }
         }
-        if (isset($line['id'])) {
-            DB::update('project_assets', $state, ['id' => $line['id']]);
-        } else {
-            DB::insert('project_assets', ['project_id'=>$pid,'asset_id'=>$asset['id']] + $state);
+        if ($remaining) {
+            throw new InvalidArgumentException('Insufficient eligible stock for this operation. Check availability, maintenance, allocation and lifecycle stage.');
         }
-        $cost = (!$legacy ? ($orderLine['rental_price'] ?? null) : null) ?? hire_price((float)$asset['eff_day_rate'],(float)$asset['eff_week_rate'],hire_days($project['start_at'],$project['end_at']),$line['custom_price'] ?? null,(float)($line['discount_pct'] ?? 0));
-        $receipt = ['project_id'=>$pid,'show_name'=>$project['name'],'asset_id'=>(int)$asset['id'],'asset_type_id'=>(int)$asset['asset_type_id'],'tag'=>$asset['tag'],'product'=>$asset['name'],'category_name'=>projects_order_categories()[$asset['category_id']] ?? null,'unit_cost'=>$cost,'operation'=>$operation,'quantity'=>$quantity,'state'=>$state,'actor_id'=>auth_id(),'at'=>date('c')];
+        foreach ($allocations as &$allocation) {
+            if ($allocation['line_id']) {
+                DB::update('project_assets', $allocation['state'], ['id'=>$allocation['line_id']]);
+            } else {
+                DB::insert('project_assets', ['project_id'=>$pid,'asset_id'=>$allocation['asset_id']] + $allocation['state']);
+            }
+            unset($allocation['line_id']);
+        }
+        unset($allocation);
+        $allocation = $allocations[0];
+        $receipt = ['project_id'=>$pid,'show_name'=>$project['name'],'asset_id'=>$allocation['asset_id'],'asset_type_id'=>(int)$first['asset_type_id'],'tag'=>$allocation['tag'],'product'=>$first['name'],'category_name'=>projects_order_categories()[$first['category_id']] ?? null,'unit_cost'=>$allocation['unit_cost'],'operation'=>$operation,'quantity'=>$quantity,'state'=>$allocation['state'],'actor_id'=>auth_id(),'at'=>date('c'),'scanned_code'=>$barcode,'allocations'=>$allocations];
         $receipt['contact_name'] = $project['contact_name'] ?? $project['client_name'] ?? null;
-        $receipt['components'] = projects_order_components()[$asset['asset_type_id']] ?? [];
-        $receipt['linked_accessories'] = array_values(array_filter(projects_order_linked_accessories()[$asset['asset_type_id']] ?? [],fn($link)=>(int)$link['source_asset_id']===(int)$asset['id']));
-        $id = DB::insert('project_asset_operations', ['project_id'=>$pid,'asset_id'=>$asset['id'],'operation'=>$operation,'quantity'=>$quantity,'request_key'=>$key,'receipt_json'=>json_encode($receipt, JSON_THROW_ON_ERROR),'created_by'=>auth_id()]);
-        audit('project.order_' . $operation, 'project', $pid, ['operation_id'=>$id,'tag'=>$asset['tag'],'quantity'=>$quantity]);
-        if (!can('projects.finance')) {
-            unset($receipt['unit_cost']);
-        }
-        return ['level'=>'success','message'=>ucfirst($operation) . ': ' . $asset['tag'] . ' × ' . $quantity, 'receipt'=>$receipt,'operation_id'=>$id];
+        $receipt['components'] = projects_order_components()[$first['asset_type_id']] ?? [];
+        $receipt['linked_accessories'] = array_values(array_filter(projects_order_linked_accessories()[$first['asset_type_id']] ?? [],fn($link)=>in_array((int)$link['source_asset_id'],array_column($allocations,'asset_id'),true)));
+        $id = DB::insert('project_asset_operations', ['project_id'=>$pid,'asset_id'=>$allocation['asset_id'],'operation'=>$operation,'quantity'=>$quantity,'request_key'=>$key,'receipt_json'=>json_encode($receipt, JSON_THROW_ON_ERROR),'created_by'=>auth_id()]);
+        audit('project.order_' . $operation, 'project', $pid, ['operation_id'=>$id,'tag'=>$barcode,'quantity'=>$quantity]);
+        return ['level'=>'success','message'=>ucfirst($operation) . ': ' . $barcode . ' × ' . $quantity, 'receipt'=>projects_order_public_receipt($receipt),'operation_id'=>$id];
     });
 }
