@@ -133,11 +133,12 @@ function find_login_user(string $identifier): ?array
 /** Returns the user id on success, or an error string. $email may also be a username. */
 function attempt_login(string $email, string $password): int|string
 {
-    $email = mb_strtolower(trim($email));
+    $user = find_login_user($email);
+    // attempts are logged against the account's email so username and email share one throttle
+    $email = $user ? (string) $user['email'] : mb_strtolower(trim($email));
     if (login_throttled($email)) {
         return 'Too many failed attempts. Please wait a few minutes and try again.';
     }
-    $user = find_login_user($email);
     // Always run password_verify to keep timing consistent for unknown emails.
     $hash = $user['password_hash'] ?? '$2y$10$NCbx0tglQtph0NqBVBxQKOz0xHK3FvY/5fkrT8lCgGWkCyUe7Cld2';
     $ok = password_verify($password, $hash) && $user && (int) $user['is_active'] === 1;
@@ -209,6 +210,28 @@ function password_problem(string $pw, string $confirm): ?string
     }
     if (!preg_match('/[A-Za-z]/', $pw) || !preg_match('/\d/', $pw)) {
         return 'Use a mix of letters and numbers.';
+    }
+    return null;
+}
+
+/** Normalise a submitted username: lower-case, '' becomes null. */
+function username_in(string $key = 'username'): ?string
+{
+    $u = mb_strtolower(str_in($key, 50));
+    return $u === '' ? null : $u;
+}
+
+/** Validation message for a username (null when fine). */
+function username_problem(?string $username, int $exceptUserId = 0): ?string
+{
+    if ($username === null) {
+        return null;
+    }
+    if (!preg_match('/^[a-z0-9][a-z0-9._-]{2,49}$/', $username)) {
+        return 'Use 3–50 letters, numbers, dots, dashes or underscores.';
+    }
+    if (DB::value('SELECT id FROM users WHERE username = :u AND id <> :id', ['u' => $username, 'id' => $exceptUserId])) {
+        return 'That username is already taken.';
     }
     return null;
 }

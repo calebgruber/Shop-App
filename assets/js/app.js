@@ -412,6 +412,190 @@
     });
 
     /* ------------------------------------------------------------------
+     * Passkeys (WebAuthn) – base64url <-> ArrayBuffer helpers
+     * ---------------------------------------------------------------- */
+    var b64u = {
+        toBuf: function (s) {
+            s = String(s).replace(/-/g, '+').replace(/_/g, '/');
+            while (s.length % 4) { s += '='; }
+            var bin = atob(s), out = new Uint8Array(bin.length);
+            for (var i = 0; i < bin.length; i++) { out[i] = bin.charCodeAt(i); }
+            return out.buffer;
+        },
+        fromBuf: function (buf) {
+            var bytes = new Uint8Array(buf), bin = '';
+            for (var i = 0; i < bytes.length; i++) { bin += String.fromCharCode(bytes[i]); }
+            return btoa(bin).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+        }
+    };
+    App.passkey = {
+        supported: function () { return !!(window.PublicKeyCredential && navigator.credentials && window.isSecureContext); },
+        post: function (url, data) {
+            var fd = new FormData();
+            fd.append('_csrf', App.csrf);
+            Object.keys(data).forEach(function (k) { fd.append(k, data[k] == null ? '' : data[k]); });
+            return fetch(url, { method: 'POST', body: fd, credentials: 'same-origin', headers: { 'Accept': 'application/json' } })
+                .then(function (r) {
+                    return r.json().catch(function () { return { error: 'Unexpected server response (' + r.status + ').' }; })
+                        .then(function (j) { if (j && j.csrf) { App.csrf = j.csrf; } return j; });
+                });
+        },
+        get: function (o) {
+            o.challenge = b64u.toBuf(o.challenge);
+            (o.allowCredentials || []).forEach(function (c) { c.id = b64u.toBuf(c.id); });
+            return navigator.credentials.get({ publicKey: o }).then(function (cred) {
+                return {
+                    id: cred.id,
+                    clientDataJSON: b64u.fromBuf(cred.response.clientDataJSON),
+                    authenticatorData: b64u.fromBuf(cred.response.authenticatorData),
+                    signature: b64u.fromBuf(cred.response.signature)
+                };
+            });
+        },
+        create: function (o) {
+            o.challenge = b64u.toBuf(o.challenge);
+            o.user.id = b64u.toBuf(o.user.id);
+            (o.excludeCredentials || []).forEach(function (c) { c.id = b64u.toBuf(c.id); });
+            return navigator.credentials.create({ publicKey: o }).then(function (cred) {
+                var t = cred.response.getTransports ? cred.response.getTransports() : [];
+                return {
+                    id: cred.id,
+                    clientDataJSON: b64u.fromBuf(cred.response.clientDataJSON),
+                    attestationObject: b64u.fromBuf(cred.response.attestationObject),
+                    transports: (t || []).join(',')
+                };
+            });
+        },
+        message: function (err) {
+            if (err && err.name === 'NotAllowedError') { return 'The passkey request was cancelled or timed out.'; }
+            if (err && err.name === 'InvalidStateError') { return 'This device already has a passkey for your account.'; }
+            if (err && err.name === 'SecurityError') { return 'Passkeys need HTTPS and the site\'s own domain name.'; }
+            return (err && err.message) || 'Something went wrong with the passkey.';
+        }
+    };
+
+    /* Identifier-first login with animated steps */
+    App.initLogin = function () {
+        var form = doc.querySelector('[data-login-flow]');
+        if (!form) { return; }
+        var url = form.getAttribute('action');
+        var idInput = form.querySelector('#f_identifier');
+        var pw = form.querySelector('[data-login-password]');
+        var errBox = form.querySelector('[data-login-error]');
+        var subtitle = doc.querySelector('[data-login-subtitle]');
+        var hasPasskey = false;
+        var busy = function (btn, on) {
+            if (!btn) { return; }
+            btn.disabled = on;
+            var sp = btn.querySelector('.spinner-border');
+            if (sp) { sp.classList.toggle('d-none', !on); }
+        };
+        var error = function (msg) {
+            errBox.textContent = msg || '';
+            errBox.classList.toggle('d-none', !msg);
+        };
+        var step = function (name) {
+            form.setAttribute('data-step', name);
+            idInput.readOnly = name !== 'identify';
+            pw.required = name === 'password';
+            form.querySelectorAll('[data-login-panel]').forEach(function (p) {
+                var on = p.getAttribute('data-login-panel') === name;
+                p.classList.toggle('is-active', on);
+                p.toggleAttribute('inert', !on);
+            });
+            form.querySelector('[data-login-passkey-link]').classList.toggle('d-none', !hasPasskey);
+            if (subtitle) {
+                subtitle.textContent = name === 'identify' ? 'Enter your username or email to continue.'
+                    : name === 'passkey' ? 'Use the passkey saved on this device.' : 'Enter your password to sign in.';
+            }
+            if (name === 'password') { setTimeout(function () { pw.focus(); }, 260); }
+            if (name === 'identify') { setTimeout(function () { idInput.focus(); idInput.select(); }, 50); }
+        };
+        form.classList.add('login-js');
+        // after a failed password attempt we come back straight to the password step
+        step(form.getAttribute('data-step') === 'password' && idInput.value ? 'password' : 'identify');
+        if (form.querySelector('.is-invalid')) { error(form.querySelector('.invalid-feedback').textContent); form.querySelector('.invalid-feedback').remove(); pw.classList.remove('is-invalid'); }
+
+        var lookup = function () {
+            var btn = form.querySelector('[data-login-continue]');
+            if (!idInput.value.trim()) { idInput.reportValidity(); return; }
+            error('');
+            busy(btn, true);
+            App.passkey.post(url, { action: 'lookup', identifier: idInput.value }).then(function (j) {
+                busy(btn, false);
+                if (j.error) { error(j.error); return; }
+                hasPasskey = !!j.passkey && App.passkey.supported();
+                step(hasPasskey ? 'passkey' : 'password');
+            }).catch(function () { busy(btn, false); step('password'); });
+        };
+
+        form.addEventListener('submit', function (e) {
+            if (form.getAttribute('data-step') === 'identify') { e.preventDefault(); lookup(); return; }
+            if (form.getAttribute('data-step') === 'passkey') { e.preventDefault(); return; }
+            App.loader.show();
+        });
+        form.querySelector('[data-login-change]').addEventListener('click', function (e) {
+            e.preventDefault(); error(''); hasPasskey = false; pw.value = ''; step('identify');
+        });
+        form.querySelector('[data-login-use-password]').addEventListener('click', function (e) { e.preventDefault(); error(''); step('password'); });
+        form.querySelector('[data-login-use-passkey]').addEventListener('click', function (e) { e.preventDefault(); error(''); step('passkey'); });
+        form.querySelector('[data-login-passkey]').addEventListener('click', function () {
+            var btn = this;
+            error('');
+            busy(btn, true);
+            App.passkey.post(url, { action: 'passkey_options', identifier: idInput.value }).then(function (j) {
+                if (j.error) { throw new Error(j.error); }
+                return App.passkey.get(j.options);
+            }).then(function (assertion) {
+                assertion.action = 'passkey_verify';
+                assertion.next = form.querySelector('[name="next"]').value;
+                return App.passkey.post(url, assertion);
+            }).then(function (j) {
+                if (j.error) { throw new Error(j.error); }
+                App.loader.show();
+                window.location.href = j.redirect;
+            }).catch(function (err) { busy(btn, false); error(App.passkey.message(err)); });
+        });
+    };
+
+    /* Account › Security: register a new passkey */
+    App.initPasskeyRegister = function () {
+        var form = doc.querySelector('[data-passkey-register]');
+        if (!form) { return; }
+        var errBox = form.querySelector('[data-passkey-error]');
+        if (!App.passkey.supported()) {
+            errBox.textContent = 'This browser or connection does not support passkeys (HTTPS is required).';
+            errBox.classList.remove('d-none');
+            form.querySelector('[type="submit"]').disabled = true;
+            return;
+        }
+        form.addEventListener('submit', function (e) {
+            e.preventDefault();
+            var btn = form.querySelector('[type="submit"]');
+            var url = form.getAttribute('action');
+            var name = form.querySelector('[name="passkey_name"]').value;
+            errBox.classList.add('d-none');
+            btn.disabled = true;
+            App.passkey.post(url, { action: 'passkey_options' }).then(function (j) {
+                if (j.error) { throw new Error(j.error); }
+                return App.passkey.create(j.options);
+            }).then(function (att) {
+                att.action = 'passkey_register';
+                att.passkey_name = name;
+                return App.passkey.post(url, att);
+            }).then(function (j) {
+                if (j.error) { throw new Error(j.error); }
+                App.loader.show();
+                window.location.href = j.redirect;
+            }).catch(function (err) {
+                btn.disabled = false;
+                errBox.textContent = App.passkey.message(err);
+                errBox.classList.remove('d-none');
+            });
+        });
+    };
+
+    /* ------------------------------------------------------------------
      * Boot
      * ---------------------------------------------------------------- */
     function boot() {
@@ -421,6 +605,8 @@
         App.initEditors();
         App.initCharts();
         App.initCalendars();
+        App.initLogin();
+        App.initPasskeyRegister();
         // re-init selects inside modals once they open (correct width)
         doc.querySelectorAll('.modal').forEach(function (m) {
             m.addEventListener('shown.bs.modal', function () { App.initSelects(m); });

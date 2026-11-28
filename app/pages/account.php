@@ -6,7 +6,58 @@ $uid = (int) $user['id'];
 $tab = enum_in('tab', ['profile', 'security', 'appearance'], 'profile', 'get');
 
 if (is_post()) {
-    $action = enum_in('action', ['profile', 'password', 'appearance', 'theme']);
+    $action = enum_in('action', ['profile', 'password', 'appearance', 'theme', 'passkey_options', 'passkey_register', 'passkey_rename', 'passkey_delete']);
+
+    if ($action === 'passkey_options') {
+        $existing = array_column(user_passkeys($uid), 'credential_id');
+        if (count($existing) >= 20) {
+            json_response(['error' => 'You can register up to 20 passkeys.', 'csrf' => csrf_token()], 422);
+        }
+        json_response(['options' => WebAuthn::registrationOptions($user, user_passkey_handle($uid), $existing), 'csrf' => csrf_token()]);
+    }
+
+    if ($action === 'passkey_register') {
+        try {
+            $cred = WebAuthn::verifyRegistration(
+                $uid,
+                WebAuthn::b64uDecode(str_in('clientDataJSON', 4000)),
+                WebAuthn::b64uDecode(str_in('attestationObject', 16000))
+            );
+        } catch (WebAuthnException $ex) {
+            json_response(['error' => $ex->getMessage(), 'csrf' => csrf_token()], 422);
+        }
+        if (DB::value('SELECT id FROM user_passkeys WHERE credential_id = :c', ['c' => $cred['credential_id']])) {
+            json_response(['error' => 'That passkey is already registered.', 'csrf' => csrf_token()], 422);
+        }
+        $transports = implode(',', array_intersect(explode(',', str_in('transports', 100)), ['usb', 'nfc', 'ble', 'internal', 'hybrid', 'smart-card']));
+        $id = DB::insert('user_passkeys', [
+            'user_id'       => $uid,
+            'name'          => str_in('passkey_name', 100) ?: 'Passkey',
+            'credential_id' => $cred['credential_id'],
+            'public_key'    => $cred['public_key'],
+            'sign_count'    => $cred['sign_count'],
+            'transports'    => $transports ?: null,
+        ]);
+        audit('user.passkey_add', 'user', $uid, ['passkey_id' => $id]);
+        flash('success', 'Passkey added. Next time just enter your username or email and choose "Sign in with passkey".');
+        json_response(['redirect' => url('account', ['tab' => 'security'])]);
+    }
+
+    if ($action === 'passkey_rename' || $action === 'passkey_delete') {
+        $pk = DB::one('SELECT id, name FROM user_passkeys WHERE id = :id AND user_id = :u', ['id' => int_in('passkey_id'), 'u' => $uid]);
+        if (!$pk) {
+            abort(404);
+        }
+        if ($action === 'passkey_rename') {
+            DB::update('user_passkeys', ['name' => str_in('passkey_name', 100) ?: 'Passkey'], ['id' => $pk['id']]);
+            flash('success', 'Passkey renamed.');
+        } else {
+            DB::delete('user_passkeys', ['id' => $pk['id']]);
+            audit('user.passkey_remove', 'user', $uid, ['name' => $pk['name']]);
+            flash('success', 'Passkey removed.');
+        }
+        redirect('account', ['tab' => 'security']);
+    }
 
     if ($action === 'theme') {
         $theme = enum_in('theme', ['light', 'dark', 'auto'], 'auto');
@@ -23,9 +74,17 @@ if (is_post()) {
             'color'             => color_in('color'),
             'bio'               => text_in('bio', 5000) ?: null,
             'emergency_contact' => str_in('emergency_contact', 255) ?: null,
+            'username'          => username_in(),
         ];
+        $errors = [];
         if ($data['first_name'] === '') {
-            fail_back(['first_name' => 'Please enter your first name.']);
+            $errors['first_name'] = 'Please enter your first name.';
+        }
+        if ($p = username_problem($data['username'], $uid)) {
+            $errors['username'] = $p;
+        }
+        if ($errors) {
+            fail_back($errors);
         }
         DB::update('users', $data, ['id' => $uid]);
         audit('user.profile', 'user', $uid);
@@ -74,7 +133,8 @@ $tabs = [
     'security'   => ['label' => 'Password & security', 'icon' => 'lock', 'url' => url('account', ['tab' => 'security'])],
     'appearance' => ['label' => 'Appearance', 'icon' => 'palette', 'url' => url('account', ['tab' => 'appearance'])],
 ];
-$recent = DB::all('SELECT ip, success, created_at FROM login_attempts WHERE email = :e ORDER BY id DESC LIMIT 8', ['e' => $user['email']]);
+$recent = DB::all('SELECT ip, success, created_at FROM login_attempts WHERE email = :e AND success < 2 ORDER BY id DESC LIMIT 8', ['e' => $user['email']]);
+$passkeys = user_passkeys($uid);
 ?>
 <div class="row g-3">
     <div class="col-lg-4">
@@ -101,6 +161,8 @@ $recent = DB::all('SELECT ip, success, created_at FROM login_attempts WHERE emai
                         <div class="row">
                             <div class="col-md-6"><?= form_input('first_name', 'First name', $user['first_name'], ['required' => true]) ?></div>
                             <div class="col-md-6"><?= form_input('last_name', 'Last name', $user['last_name']) ?></div>
+                            <div class="col-md-6"><?= form_input('username', 'Username', $user['username'] ?? '', ['icon' => 'at', 'maxlength' => 50, 'autocomplete' => 'username', 'hint' => 'Optional – sign in with this or your email.']) ?></div>
+                            <div class="col-md-6"><?= form_input('email_display', 'Email', $user['email'], ['icon' => 'mail', 'attrs' => ['disabled' => true], 'hint' => 'An administrator can change your email.']) ?></div>
                             <div class="col-md-6"><?= form_input('job_title', 'Job title', $user['job_title'], ['icon' => 'briefcase']) ?></div>
                             <div class="col-md-6"><?= form_input('phone', 'Phone', $user['phone'], ['type' => 'tel', 'icon' => 'phone']) ?></div>
                             <div class="col-md-6"><?= form_color('color', 'Profile colour', $user['color'] ?: '#066fd1', ['hint' => 'Used for your avatar.']) ?></div>
@@ -121,6 +183,39 @@ $recent = DB::all('SELECT ip, success, created_at FROM login_attempts WHERE emai
                             <div class="col-md-6"><?= form_input('password_confirm', 'Confirm new password', '', ['type' => 'password', 'required' => true, 'autocomplete' => 'new-password']) ?></div>
                         </div>
                         <button class="btn btn-primary" type="submit"><?= icon('key') ?> Change password</button>
+                    </form>
+                    <div class="d-flex align-items-center mb-2">
+                        <h4 class="mb-0"><?= icon('fingerprint', 'me-1') ?>Passkeys</h4>
+                        <span class="badge bg-primary-lt ms-2"><?= count($passkeys) ?></span>
+                    </div>
+                    <p class="text-secondary">Sign in with your fingerprint, face or device PIN instead of a password. Passkeys are stored on your device or password manager and can't be phished.</p>
+                    <?php if ($passkeys): ?>
+                        <div class="list-group list-group-flush border rounded mb-3">
+                            <?php foreach ($passkeys as $pk): ?>
+                                <div class="list-group-item">
+                                    <div class="row align-items-center g-2">
+                                        <div class="col-auto"><span class="avatar bg-primary-lt"><?= icon('fingerprint') ?></span></div>
+                                        <div class="col">
+                                            <form method="post" action="<?= e(url('account')) ?>" class="d-flex gap-2">
+                                                <?= csrf_field() ?><input type="hidden" name="action" value="passkey_rename"><input type="hidden" name="passkey_id" value="<?= (int) $pk['id'] ?>">
+                                                <input type="text" name="passkey_name" class="form-control form-control-sm" maxlength="100" value="<?= e($pk['name']) ?>" aria-label="Passkey name">
+                                                <button type="submit" class="btn btn-sm btn-icon" title="Rename"><?= icon('check') ?></button>
+                                            </form>
+                                            <div class="small text-secondary mt-1">Added <?= e(fmt_date($pk['created_at'])) ?> · <?= $pk['last_used_at'] ? 'last used ' . e(time_ago($pk['last_used_at'])) : 'never used' ?></div>
+                                        </div>
+                                        <div class="col-auto"><?= post_button(url('account'), 'Remove', 'trash', 'btn-sm btn-outline-danger', ['action' => 'passkey_delete', 'passkey_id' => $pk['id']], 'Remove this passkey? You will no longer be able to sign in with it.') ?></div>
+                                    </div>
+                                </div>
+                            <?php endforeach; ?>
+                        </div>
+                    <?php endif; ?>
+                    <form method="post" action="<?= e(url('account')) ?>" class="mb-4" data-passkey-register data-no-loader>
+                        <div class="input-group">
+                            <span class="input-group-text"><?= icon('device-mobile') ?></span>
+                            <input type="text" name="passkey_name" class="form-control" maxlength="100" required placeholder="Name this passkey, e.g. Work laptop" aria-label="Passkey name">
+                            <button type="submit" class="btn btn-primary"><?= icon('plus', 'me-1') ?>Add passkey</button>
+                        </div>
+                        <div class="alert alert-danger mt-2 mb-0 d-none" role="alert" data-passkey-error></div>
                     </form>
                     <h4>Recent sign-in activity</h4>
                     <div class="table-responsive">

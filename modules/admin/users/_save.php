@@ -12,6 +12,7 @@ function admin_user_form_data(?array $user = null): array
         'first_name'           => str_in('first_name', 100),
         'last_name'            => str_in('last_name', 100),
         'email'                => email_in('email'),
+        'username'             => username_in(),
         'role_id'              => id_in('role_id'),
         'job_title'            => str_in('job_title', 120) ?: null,
         'phone'                => str_in('phone', 50) ?: null,
@@ -30,6 +31,9 @@ function admin_user_form_data(?array $user = null): array
         if ($dupe) {
             $errors['email'] = $dupe['deleted_at'] ? 'A deleted user already has this email. Restore that user instead (Users › filter: Deleted).' : 'Another user already has this email address.';
         }
+    }
+    if ($p = username_problem($data['username'], (int) ($user['id'] ?? 0))) {
+        $errors['username'] = $p;
     }
     $role = $data['role_id'] ? DB::one('SELECT * FROM roles WHERE id = ?', [$data['role_id']]) : null;
     if (!$role) {

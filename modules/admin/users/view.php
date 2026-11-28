@@ -65,7 +65,7 @@ page([
     'actions' => implode(' ', $actions),
 ]);
 
-$loginCount = (int) DB::value('SELECT COUNT(*) FROM login_attempts WHERE email = ?', [$user['email']]);
+$loginCount = (int) DB::value('SELECT COUNT(*) FROM login_attempts WHERE email = ? AND success < 2', [$user['email']]);
 $auditCount = (int) DB::value('SELECT COUNT(*) FROM audit_log WHERE user_id = ?', [$user['id']]);
 $perms = admin_role_perms(['permissions' => $user['role_permissions']]);
 ?>
@@ -127,7 +127,7 @@ $perms = admin_role_perms(['permissions' => $user['role_permissions']]);
                 </div>
 
             <?php elseif ($tab === 'logins'): ?>
-                <?php $logins = DB::all('SELECT * FROM login_attempts WHERE email = ? ORDER BY id DESC LIMIT 50', [$user['email']]); ?>
+                <?php $logins = DB::all('SELECT * FROM login_attempts WHERE email = ? AND success < 2 ORDER BY id DESC LIMIT 50', [$user['email']]); ?>
                 <?php if (!$logins): ?>
                     <div class="card-body"><?= empty_state('No sign-in attempts', 'Sign-in attempts for ' . $user['email'] . ' appear here.', 'login') ?></div>
                 <?php else: ?>

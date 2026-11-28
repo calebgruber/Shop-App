@@ -35,11 +35,11 @@ if (is_post()) {
     if ($action === 'lookup' || $action === 'passkey_options') {
         $since = date('Y-m-d H:i:s', time() - 15 * 60);
         $lookups = (int) DB::value('SELECT COUNT(*) FROM login_attempts WHERE ip = :ip AND success = :m AND created_at > :s', ['ip' => client_ip(), 'm' => LOGIN_LOOKUP_MARK, 's' => $since]);
-        if ($lookups >= 60 || login_throttled($identifier)) {
+        $user = find_login_user($identifier);
+        if ($lookups >= 60 || login_throttled($user ? (string) $user['email'] : $identifier)) {
             $ajax(['error' => 'Too many attempts. Please wait a few minutes and try again.'], 429);
         }
-        DB::insert('login_attempts', ['ip' => client_ip(), 'email' => mb_substr($identifier, 0, 190), 'success' => LOGIN_LOOKUP_MARK]);
-        $user = find_login_user($identifier);
+        DB::insert('login_attempts', ['ip' => client_ip(), 'email' => null, 'success' => LOGIN_LOOKUP_MARK]);
         $keys = $user && (int) $user['is_active'] === 1 ? user_passkeys((int) $user['id']) : [];
         if ($action === 'lookup') {
             $ajax(['passkey' => (bool) $keys]);

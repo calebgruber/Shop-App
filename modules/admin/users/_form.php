@@ -13,6 +13,7 @@ $minPw = (int) config('security.password_min_length', 10);
             <div class="col-md-6"><?= form_input('first_name', 'First name', $user['first_name'] ?? '', ['required' => true, 'maxlength' => 100, 'icon' => 'user']) ?></div>
             <div class="col-md-6"><?= form_input('last_name', 'Last name', $user['last_name'] ?? '', ['maxlength' => 100]) ?></div>
             <div class="col-md-6"><?= form_input('email', 'Email', $user['email'] ?? '', ['type' => 'email', 'required' => true, 'maxlength' => 190, 'icon' => 'mail', 'autocomplete' => 'off']) ?></div>
+            <div class="col-md-6"><?= form_input('username', 'Username', $user['username'] ?? '', ['maxlength' => 50, 'icon' => 'at', 'autocomplete' => 'off', 'hint' => 'Optional – can be used instead of the email to sign in.']) ?></div>
             <div class="col-md-6"><?= form_select('role_id', 'Role', admin_role_options(), $user['role_id'] ?? null, ['required' => true, 'empty' => '— Choose a role —']) ?></div>
             <div class="col-md-4"><?= form_input('job_title', 'Job title', $user['job_title'] ?? '', ['maxlength' => 120, 'icon' => 'briefcase']) ?></div>
             <div class="col-md-4"><?= form_input('phone', 'Phone', $user['phone'] ?? '', ['type' => 'tel', 'maxlength' => 50, 'icon' => 'phone']) ?></div>

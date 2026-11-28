@@ -116,3 +116,30 @@
         display: none !important;
     }
 }
+
+/* ---------------------------------------------------------------------
+ * Identifier-first login: steps slide/fade open (grid-rows trick).
+ * Without JS (.login-js absent) every step is simply visible.
+ * ------------------------------------------------------------------- */
+.login-js .login-step {
+    display: grid;
+    grid-template-rows: 0fr;
+    opacity: 0;
+    transform: translateY(-6px);
+    transition: grid-template-rows .32s ease, opacity .25s ease, transform .32s ease;
+}
+.login-js .login-step.is-active {
+    grid-template-rows: 1fr;
+    opacity: 1;
+    transform: none;
+}
+.login-js .login-step-inner { overflow: hidden; min-height: 0; }
+.login-flow:not(.login-js) [data-login-panel="identify"],
+.login-flow:not(.login-js) [data-login-panel="passkey"],
+.login-flow .login-change { display: none; }
+.login-js[data-step="passkey"] .login-change,
+.login-js[data-step="password"] .login-change { display: flex; }
+.login-js #f_identifier[readonly] { background: var(--tblr-bg-surface-secondary); }
+@media (prefers-reduced-motion: reduce) {
+    .login-js .login-step { transition: none; }
+}
