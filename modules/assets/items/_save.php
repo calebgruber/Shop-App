@@ -1,6 +1,16 @@
 <?php
 defined('APP_ROOT') || exit;
 
+function asset_creation_quantity_limit(string $mode): int
+{
+    return $mode === 'serial' ? 300 : 1000000;
+}
+
+function asset_creation_quantity_valid(?int $quantity, string $mode): bool
+{
+    return $quantity !== null && $quantity >= 1 && $quantity <= asset_creation_quantity_limit($mode);
+}
+
 /**
  * Validate the asset form. $existing = current asset row when editing.
  * Returns [data, errors].

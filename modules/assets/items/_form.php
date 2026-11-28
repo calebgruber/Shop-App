@@ -54,7 +54,7 @@ $def = fn (string $k, string $unit = 'money') => $type ? 'Product default: ' . (
 
         <?php if ($isNew || ($type['tracking_mode'] ?? 'serial') !== 'serial'): ?>
             <div class="row">
-                <div class="col-sm-6 col-lg-4"><?= form_input('quantity', 'Quantity', $asset['quantity'] ?? '1', ['type' => 'number', 'min' => '1', 'max' => ($type['tracking_mode'] ?? 'serial') === 'serial' ? '100' : '1000000', 'icon' => 'copy', 'hint' => ($type['tracking_mode'] ?? 'serial') === 'serial' ? 'Creates individual units with unique tags, identifiers and barcodes (up to 100).' : 'One tagged stock row holds this quantity. Untracked stock is informational, not availability-limited.']) ?></div>
+                <div class="col-sm-6 col-lg-4"><?= form_input('quantity', 'Quantity', $asset['quantity'] ?? '1', ['type' => 'number', 'min' => '1', 'max' => (string) asset_creation_quantity_limit($type['tracking_mode'] ?? 'serial'), 'icon' => 'copy', 'hint' => ($type['tracking_mode'] ?? 'serial') === 'serial' ? 'Creates individual units with unique tags, identifiers and barcodes (up to 300 per batch).' : 'One tagged stock row holds this quantity. Untracked stock is informational, not availability-limited.']) ?></div>
             </div>
         <?php endif; ?>
     </div>

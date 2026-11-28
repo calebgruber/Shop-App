@@ -27,6 +27,11 @@ $check('missing parent rejected', !assets_valid_hierarchy([1 => 99]));
 $check('component DAG valid', assets_valid_components([['type_id' => 1, 'component_type_id' => 2], ['type_id' => 1, 'component_type_id' => 3], ['type_id' => 3, 'component_type_id' => 2]]));
 $check('self component rejected', !assets_valid_components([['type_id' => 1, 'component_type_id' => 1]]));
 $check('component cycle rejected', !assets_valid_components([['type_id' => 1, 'component_type_id' => 2], ['type_id' => 2, 'component_type_id' => 1]]));
+foreach ([1 => true, 100 => true, 101 => true, 300 => true, 301 => false, 0 => false] as $qty => $valid) {
+    $check('serial creation batch ' . $qty, asset_creation_quantity_valid($qty, 'serial') === $valid);
+}
+$check('invalid creation quantity rejected', !asset_creation_quantity_valid(null, 'serial'));
+$check('bulk creation limit unchanged', asset_creation_quantity_valid(1000000, 'bulk') && !asset_creation_quantity_valid(1000001, 'bulk'));
 $check('EAN-13 checksum', assets_generated_barcode(400638133393, 'EAN_13') === '4006381333931');
 $check('EAN-8 checksum', assets_generated_barcode(9638507, 'EAN_8') === '96385074');
 $check('UPC-A checksum', assets_generated_barcode(3600029145, 'UPC_A') === '036000291452');

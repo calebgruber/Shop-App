@@ -10,7 +10,7 @@ if (is_post()) {
     [$data, $errors] = asset_form_data();
     $mode = DB::value('SELECT tracking_mode FROM asset_types WHERE id = ?', [$data['asset_type_id']]) ?: 'serial';
     $qty = isset($_POST['quantity']) ? int_in('quantity') : 1;
-    if ($qty === null || $qty < 1 || $qty > ($mode === 'serial' ? 100 : 1000000)) {
+    if (!asset_creation_quantity_valid($qty, $mode)) {
         $errors['quantity'] = 'Quantity exceeds the allowed range for this tracking mode.';
     }
     if ($errors) {
