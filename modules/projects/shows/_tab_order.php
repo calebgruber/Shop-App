@@ -87,7 +87,8 @@ $packages = projects_order_packages();
         const liveProducts = new Map(catalog.map(product=>[Number(product.id),product]));
         const products = historical ? lines.map(line=>({
             ...(liveProducts.get(Number(line.asset_type_id)) || {shop_total:0,available:0}),
-            ...line,id:line.asset_type_id,name:line.name,description:line.description,category_name:line.category_name
+            ...line,id:line.asset_type_id,name:line.name,description:line.description,category_name:line.category_name,
+            components:line.components || [],linked_accessories:line.linked_accessories || []
         })) : catalog;
         products.forEach(product => {
             const line = selected.get(Number(product.id)), row = document.createElement('tr');

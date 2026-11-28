@@ -39,8 +39,11 @@ $stock = [];
 $allocations = [];
 $shows = DB::all(
     'SELECT p.id, p.name FROM projects p LEFT JOIN project_statuses ps ON ps.id = p.status_id
-     WHERE p.deleted_at IS NULL AND COALESCE(ps.is_cancelled, 0) = 0 AND COALESCE(ps.assets_released, 0) = 0
-       AND ((p.start_at <= ? AND p.end_at >= ?) OR p.start_at IS NULL OR p.end_at IS NULL) ORDER BY p.start_at, p.name',
+     WHERE (p.deleted_at IS NULL AND COALESCE(ps.is_cancelled, 0) = 0 AND COALESCE(ps.assets_released, 0) = 0
+       AND ((p.start_at <= ? AND p.end_at >= ?) OR p.start_at IS NULL OR p.end_at IS NULL))
+       OR EXISTS (SELECT 1 FROM project_assets held WHERE held.project_id = p.id
+                  AND (held.prepared_quantity > held.returned_quantity OR held.picked_quantity > held.returned_quantity))
+     ORDER BY p.start_at, p.name',
     [$end . ' 23:59:59', $start . ' 00:00:00']
 );
 if ($ids) {

@@ -45,7 +45,8 @@ CREATE TABLE asset_type_components(type_id INTEGER,component_type_id INTEGER,qua
 CREATE TABLE project_assets(project_id INTEGER,asset_id INTEGER,quantity INTEGER,custom_price REAL,discount_pct REAL);
 INSERT INTO project_assets VALUES(1,1,2,NULL,0);
 CREATE TABLE project_order_lines(project_id INTEGER,asset_type_id INTEGER,required_quantity INTEGER,spare_quantity INTEGER,rental_price REAL);
-CREATE TABLE project_orders(project_id INTEGER PRIMARY KEY,version INTEGER);
+CREATE TABLE project_orders(project_id INTEGER PRIMARY KEY,version INTEGER,barcode TEXT);
+INSERT INTO project_orders VALUES(1,0,'SHOW-1');
 CREATE TABLE project_order_revisions(id INTEGER PRIMARY KEY,project_id INTEGER,revision_number INTEGER,snapshot_json TEXT);
 CREATE TABLE project_asset_operations(id INTEGER PRIMARY KEY,project_id INTEGER,asset_id INTEGER,operation TEXT,quantity INTEGER,receipt_json TEXT,created_at TEXT);
 CREATE TABLE document_templates(id INTEGER PRIMARY KEY,name TEXT,kind TEXT,definition_json TEXT,version INTEGER);");
@@ -121,13 +122,18 @@ doc_check('quantities aggregate', document_rows($rows, $categories, true)[0]['qu
 doc_check('finance redaction', document_rows($rows, $categories, false)[0]['unit_cost'] === null);
 doc_check('components and accessories are descriptive not double-counted', document_rows($rows, $categories, true)[0]['details'] === ['Includes 2 × Cable', 'Linked accessory: Case [CASE-1]']);
 $data = document_data(1, 'pull-sheet');
+doc_check('pull sheet includes barcode block', in_array('barcode', array_column(document_defaults('pull-sheet')['blocks'], 'type'), true));
+doc_check('document barcode is exact reserved show scan code', $data['barcode'] === 'SHOW-1');
+$uri = document_barcode_uri($data['barcode']);
+$svg = base64_decode(substr($uri, strlen('data:image/svg+xml;base64,')));
+doc_check('embedded barcode is trusted machine-readable SVG', str_contains($svg, '<rect') && str_contains($svg, 'SHOW-1') && !str_contains($svg, '<script'));
 doc_check('existing allocation fallback quantity', $data['rows'][0]['quantity'] === 2);
 doc_check('show-period allocation unit cost', $data['rows'][0]['unit_cost'] === 30.0);
 DB::insert('project_order_lines', ['project_id' => 1, 'asset_type_id' => 1, 'required_quantity' => 4, 'spare_quantity' => 2, 'rental_price' => 25]);
 $data = document_data(1, 'shop-order');
 doc_check('planned quantities combine required and spare', $data['rows'][0]['quantity'] === 6);
 doc_check('planned order unit cost', $data['rows'][0]['unit_cost'] === 25.0);
-DB::insert('project_orders', ['project_id' => 1, 'version' => 1]);
+DB::update('project_orders', ['version' => 1], ['project_id' => 1]);
 DB::delete('project_order_lines', ['project_id' => 1]);
 doc_check('intentionally empty saved order does not export allocations', document_data(1, 'shop-order')['rows'] === []);
 DB::insert('project_order_lines', ['project_id' => 1, 'asset_type_id' => 1, 'required_quantity' => 4, 'spare_quantity' => 2, 'rental_price' => 25]);
@@ -145,9 +151,13 @@ DB::insert('project_order_revisions', ['id' => 11, 'project_id' => 1, 'revision_
 $emptyRevision = document_data(1, 'invoice', 11);
 doc_check('historical explicit null dates remain empty', $emptyRevision['dates'] === '— – —');
 doc_check('historical explicit null client remains empty', $emptyRevision['client'] === '');
+DB::insert('project_order_revisions', ['id' => 12, 'project_id' => 1, 'revision_number' => 3, 'snapshot_json' => json_encode(['project' => [], 'lines' => [['asset_type_id' => 1, 'name' => 'Originally uncategorised', 'category_name' => null, 'required_quantity' => 1, 'spare_quantity' => 0, 'rental_price' => 12]]])]);
+doc_check('revision null category never falls back to current hierarchy', document_data(1, 'invoice', 12)['rows'][0]['category'] === 'Uncategorised');
 DB::insert('project_asset_operations', ['id' => 20, 'project_id' => 1, 'asset_id' => 1, 'operation' => 'prep', 'quantity' => 2, 'receipt_json' => json_encode(['product' => 'Prepared original', 'unit_cost' => 17, 'category_name' => 'Root - Original'])]);
 $data = document_data(1, 'prep-receipt', 0, 20);
 doc_check('operation receipt snapshot', $data['rows'][0]['name'] === 'Prepared original' && $data['rows'][0]['unit_cost'] === 17.0 && $data['rows'][0]['quantity'] === 2);
+DB::insert('project_asset_operations', ['id' => 21, 'project_id' => 1, 'asset_id' => 1, 'operation' => 'prep', 'quantity' => 1, 'receipt_json' => json_encode(['product' => 'Originally uncategorised', 'unit_cost' => 17, 'category_name' => null])]);
+doc_check('receipt null category never falls back to current hierarchy', document_data(1, 'prep-receipt', 0, 21)['rows'][0]['category'] === 'Uncategorised');
 try {
     document_data(1, 'pick-receipt', 0, 20);
     doc_check('operation must match document kind', false);
@@ -163,6 +173,13 @@ try {
 if (document_pdf_available()) {
     $bytes = document_pdf_bytes(document_defaults('prep-receipt'), $data);
     doc_check('real server PDF bytes', str_starts_with($bytes, '%PDF-') && strlen($bytes) > 1000);
+    $drawings = 0;
+    preg_match_all('/stream\r?\n(.*?)\r?\nendstream/s', $bytes, $streams);
+    foreach ($streams[1] as $stream) {
+        $decoded = @gzuncompress($stream);
+        $drawings += preg_match_all('/[-\d.]+ [-\d.]+ [-\d.]+ [-\d.]+ re\s+f/', $decoded === false ? $stream : $decoded);
+    }
+    doc_check('PDF contains actual barcode vector bars', $drawings > 20);
 }
 echo "$checks checks, $fail failures\n";
 exit($fail ? 1 : 0);

@@ -7,7 +7,7 @@
     const data = initial.data;
     const blocks = document.getElementById('document-blocks');
     const preview = document.getElementById('document-live-preview');
-    const labels = {heading: 'Heading', text: 'Text', details: 'Show details', items: 'Equipment (required)', totals: 'Totals', signature: 'Signature'};
+    const labels = {heading: 'Heading', text: 'Text', details: 'Show details', barcode: 'Show barcode', items: 'Equipment (required)', totals: 'Totals', signature: 'Signature'};
     const node = (tag, text, className) => {
         const el = document.createElement(tag);
         if (text !== undefined) el.textContent = text;
@@ -34,6 +34,18 @@
                 const p = node('p');
                 for (const value of [data.business, data.show, data.client, data.dates, data.reference]) p.append(node('span', value), node('br'));
                 paper.append(p);
+            }
+            if (b.type === 'barcode') {
+                const panel = node('div', undefined, 'document-barcode');
+                panel.append(node('strong', text(b.text)), node('br'));
+                if (/^data:image\/svg\+xml;base64,[A-Za-z0-9+/=]+$/.test(data.barcode_uri || '')) {
+                    const image = node('img');
+                    image.src = data.barcode_uri;
+                    image.alt = 'Show barcode ' + data.barcode;
+                    image.style.maxWidth = '100%'; image.style.height = '100px';
+                    panel.append(image, node('br'), node('span', data.barcode));
+                } else panel.append(node('span', 'Show barcode is not assigned.'));
+                paper.append(panel);
             }
             if (b.type === 'items') {
                 paper.append(node('h2', text(b.text)));

@@ -25,6 +25,7 @@ function document_defaults(string $kind): array
         'blocks' => [
             ['type' => 'heading', 'text' => $title],
             ['type' => 'details', 'text' => ''],
+            ['type' => 'barcode', 'text' => 'Show barcode'],
             ['type' => 'items', 'text' => 'Equipment'],
             ['type' => 'totals', 'text' => ''],
             ['type' => 'text', 'text' => $note],
@@ -50,7 +51,7 @@ function document_definition(mixed $data): array
     $blocks = [];
     $items = 0;
     foreach ($data['blocks'] as $block) {
-        if (!is_array($block) || !in_array($block['type'] ?? '', ['heading', 'text', 'details', 'items', 'totals', 'signature'], true)
+        if (!is_array($block) || !in_array($block['type'] ?? '', ['heading', 'text', 'details', 'barcode', 'items', 'totals', 'signature'], true)
             || !is_string($block['text'] ?? null) || mb_strlen($block['text']) > 4000) {
             throw new InvalidArgumentException('Invalid block; text is limited to 4,000 characters.');
         }
@@ -103,7 +104,9 @@ function document_rows(array $rows, array $categories, bool $finance): array
         if (!$quantity) {
             continue;
         }
-        $category = (string) ($r['category_name'] ?? document_categories($categories, (int) ($r['category_id'] ?? 0)));
+        $category = array_key_exists('category_name', $r)
+            ? ((string) $r['category_name'] ?: 'Uncategorised')
+            : document_categories($categories, (int) ($r['category_id'] ?? 0));
         $cost = $finance ? max(0, (float) ($r['unit_cost'] ?? 0)) : null;
         $key = json_encode([$category, (int) $r['asset_type_id'], $cost]);
         if (!isset($grouped[$key])) {
@@ -130,6 +133,7 @@ function document_data(int $projectId, string $kind, int $revisionId = 0, int $o
         abort(403);
     }
     $project = DB::one('SELECT p.*, c.name AS client_name FROM projects p LEFT JOIN clients c ON c.id=p.client_id WHERE p.id=? AND p.deleted_at IS NULL', [$projectId]) ?? abort(404);
+    $order = DB::one('SELECT version,barcode FROM project_orders WHERE project_id=?', [$projectId]);
     $categories = [];
     foreach (DB::all('SELECT * FROM asset_categories') as $c) {
         $categories[(int) $c['id']] = $c;
@@ -160,7 +164,7 @@ function document_data(int $projectId, string $kind, int $revisionId = 0, int $o
             $row['name'] = $receipt['product'] ?? $row['name'];
             $row['components'] = $receipt['components'] ?? [];
             $row['linked_accessories'] = $receipt['linked_accessories'] ?? [];
-            if (isset($receipt['category_name'])) {
+            if (is_array($receipt) && array_key_exists('category_name', $receipt)) {
                 $row['category_name'] = $receipt['category_name'];
             }
             if ($operationId && isset($receipt['show_name'])) {
@@ -180,7 +184,7 @@ function document_data(int $projectId, string $kind, int $revisionId = 0, int $o
             $type = DB::one('SELECT id AS asset_type_id,name,category_id FROM asset_types WHERE id=?', [(int) ($line['asset_type_id'] ?? 0)]);
             $type ??= ['asset_type_id' => (int) ($line['asset_type_id'] ?? 0), 'name' => $line['name'] ?? 'Removed product', 'category_id' => 0];
             $type['name'] = $line['name'] ?? $type['name'];
-            if (isset($line['category_name'])) {
+            if (array_key_exists('category_name', $line)) {
                 $type['category_name'] = $line['category_name'];
             }
             $rows[] = $type + ['quantity' => (int) ($line['required_quantity'] ?? 0) + (int) ($line['spare_quantity'] ?? 0), 'unit_cost' => $line['rental_price'] ?? 0,
@@ -197,7 +201,7 @@ function document_data(int $projectId, string $kind, int $revisionId = 0, int $o
     } else {
         $rows = DB::all('SELECT t.id AS asset_type_id,t.name,t.category_id,(l.required_quantity+l.spare_quantity) AS quantity,l.rental_price AS unit_cost
             FROM project_order_lines l JOIN asset_types t ON t.id=l.asset_type_id WHERE l.project_id=?', [$projectId]);
-        $orderVersion = (int) (DB::value('SELECT version FROM project_orders WHERE project_id=?', [$projectId]) ?? 0);
+        $orderVersion = (int) ($order['version'] ?? 0);
         if (!$rows && $orderVersion === 0) {
             $rows = DB::all('SELECT t.id AS asset_type_id,t.name,t.category_id,pa.quantity,COALESCE(a.day_rate,t.day_rate) AS day_rate,COALESCE(a.week_rate,t.week_rate) AS week_rate,pa.custom_price,pa.discount_pct
                 FROM project_assets pa JOIN assets a ON a.id=pa.asset_id JOIN asset_types t ON t.id=a.asset_type_id WHERE pa.project_id=?', [$projectId]);
@@ -226,7 +230,7 @@ function document_data(int $projectId, string $kind, int $revisionId = 0, int $o
     }
     return ['show' => $project['name'], 'client' => $project['client_name'] ?? '', 'business' => setting('business.name', 'RMS'),
         'dates' => fmt_date($project['start_at'], true) . ' – ' . fmt_date($project['end_at'], true),
-        'reference' => $reference, 'finance' => $finance, 'rows' => document_rows($rows, $categories, $finance),
+        'reference' => $reference, 'barcode' => $order['barcode'] ?? '', 'finance' => $finance, 'rows' => document_rows($rows, $categories, $finance),
         'currency' => setting('business.currency_symbol', '£')];
 }
 
@@ -236,7 +240,18 @@ function document_text(string $text, array $data): string
     foreach (['show', 'client', 'business', 'dates', 'reference'] as $field) {
         $replace['{{' . $field . '}}'] = (string) ($data[$field] ?? '');
     }
+
     return strtr($text, $replace);
+}
+
+function document_barcode_uri(string $value): string
+{
+    if ($value === '') {
+        return '';
+    }
+    require_once APP_ROOT . '/modules/projects/shows/_order.php';
+    $svg = projects_order_barcode_svg($value);
+    return 'data:image/svg+xml;base64,' . base64_encode($svg);
 }
 
 function document_render(array $definition, array $data): string
@@ -257,6 +272,13 @@ function document_render(array $definition, array $data): string
             case 'text': $html .= '<p class="document-text">' . nl2br($text) . '</p>'; break;
             case 'details':
                 $html .= '<p><strong>' . e($data['business']) . '</strong><br>' . e($data['show']) . '<br>' . e($data['client']) . '<br>' . e($data['dates']) . '<br>' . e($data['reference']) . '</p>';
+                break;
+            case 'barcode':
+                $value = (string) ($data['barcode'] ?? '');
+                $uri = document_barcode_uri($value);
+                $html .= '<div class="document-barcode"><strong>' . $text . '</strong><br>'
+                    . ($uri !== '' ? '<img src="' . e($uri) . '" alt="' . e('Show barcode ' . $value) . '" style="max-width:100%;height:100px"><br><span>' . e($value) . '</span>' : 'Show barcode is not assigned.')
+                    . '</div>';
                 break;
             case 'items':
                 $html .= '<h2>' . $text . '</h2><table><thead><tr><th>Equipment</th><th>Total qty</th><th>Unit cost</th><th>Line total</th></tr></thead><tbody>';
@@ -332,7 +354,7 @@ function document_pdf_bytes(array $definition, array $data): string
     $options->setIsPhpEnabled(false);
     $options->setIsJavascriptEnabled(false);
     $options->setIsRemoteEnabled(false);
-    $options->setAllowedProtocols([]);
+    $options->setAllowedProtocols(['data://']);
     $options->setChroot(__DIR__);
     $options->setTempDir($directory);
     $options->setFontDir($directory);
