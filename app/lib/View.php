@@ -64,7 +64,7 @@ function stat_card(string $label, string|int $value, string $icon, string $color
     return '<' . $tag . ($href ? ' href="' . e($href) . '"' : '') . ' class="card card-gradient card-link card-link-pop text-reset text-decoration-none" style="--tblr-card-gradient:' . $c . ', ' . $c . '99">'
         . '<div class="card-body"><div class="d-flex align-items-center">'
         . '<span class="avatar me-3" style="background-color:' . $c . '22;color:' . $c . '">' . icon($icon, 'icon') . '</span>'
-        . '<div><div class="h1 m-0" data-countup>' . e($value) . '</div><div class="text-secondary">' . e($label) . '</div>'
+        . '<div><div class="h1 m-0">' . e($value) . '</div><div class="text-secondary">' . e($label) . '</div>'
         . ($sub ? '<div class="small text-secondary">' . e($sub) . '</div>' : '')
         . '</div></div></div></' . $tag . '>';
 }

@@ -13,7 +13,9 @@ $color = APP_INSTALLED ? hex_color((string) setting('appearance.primary', '#066f
     <meta name="csrf-token" content="<?= e(csrf_token()) ?>">
     <meta name="base-url" content="<?= e(base_path()) ?>">
     <title><?= e($PAGE['title'] ?? 'Sign in') ?> · <?= e($business) ?></title>
+    <link rel="icon" href="<?= e(url('assets/img/favicon.svg')) ?>" type="image/svg+xml">
     <link rel="stylesheet" href="<?= e(tabler_url('css/tabler.min.css')) ?>">
+    <link rel="stylesheet" href="<?= e(tabler_url('libs/tom-select/dist/css/tom-select.bootstrap5.min.css')) ?>">
     <link rel="stylesheet" href="<?= e(tabler_url('css/tabler-vendors.min.css')) ?>">
     <link rel="stylesheet" href="<?= e(tabler_icons_url()) ?>">
     <link rel="stylesheet" href="<?= e(asset('css/app.css')) ?>">

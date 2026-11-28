@@ -158,8 +158,49 @@
         return '<div class="d-flex align-items-center">' + dot + ico + escape(data.text) + '</div>';
     }
 
+    /* Tabler ships the plugin-less tom-select.base build, so provide a small
+     * remove_button plugin (× on each chosen item of a multi-select). */
+    function defineRemoveButton() {
+        var TS = window.TomSelect;
+        if (!TS || !TS.define || (TS.plugins && TS.plugins.remove_button)) { return; }
+        TS.define('remove_button', function () {
+            var self = this;
+            self.hook('after', 'setupTemplates', function () {
+                var orig = self.settings.render.item;
+                self.settings.render.item = function (data, escape) {
+                    var item = orig.call(self, data, escape);
+                    if (typeof item === 'string') {
+                        var tpl = doc.createElement('template');
+                        tpl.innerHTML = item.trim();
+                        item = tpl.content.firstElementChild;
+                    }
+                    if (!item) { return item; }
+                    var a = doc.createElement('a');
+                    a.href = '#';
+                    a.className = 'remove';
+                    a.tabIndex = -1;
+                    a.title = 'Remove';
+                    a.setAttribute('aria-label', 'Remove');
+                    a.textContent = '×';
+                    a.addEventListener('mousedown', function (e) { e.preventDefault(); e.stopPropagation(); });
+                    a.addEventListener('click', function (e) {
+                        e.preventDefault();
+                        e.stopPropagation();
+                        if (self.isLocked) { return; }
+                        self.removeItem(item.getAttribute('data-value'));
+                        self.refreshOptions(false);
+                        self.inputState();
+                    });
+                    item.appendChild(a);
+                    return item;
+                };
+            });
+        });
+    }
+
     App.initSelects = function (root) {
         if (!window.TomSelect) { return; }
+        defineRemoveButton();
         (root || doc).querySelectorAll('select.form-select:not([data-no-ts]):not(.tomselected)').forEach(function (el) {
             var opts = {
                 copyClassesToDropdown: false,

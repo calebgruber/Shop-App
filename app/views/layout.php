@@ -24,6 +24,7 @@ $navStyle = (string) setting('appearance.navbar', 'light');
     <meta name="csrf-token" content="<?= e(csrf_token()) ?>">
     <meta name="base-url" content="<?= e(base_path()) ?>">
     <title><?= e($title) ?> · <?= e($business) ?></title>
+    <link rel="icon" href="<?= e(url('assets/img/favicon.svg')) ?>" type="image/svg+xml">
     <script nonce="<?= e($nonce) ?>">
         (function () {
             var pref = document.documentElement.getAttribute('data-theme-pref');
@@ -34,6 +35,7 @@ $navStyle = (string) setting('appearance.navbar', 'light');
     </script>
     <link rel="stylesheet" href="<?= e(tabler_url('css/tabler.min.css')) ?>">
     <link rel="stylesheet" href="<?= e(tabler_url('css/tabler-themes.min.css')) ?>">
+    <link rel="stylesheet" href="<?= e(tabler_url('libs/tom-select/dist/css/tom-select.bootstrap5.min.css')) ?>">
     <link rel="stylesheet" href="<?= e(tabler_url('css/tabler-vendors.min.css')) ?>">
     <link rel="stylesheet" href="<?= e(tabler_icons_url()) ?>">
     <link rel="stylesheet" href="<?= e(tabler_url('libs/@melloware/coloris/dist/coloris.min.css')) ?>">
