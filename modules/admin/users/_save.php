@@ -37,8 +37,8 @@ function admin_user_form_data(?array $user = null): array
     }
 
     $hash = null;
-    $pw = (string) ($_POST['password'] ?? '');
-    $confirm = (string) ($_POST['password_confirm'] ?? '');
+    $pw = is_string($_POST['password'] ?? null) ? $_POST['password'] : '';
+    $confirm = is_string($_POST['password_confirm'] ?? null) ? $_POST['password_confirm'] : '';
     if (!$user || $pw !== '' || $confirm !== '') {
         if ($problem = password_problem($pw, $confirm)) {
             $errors['password'] = $problem;
