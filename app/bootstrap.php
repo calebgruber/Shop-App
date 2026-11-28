@@ -57,6 +57,7 @@ require APP_ROOT . '/app/lib/Router.php';
 require APP_ROOT . '/app/lib/View.php';
 require APP_ROOT . '/app/lib/Files.php';
 require APP_ROOT . '/app/lib/Domain.php';
+require APP_ROOT . '/app/lib/Migrate.php';
 
 $configFile = APP_ROOT . '/app/config/config.php';
 $GLOBALS['APP_CONFIG'] = is_file($configFile) ? require $configFile : [];
@@ -83,6 +84,10 @@ if (is_file($configFile) && !empty($GLOBALS['APP_CONFIG']['db'])) {
             exit;
         }
         throw $e;
+    }
+    // Bring existing installs up to date with database/migrations/*.sql
+    if (APP_INSTALLED) {
+        Migrate::run();
     }
 }
 

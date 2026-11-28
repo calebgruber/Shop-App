@@ -76,6 +76,7 @@ if (is_post() && $ready) {
                 'color'         => '#066fd1',
             ]);
             setting_set('business.name', $business);
+            Migrate::markCurrent(Migrate::latest());
 
             $config = require APP_ROOT . '/app/config/config.sample.php';
             $config['db'] = $db;
