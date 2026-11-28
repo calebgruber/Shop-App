@@ -4,7 +4,7 @@ require_once __DIR__ . '/_lib.php';
 
 page([
     'title'    => 'Projects',
-    'subtitle' => 'Overview of shows, hires and crew',
+    'subtitle' => 'Overview of shows and hires',
     'libs'     => ['apexcharts'],
     'actions'  => btn('Calendar', url('projects/calendar'), 'calendar', 'btn-outline-primary')
         . (can('projects.create') ? ' ' . btn('New project', url('projects/shows/new'), 'plus') : ''),
@@ -18,11 +18,6 @@ $from = 'FROM projects p LEFT JOIN project_statuses s ON s.id = p.status_id';
 
 $active = (int) DB::value("SELECT COUNT(*) $from WHERE $live AND (p.end_at IS NULL OR p.end_at >= ?)", [$now]);
 $thisWeek = (int) DB::value("SELECT COUNT(*) $from WHERE $live AND p.start_at <= ? AND COALESCE(p.end_at, p.start_at) >= ?", [$weekEnd, $weekStart]);
-$openVacancies = (int) DB::value(
-    "SELECT COUNT(*) FROM crew_vacancies v JOIN projects p ON p.id = v.project_id LEFT JOIN project_statuses s ON s.id = p.status_id
-      WHERE v.is_open = 1 AND (v.deadline IS NULL OR v.deadline >= ?) AND $live AND (p.end_at IS NULL OR p.end_at >= ?)",
-    [$now, $now]
-);
 
 $finance = can('projects.finance');
 $outstanding = 0.0;
@@ -77,11 +72,10 @@ $activity = DB::all(
 $user = fn (array $r) => $r['uid'] ? ['id' => $r['uid'], 'first_name' => $r['first_name'], 'last_name' => $r['last_name'], 'color' => $r['color']] : null;
 ?>
 <div class="row row-deck row-cards mb-3">
-    <div class="col-sm-6 col-lg-3"><?= stat_card('Active projects', $active, 'briefcase', '#066fd1', url('projects/shows')) ?></div>
-    <div class="col-sm-6 col-lg-3"><?= stat_card('This week', $thisWeek, 'calendar-week', '#ae3ec9', url('projects/calendar'), date('j M', strtotime($weekStart)) . ' – ' . date('j M', strtotime($weekEnd))) ?></div>
-    <div class="col-sm-6 col-lg-3"><?= stat_card('Open vacancies', $openVacancies, 'user-search', '#2fb344', url('projects/vacancies')) ?></div>
+    <div class="col-sm-6 col-lg-4"><?= stat_card('Active projects', $active, 'briefcase', '#066fd1', url('projects/shows')) ?></div>
+    <div class="col-sm-6 col-lg-4"><?= stat_card('This week', $thisWeek, 'calendar-week', '#ae3ec9', url('projects/calendar'), date('j M', strtotime($weekStart)) . ' – ' . date('j M', strtotime($weekEnd))) ?></div>
     <?php if ($finance): ?>
-        <div class="col-sm-6 col-lg-3"><?= stat_card('Outstanding balance', money($outstanding), 'cash', $outstanding > 0 ? '#d63939' : '#0ca678', url('projects/shows'), $owing . ' project' . ($owing === 1 ? '' : 's') . ' owing') ?></div>
+        <div class="col-sm-6 col-lg-4"><?= stat_card('Outstanding balance', money($outstanding), 'cash', $outstanding > 0 ? '#d63939' : '#0ca678', url('projects/shows'), $owing . ' project' . ($owing === 1 ? '' : 's') . ' owing') ?></div>
     <?php endif; ?>
 </div>
 
@@ -166,7 +160,6 @@ $user = fn (array $r) => $r['uid'] ? ['id' => $r['uid'], 'first_name' => $r['fir
             <div class="list-group list-group-flush">
                 <a class="list-group-item list-group-item-action" href="<?= e(url('projects/shows')) ?>"><?= icon('list', 'me-2') ?>All projects</a>
                 <a class="list-group-item list-group-item-action" href="<?= e(url('projects/calendar')) ?>"><?= icon('calendar', 'me-2') ?>Calendar</a>
-                <a class="list-group-item list-group-item-action" href="<?= e(url('projects/vacancies')) ?>"><?= icon('user-search', 'me-2') ?>Vacancies</a>
                 <a class="list-group-item list-group-item-action" href="<?= e(url('projects/clients')) ?>"><?= icon('building', 'me-2') ?>Clients</a>
                 <a class="list-group-item list-group-item-action" href="<?= e(url('projects/locations')) ?>"><?= icon('map-pin', 'me-2') ?>Locations</a>
                 <?php if (can('projects.settings')): ?><a class="list-group-item list-group-item-action" href="<?= e(url('projects/settings')) ?>"><?= icon('settings', 'me-2') ?>Settings</a><?php endif; ?>

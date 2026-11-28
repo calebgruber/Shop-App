@@ -10,7 +10,7 @@ defined('APP_ROOT') || exit;
 require_once __DIR__ . '/../_lib.php';
 
 $action = (string) input('action', '');
-$backTab = enum_in('tab', ['overview', 'assets', 'crew', 'vacancies', 'finance', 'notes', 'files', 'log'], 'overview');
+$backTab = enum_in('tab', ['overview', 'assets', 'finance', 'notes', 'files', 'log'], 'overview');
 $back = function (string $tab = '') use ($pid, $backTab): never {
     $tab = $tab ?: $backTab;
     redirect('projects/shows/' . $pid, $tab === 'overview' ? [] : ['tab' => $tab]);
@@ -71,12 +71,6 @@ switch ($action) {
                 DB::insert('project_assets', [
                     'project_id' => $newId, 'asset_id' => $l['asset_id'], 'assignment_status_id' => $as,
                     'custom_price' => $l['custom_price'], 'discount_pct' => $l['discount_pct'], 'comment' => $l['comment'],
-                ]);
-            }
-            foreach (DB::all('SELECT * FROM project_crew WHERE project_id = ? ORDER BY sort_order, id', [$pid]) as $c) {
-                DB::insert('project_crew', [
-                    'project_id' => $newId, 'user_id' => $c['user_id'], 'external_name' => $c['external_name'],
-                    'role_name' => $c['role_name'], 'comment' => $c['comment'], 'sort_order' => $c['sort_order'],
                 ]);
             }
             return $newId;
@@ -225,127 +219,6 @@ switch ($action) {
             flash('success', 'Updated ' . count($valid) . ' asset(s).');
         }
         $back('assets');
-
-    /* ------------------------------------------------------------------- crew */
-    case 'crew_add':
-        require_perm('projects.crew');
-        $uid = id_in('user_id');
-        $ext = str_in('external_name', 190);
-        $role = str_in('role_name', 120);
-        $errors = [];
-        if (!$uid && $ext === '') {
-            $errors['user_id'] = 'Choose a team member or enter an external name.';
-        }
-        if ($uid && !DB::value('SELECT 1 FROM users WHERE id = ? AND deleted_at IS NULL', [$uid])) {
-            $errors['user_id'] = 'Unknown user.';
-        }
-        if ($role === '') {
-            $errors['role_name'] = 'Enter a role, e.g. Lighting Operator.';
-        }
-        if ($errors) {
-            fail_back($errors);
-        }
-        $order = (int) DB::value('SELECT COALESCE(MAX(sort_order), 0) + 1 FROM project_crew WHERE project_id = ?', [$pid]);
-        DB::insert('project_crew', [
-            'project_id' => $pid, 'user_id' => $uid, 'external_name' => $uid ? null : $ext,
-            'role_name' => $role, 'comment' => str_in('comment', 255) ?: null, 'sort_order' => $order,
-        ]);
-        $who = $uid ? full_name(DB::one('SELECT first_name, last_name FROM users WHERE id = ?', [$uid])) : $ext;
-        audit('project.crew_add', 'project', $pid, ['name' => $who, 'role' => $role]);
-        flash('success', $who . ' added as ' . $role . '.');
-        $back('crew');
-
-    case 'crew_remove':
-        require_perm('projects.crew');
-        $crew = $owned('project_crew', 'crew_id');
-        DB::delete('project_crew', ['id' => $crew['id']]);
-        audit('project.crew_remove', 'project', $pid, ['role' => $crew['role_name']]);
-        flash('success', 'Crew member removed.');
-        $back('crew');
-
-    /* -------------------------------------------------------------- vacancies */
-    case 'vacancy_save':
-        require_perm('projects.crew');
-        $vid = id_in('vacancy_id');
-        $vac = $vid ? $owned('crew_vacancies', 'vacancy_id') : null;
-        $data = [
-            'role_name'   => str_in('role_name', 120),
-            'description' => text_in('description', 5000) ?: null,
-            'slots'       => max(1, min(100, (int) int_in('slots', 1))),
-            'deadline'    => datetime_in('deadline'),
-            'is_open'     => bool_in('is_open'),
-        ];
-        if ($data['role_name'] === '') {
-            fail_back(['role_name' => 'Enter the role you are recruiting for.']);
-        }
-        if ($vac) {
-            DB::update('crew_vacancies', $data, ['id' => $vac['id']]);
-        } else {
-            $data['project_id'] = $pid;
-            $data['sort_order'] = (int) DB::value('SELECT COALESCE(MAX(sort_order), 0) + 1 FROM crew_vacancies WHERE project_id = ?', [$pid]);
-            DB::insert('crew_vacancies', $data);
-        }
-        audit('project.vacancy_save', 'project', $pid, ['role' => $data['role_name'], 'slots' => $data['slots']]);
-        flash('success', 'Vacancy saved.');
-        $back('vacancies');
-
-    case 'vacancy_toggle':
-        require_perm('projects.crew');
-        $vac = $owned('crew_vacancies', 'vacancy_id');
-        $open = $vac['is_open'] ? 0 : 1;
-        DB::update('crew_vacancies', ['is_open' => $open], ['id' => $vac['id']]);
-        audit($open ? 'project.vacancy_open' : 'project.vacancy_close', 'project', $pid, ['role' => $vac['role_name']]);
-        flash('success', $open ? 'Vacancy re-opened.' : 'Vacancy closed.');
-        $back('vacancies');
-
-    case 'vacancy_delete':
-        require_perm('projects.crew');
-        $vac = $owned('crew_vacancies', 'vacancy_id');
-        DB::delete('crew_vacancies', ['id' => $vac['id']]);
-        audit('project.vacancy_delete', 'project', $pid, ['role' => $vac['role_name']]);
-        flash('success', 'Vacancy deleted.');
-        $back('vacancies');
-
-    case 'app_accept':
-    case 'app_decline':
-        require_perm('projects.crew');
-        $appId = id_in('application_id');
-        $app = $appId ? DB::one(
-            'SELECT ca.*, v.role_name, v.slots, v.id AS vid, u.first_name, u.last_name FROM crew_applications ca
-               JOIN crew_vacancies v ON v.id = ca.vacancy_id JOIN users u ON u.id = ca.user_id
-              WHERE ca.id = ? AND v.project_id = ?',
-            [$appId, $pid]
-        ) : null;
-        if (!$app) {
-            abort(404);
-        }
-        if ($action === 'app_decline') {
-            if ($app['status'] === 'accepted') {
-                flash('warning', 'That application was already accepted – remove the person from the crew tab instead.');
-                $back('vacancies');
-            }
-            DB::update('crew_applications', ['status' => 'declined'], ['id' => $app['id']]);
-            audit('project.app_decline', 'project', $pid, ['name' => full_name($app), 'role' => $app['role_name']]);
-            flash('success', 'Application declined.');
-            $back('vacancies');
-        }
-        DB::transaction(function () use ($app, $pid) {
-            DB::update('crew_applications', ['status' => 'accepted'], ['id' => $app['id']]);
-            if (!DB::value('SELECT 1 FROM project_crew WHERE project_id = ? AND user_id = ? AND role_name = ?', [$pid, $app['user_id'], $app['role_name']])) {
-                DB::insert('project_crew', [
-                    'project_id' => $pid, 'user_id' => $app['user_id'], 'role_name' => $app['role_name'], 'comment' => 'Via vacancy',
-                    'sort_order' => (int) DB::value('SELECT COALESCE(MAX(sort_order), 0) + 1 FROM project_crew WHERE project_id = ?', [$pid]),
-                ]);
-            }
-        });
-        audit('project.app_accept', 'project', $pid, ['name' => full_name($app), 'role' => $app['role_name']]);
-        $accepted = (int) DB::value("SELECT COUNT(*) FROM crew_applications WHERE vacancy_id = ? AND status = 'accepted'", [$app['vid']]);
-        if ($accepted >= (int) $app['slots']) {
-            DB::update('crew_vacancies', ['is_open' => 0], ['id' => $app['vid']]);
-            flash('info', 'All slots are filled so the vacancy was closed.');
-        }
-        flash('success', full_name($app) . ' accepted and added to the crew.');
-        $back('vacancies');
 
     /* ---------------------------------------------------------------- finance */
     case 'payment_add':

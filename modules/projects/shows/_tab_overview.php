@@ -13,11 +13,6 @@ $notes = DB::all(
       WHERE n.project_id = ? ORDER BY n.id DESC LIMIT 3',
     [$pid]
 );
-$crew = $project['uses_crew'] ? DB::all(
-    'SELECT pc.*, u.first_name, u.last_name, u.color FROM project_crew pc LEFT JOIN users u ON u.id = pc.user_id
-      WHERE pc.project_id = ? ORDER BY pc.sort_order, pc.id',
-    [$pid]
-) : [];
 $assetSummary = $project['uses_assets'] ? DB::all(
     'SELECT COALESCE(s.name, \'No status\') AS name, COALESCE(s.color, \'#868e96\') AS color, COUNT(*) AS n
        FROM project_assets pa LEFT JOIN assignment_statuses s ON s.id = pa.assignment_status_id
@@ -114,26 +109,6 @@ $fin = $showFinance ? project_finance($project) : null;
                                     <div class="col-auto d-flex align-items-center pe-2"><?= status_dot($s['color']) ?><span class="ms-1"><?= e($s['name']) ?></span><span class="ms-2 text-secondary"><?= (int) $s['n'] ?></span></div>
                                 <?php endforeach; ?>
                             </div>
-                        <?php endif; ?>
-                    </div>
-                </div>
-            <?php endif; ?>
-
-            <?php if ($project['uses_crew']): ?>
-                <div class="card mb-3">
-                    <div class="card-header"><h3 class="card-title"><?= icon('users', 'me-2') ?>Crew</h3>
-                        <div class="card-actions"><a href="<?= e(url('projects/shows/' . $pid, ['tab' => 'crew'])) ?>" class="btn btn-sm">Manage</a></div></div>
-                    <div class="card-body">
-                        <?php if (!$crew): ?>
-                            <div class="text-secondary">Nobody assigned yet.</div>
-                        <?php else: ?>
-                            <div class="avatar-list avatar-list-stacked mb-2">
-                                <?php foreach (array_slice($crew, 0, 12) as $c): ?>
-                                    <?= $c['user_id'] ? avatar($c) : avatar(['first_name' => $c['external_name'], 'color' => '#868e96']) ?>
-                                <?php endforeach; ?>
-                                <?php if (count($crew) > 12): ?><span class="avatar avatar-sm rounded">+<?= count($crew) - 12 ?></span><?php endif; ?>
-                            </div>
-                            <div class="small text-secondary"><?= e(implode(' · ', array_unique(array_column($crew, 'role_name')))) ?></div>
                         <?php endif; ?>
                     </div>
                 </div>

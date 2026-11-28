@@ -40,12 +40,6 @@ $upcoming = isset($mods['projects']) ? DB::all(
     ['n' => $now]
 ) : [];
 
-$myCrew = isset($mods['projects']) ? DB::all(
-    'SELECT p.id, p.name, p.start_at, pc.role_name FROM project_crew pc JOIN projects p ON p.id = pc.project_id
-      WHERE pc.user_id = :u AND p.deleted_at IS NULL AND (p.end_at IS NULL OR p.end_at >= :n) ORDER BY p.start_at LIMIT 6',
-    ['u' => (int) $user['id'], 'n' => $now]
-) : [];
-
 $myJobs = isset($mods['maintenance']) ? DB::all(
     'SELECT j.id, j.title, j.priority, j.due_at, s.name AS status, s.color AS status_color
        FROM maintenance_jobs j LEFT JOIN maintenance_statuses s ON s.id = j.status_id
@@ -77,7 +71,7 @@ $wiki = can('cms.view') ? DB::all('SELECT id, title, icon, body FROM cms_pages W
     </div>
 
     <?php if (isset($mods['projects'])): ?>
-        <div class="col-lg-8">
+        <div class="col-12">
             <div class="card">
                 <div class="card-header">
                     <h3 class="card-title"><?= icon('calendar-event', 'me-2') ?>Upcoming projects</h3>
@@ -97,23 +91,6 @@ $wiki = can('cms.view') ? DB::all('SELECT id, title, icon, body FROM cms_pages W
                                     </div>
                                     <div class="col-auto"><?= badge($p['status'] ?? 'No status', $p['status_color'] ?? null) ?></div>
                                 </div>
-                            </a>
-                        <?php endforeach; ?>
-                    </div>
-                <?php endif; ?>
-            </div>
-        </div>
-        <div class="col-lg-4">
-            <div class="card">
-                <div class="card-header"><h3 class="card-title"><?= icon('users-group', 'me-2') ?>I'm crewing</h3></div>
-                <?php if (!$myCrew): ?>
-                    <div class="card-body"><?= empty_state('No crew roles', 'Check the vacancies board for opportunities.', 'user-search', btn('Vacancies', url('projects/vacancies'), 'briefcase', 'btn-outline-primary')) ?></div>
-                <?php else: ?>
-                    <div class="list-group list-group-flush">
-                        <?php foreach ($myCrew as $c): ?>
-                            <a class="list-group-item list-group-item-action" href="<?= e(url('projects/shows/' . (int) $c['id'])) ?>">
-                                <div class="fw-bold"><?= e($c['name']) ?></div>
-                                <div class="small text-secondary"><?= e($c['role_name']) ?> · <?= e(fmt_date($c['start_at'])) ?></div>
                             </a>
                         <?php endforeach; ?>
                     </div>

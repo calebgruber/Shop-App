@@ -20,14 +20,9 @@ if (!is_array($raw)) {
 $allowed = [
     'project_statuses'    => ['projects.settings', null],
     'project_types'       => ['projects.settings', null],
-    'project_crew'        => ['projects.crew', 'project_id'],
-    'crew_vacancies'      => ['projects.crew', 'project_id'],
     'asset_categories'    => ['assets.settings', null],
     'assignment_statuses' => ['assets.settings', null],
     'maintenance_statuses'=> ['maintenance.settings', null],
-    'positions'           => ['training.manage', null],
-    'training_modules'    => ['training.manage', null],
-    'training_steps'      => ['training.manage', 'module_id'],
     'cms_pages'           => ['cms.edit', null],
     'roles'               => ['admin.roles', null],
 ];

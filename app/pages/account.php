@@ -103,7 +103,7 @@ $recent = DB::all('SELECT ip, success, created_at FROM login_attempts WHERE emai
                             <div class="col-md-6"><?= form_input('last_name', 'Last name', $user['last_name']) ?></div>
                             <div class="col-md-6"><?= form_input('job_title', 'Job title', $user['job_title'], ['icon' => 'briefcase']) ?></div>
                             <div class="col-md-6"><?= form_input('phone', 'Phone', $user['phone'], ['type' => 'tel', 'icon' => 'phone']) ?></div>
-                            <div class="col-md-6"><?= form_color('color', 'Profile colour', $user['color'] ?: '#066fd1', ['hint' => 'Used for your avatar and in the crew planner.']) ?></div>
+                            <div class="col-md-6"><?= form_color('color', 'Profile colour', $user['color'] ?: '#066fd1', ['hint' => 'Used for your avatar.']) ?></div>
                             <div class="col-md-6"><?= form_input('emergency_contact', 'Emergency contact', $user['emergency_contact'], ['icon' => 'first-aid-kit']) ?></div>
                         </div>
                         <?= form_textarea('bio', 'About me', $user['bio']) ?>

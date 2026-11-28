@@ -11,10 +11,10 @@ own sub-menu, and pages inside a module use tabs.
 
 | Module | Colour | What's inside |
 | --- | --- | --- |
-| **Projects** | Blue | Shows/projects (assets, crew, vacancies, finance, notes, files, history), calendar, crew vacancies board, clients, locations, project types and statuses |
+| **Projects** | Blue | Shows/projects (assets, finance, notes, files, history), calendar, clients, locations, project types and statuses |
 | **Assets** | Green | Catalogue (asset types), individual assets with tags, groups, barcodes, categories, manufacturers, assignment statuses |
 | **Maintenance** | Orange | Maintenance jobs with message threads, asset flagging and blocking, priorities, statuses |
-| **People** | Pink | Team directory, training modules with steps, progress and certification, wiki (CMS), positions |
+| **People** | Pink | Team directory and wiki (CMS) |
 | **Reports** | Purple | Pluggable report library with filters, charts and CSV export |
 | **Admin** | Dark | Users, roles and permissions, business, appearance and module settings, audit log, system info |
 
@@ -24,7 +24,7 @@ own sub-menu, and pages inside a module use tabs.
 * **Colour pickers** (Coloris with the Tabler palette), Tabler swatch inputs, icon pickers with live preview, and the
   Tabler datepicker.
 * **Gradient cards** for dashboards and stats.
-* **Drag-and-drop ordering** (SortableJS) on every ordered list: statuses, types, categories, crew, training steps,
+* **Drag-and-drop ordering** (SortableJS) on every ordered list: statuses, types, categories,
   wiki pages, roles and so on.
 * ApexCharts charts, FullCalendar calendar, HugeRTE rich-text editor, dark mode, and print-friendly pages.
 * Fully customisable: rename, recolour, re-icon or disable modules, set your brand colour, and build roles from

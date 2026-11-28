@@ -14,11 +14,6 @@ $tabs = ['overview' => ['label' => 'Overview', 'icon' => 'layout-dashboard']];
 if ($project['uses_assets']) {
     $tabs['assets'] = ['label' => 'Assets', 'icon' => 'packages', 'badge' => (string) (int) DB::value('SELECT COUNT(*) FROM project_assets WHERE project_id = ?', [$pid])];
 }
-if ($project['uses_crew']) {
-    $tabs['crew'] = ['label' => 'Crew', 'icon' => 'users', 'badge' => (string) (int) DB::value('SELECT COUNT(*) FROM project_crew WHERE project_id = ?', [$pid])];
-    $openVac = (int) DB::value('SELECT COUNT(*) FROM crew_vacancies WHERE project_id = ? AND is_open = 1', [$pid]);
-    $tabs['vacancies'] = ['label' => 'Vacancies', 'icon' => 'user-search', 'badge' => $openVac ? (string) $openVac : ''];
-}
 if ($project['uses_finance'] && can('projects.finance')) {
     $tabs['finance'] = ['label' => 'Finance', 'icon' => 'coin'];
 }
@@ -44,7 +39,7 @@ if ($project['uses_assets']) {
     $menu[] = '<a class="dropdown-item" href="' . e(url('projects/shows/' . $pid, ['tab' => 'assets'])) . '">' . icon('printer', 'dropdown-item-icon') . 'Pick list</a>';
 }
 if (can('projects.create')) {
-    $menu[] = '<form method="post" action="' . e($here) . '" data-confirm="Duplicate this project with its assets and crew?">' . csrf_field()
+    $menu[] = '<form method="post" action="' . e($here) . '" data-confirm="Duplicate this project with its assets?">' . csrf_field()
         . '<input type="hidden" name="action" value="duplicate"><button class="dropdown-item" type="submit">' . icon('copy', 'dropdown-item-icon') . 'Duplicate</button></form>';
     $menu[] = '<a class="dropdown-item" href="' . e(url('projects/shows/new', ['parent' => $pid])) . '">' . icon('subtask', 'dropdown-item-icon') . 'New sub-project</a>';
 }

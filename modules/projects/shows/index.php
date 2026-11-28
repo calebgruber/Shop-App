@@ -69,8 +69,7 @@ $p = paginate(
     "SELECT COUNT(*) $from_sql $w",
     "SELECT p.id, p.name, p.start_at, p.end_at, p.archived, s.name AS status_name, s.color AS status_color, t.name AS type_name, t.color AS type_color,
             c.name AS client_name, l.name AS location_name, m.id AS manager_id, m.first_name, m.last_name, m.color,
-            (SELECT COUNT(*) FROM project_assets pa WHERE pa.project_id = p.id) AS asset_count,
-            (SELECT COUNT(*) FROM project_crew pc WHERE pc.project_id = p.id) AS crew_count
+            (SELECT COUNT(*) FROM project_assets pa WHERE pa.project_id = p.id) AS asset_count
      $from_sql $w {$sort[0]}, p.id DESC",
     $params
 );
@@ -132,7 +131,7 @@ $filtersActive = $status || $type || $client || $manager || $from || $to || $whe
     <?php if (!$p['rows']): ?>
         <div class="card-body"><?= empty_state(
             $filtersActive ? 'No projects match' : ($archived ? 'No archived projects' : 'No projects yet'),
-            $filtersActive ? 'Try removing some filters.' : 'Create your first show to start adding kit and crew.',
+            $filtersActive ? 'Try removing some filters.' : 'Create your first show to start adding kit.',
             'confetti',
             can('projects.create') && !$filtersActive ? btn('New project', url('projects/shows/new'), 'plus') : ''
         ) ?></div>
@@ -173,7 +172,6 @@ $filtersActive = $status || $type || $client || $manager || $from || $to || $whe
                         </td>
                         <td class="text-end text-nowrap">
                             <span class="badge bg-green-lt" title="Assets"><?= icon('package') ?> <?= (int) $r['asset_count'] ?></span>
-                            <span class="badge bg-pink-lt" title="Crew"><?= icon('users') ?> <?= (int) $r['crew_count'] ?></span>
                         </td>
                         <td><?= btn('Open', url('projects/shows/' . $r['id']), '', 'btn-sm') ?></td>
                     </tr>

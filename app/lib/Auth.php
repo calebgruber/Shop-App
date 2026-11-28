@@ -119,21 +119,32 @@ function login_throttled(string $email): bool
     return $byEmail >= $max || $byIp >= $max * 4;
 }
 
-/** Returns the user id on success, or an error string. */
+/** Find an active-or-not, non-deleted user by email address or username. */
+function find_login_user(string $identifier): ?array
+{
+    $identifier = mb_strtolower(trim($identifier));
+    if ($identifier === '' || mb_strlen($identifier) > 190) {
+        return null;
+    }
+    $col = str_contains($identifier, '@') ? 'email' : 'username';
+    return DB::one("SELECT id, email, username, first_name, last_name, password_hash, passkey_handle, is_active FROM users WHERE {$col} = :v AND deleted_at IS NULL", ['v' => $identifier]);
+}
+
+/** Returns the user id on success, or an error string. $email may also be a username. */
 function attempt_login(string $email, string $password): int|string
 {
     $email = mb_strtolower(trim($email));
     if (login_throttled($email)) {
         return 'Too many failed attempts. Please wait a few minutes and try again.';
     }
-    $user = DB::one('SELECT id, password_hash, is_active FROM users WHERE email = :e AND deleted_at IS NULL', ['e' => $email]);
+    $user = find_login_user($email);
     // Always run password_verify to keep timing consistent for unknown emails.
     $hash = $user['password_hash'] ?? '$2y$10$NCbx0tglQtph0NqBVBxQKOz0xHK3FvY/5fkrT8lCgGWkCyUe7Cld2';
     $ok = password_verify($password, $hash) && $user && (int) $user['is_active'] === 1;
 
-    DB::insert('login_attempts', ['ip' => client_ip(), 'email' => $email, 'success' => $ok ? 1 : 0]);
+    DB::insert('login_attempts', ['ip' => client_ip(), 'email' => mb_substr($email, 0, 190), 'success' => $ok ? 1 : 0]);
     if (!$ok) {
-        return 'Incorrect email or password.';
+        return 'Incorrect username, email or password.';
     }
     if (password_needs_rehash($user['password_hash'], PASSWORD_DEFAULT)) {
         $user['password_hash'] = password_hash($password, PASSWORD_DEFAULT);
@@ -141,6 +152,27 @@ function attempt_login(string $email, string $password): int|string
     }
     login_user((int) $user['id'], $user['password_hash']);
     return (int) $user['id'];
+}
+
+/* ==========================================================================
+ * Passkeys
+ * ======================================================================== */
+
+/** @return array[] passkeys registered by the user, newest first. */
+function user_passkeys(int $userId): array
+{
+    return DB::all('SELECT * FROM user_passkeys WHERE user_id = :u ORDER BY created_at DESC', ['u' => $userId]);
+}
+
+/** Stable random WebAuthn user handle (16 bytes), created on first use. */
+function user_passkey_handle(int $userId): string
+{
+    $hex = (string) DB::value('SELECT passkey_handle FROM users WHERE id = :id', ['id' => $userId]);
+    if (!preg_match('/^[0-9a-f]{32}$/', $hex)) {
+        $hex = bin2hex(random_bytes(16));
+        DB::update('users', ['passkey_handle' => $hex], ['id' => $userId]);
+    }
+    return (string) hex2bin($hex);
 }
 
 function login_user(int $id, string $passwordHash): void

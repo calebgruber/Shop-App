@@ -12,7 +12,7 @@ function projects_load(int $id, bool $withDeleted = false): ?array
     return DB::one(
         'SELECT p.*, s.name AS status_name, s.color AS status_color, s.assets_released, s.is_cancelled,
                 t.name AS type_name, t.color AS type_color,
-                COALESCE(t.uses_assets, 1) AS uses_assets, COALESCE(t.uses_crew, 1) AS uses_crew,
+                COALESCE(t.uses_assets, 1) AS uses_assets,
                 COALESCE(t.uses_finance, 1) AS uses_finance, COALESCE(t.uses_files, 1) AS uses_files,
                 c.name AS client_name, l.name AS location_name, l.address AS location_address,
                 m.first_name, m.last_name, m.color, m.email AS manager_email, m.phone AS manager_phone,
@@ -154,16 +154,6 @@ function projects_audit_meta(string $action): array
         'project.asset_status'=> ['Changed assignment status', 'package', '#f59f00'],
         'project.asset_bulk'  => ['Bulk updated assets', 'packages', '#f59f00'],
         'project.asset_remove'=> ['Removed assets', 'package-export', '#d63939'],
-        'project.crew_add'    => ['Added crew', 'user-plus', '#2fb344'],
-        'project.crew_remove' => ['Removed crew', 'user-minus', '#d63939'],
-        'project.vacancy_save'=> ['Saved a vacancy', 'user-search', '#066fd1'],
-        'project.vacancy_open'=> ['Re-opened a vacancy', 'lock-open', '#2fb344'],
-        'project.vacancy_close'=> ['Closed a vacancy', 'lock', '#868e96'],
-        'project.vacancy_delete'=> ['Deleted a vacancy', 'trash', '#d63939'],
-        'project.apply'       => ['Applied for a vacancy', 'hand-stop', '#4299e1'],
-        'project.withdraw'    => ['Withdrew an application', 'arrow-back-up', '#868e96'],
-        'project.app_accept'  => ['Accepted an application', 'check', '#2fb344'],
-        'project.app_decline' => ['Declined an application', 'x', '#d63939'],
         'project.payment_add' => ['Recorded a payment', 'cash', '#2fb344'],
         'project.payment_delete' => ['Deleted a payment', 'cash-off', '#d63939'],
         'project.note_add'    => ['Added a note', 'note', '#4299e1'],
@@ -237,16 +227,6 @@ function projects_payment_types(): array
         'subhire'  => ['label' => 'Sub-hire', 'icon' => 'truck', 'color' => '#f76707'],
         'staff'    => ['label' => 'Staff cost', 'icon' => 'user-dollar', 'color' => '#ae3ec9'],
     ];
-}
-
-/** Application status badge. */
-function projects_application_badge(string $status): string
-{
-    return match ($status) {
-        'accepted' => badge('Accepted', '#2fb344'),
-        'declined' => badge('Declined', '#d63939'),
-        default    => badge('Pending', '#f59f00'),
-    };
 }
 
 /**

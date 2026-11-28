@@ -24,7 +24,9 @@ CREATE TABLE IF NOT EXISTS users (
   first_name           VARCHAR(100) NOT NULL,
   last_name            VARCHAR(100) NOT NULL DEFAULT '',
   email                VARCHAR(190) NOT NULL,
+  username             VARCHAR(50)  NULL,
   password_hash        VARCHAR(255) NOT NULL,
+  passkey_handle       CHAR(32)     NULL,
   role_id              INT UNSIGNED NULL,
   phone                VARCHAR(50)  NULL,
   job_title            VARCHAR(120) NULL,
@@ -40,8 +42,25 @@ CREATE TABLE IF NOT EXISTS users (
   deleted_at           DATETIME     NULL,
   PRIMARY KEY (id),
   UNIQUE KEY uq_users_email (email),
+  UNIQUE KEY uq_users_username (username),
   KEY idx_users_role (role_id),
   CONSTRAINT fk_users_role FOREIGN KEY (role_id) REFERENCES roles (id) ON DELETE SET NULL
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS user_passkeys (
+  id             INT UNSIGNED NOT NULL AUTO_INCREMENT,
+  user_id        INT UNSIGNED NOT NULL,
+  name           VARCHAR(100) NOT NULL,
+  credential_id  VARCHAR(400) CHARACTER SET ascii COLLATE ascii_bin NOT NULL COMMENT 'base64url',
+  public_key     TEXT         NOT NULL COMMENT 'PEM (SPKI)',
+  sign_count     INT UNSIGNED NOT NULL DEFAULT 0,
+  transports     VARCHAR(100) NULL,
+  created_at     DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  last_used_at   DATETIME     NULL,
+  PRIMARY KEY (id),
+  UNIQUE KEY uq_passkey_credential (credential_id),
+  KEY idx_passkey_user (user_id),
+  CONSTRAINT fk_passkey_user FOREIGN KEY (user_id) REFERENCES users (id) ON DELETE CASCADE
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 CREATE TABLE IF NOT EXISTS login_attempts (
@@ -130,7 +149,6 @@ CREATE TABLE IF NOT EXISTS project_types (
   name          VARCHAR(120) NOT NULL,
   color         VARCHAR(7)   NOT NULL DEFAULT '#066fd1',
   uses_assets   TINYINT(1)   NOT NULL DEFAULT 1,
-  uses_crew     TINYINT(1)   NOT NULL DEFAULT 1,
   uses_finance  TINYINT(1)   NOT NULL DEFAULT 1,
   uses_files    TINYINT(1)   NOT NULL DEFAULT 1,
   sort_order    INT          NOT NULL DEFAULT 0,
@@ -205,46 +223,6 @@ CREATE TABLE IF NOT EXISTS project_payments (
   created_at   DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP,
   PRIMARY KEY (id),
   CONSTRAINT fk_ppay_project FOREIGN KEY (project_id) REFERENCES projects (id) ON DELETE CASCADE
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
-
-CREATE TABLE IF NOT EXISTS project_crew (
-  id             INT UNSIGNED NOT NULL AUTO_INCREMENT,
-  project_id     INT UNSIGNED NOT NULL,
-  user_id        INT UNSIGNED NULL,
-  external_name  VARCHAR(190) NULL,
-  role_name      VARCHAR(120) NOT NULL,
-  comment        VARCHAR(255) NULL,
-  sort_order     INT          NOT NULL DEFAULT 0,
-  PRIMARY KEY (id),
-  CONSTRAINT fk_pcrew_project FOREIGN KEY (project_id) REFERENCES projects (id) ON DELETE CASCADE,
-  CONSTRAINT fk_pcrew_user    FOREIGN KEY (user_id)    REFERENCES users (id)    ON DELETE SET NULL
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
-
-CREATE TABLE IF NOT EXISTS crew_vacancies (
-  id           INT UNSIGNED NOT NULL AUTO_INCREMENT,
-  project_id   INT UNSIGNED NOT NULL,
-  role_name    VARCHAR(120) NOT NULL,
-  description  TEXT         NULL,
-  slots        INT          NOT NULL DEFAULT 1,
-  deadline     DATETIME     NULL,
-  is_open      TINYINT(1)   NOT NULL DEFAULT 1,
-  sort_order   INT          NOT NULL DEFAULT 0,
-  created_at   DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP,
-  PRIMARY KEY (id),
-  CONSTRAINT fk_vac_project FOREIGN KEY (project_id) REFERENCES projects (id) ON DELETE CASCADE
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
-
-CREATE TABLE IF NOT EXISTS crew_applications (
-  id          INT UNSIGNED NOT NULL AUTO_INCREMENT,
-  vacancy_id  INT UNSIGNED NOT NULL,
-  user_id     INT UNSIGNED NOT NULL,
-  message     TEXT         NULL,
-  status      ENUM('pending','accepted','declined') NOT NULL DEFAULT 'pending',
-  created_at  DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP,
-  PRIMARY KEY (id),
-  UNIQUE KEY uq_app (vacancy_id, user_id),
-  CONSTRAINT fk_app_vacancy FOREIGN KEY (vacancy_id) REFERENCES crew_vacancies (id) ON DELETE CASCADE,
-  CONSTRAINT fk_app_user    FOREIGN KEY (user_id)    REFERENCES users (id)          ON DELETE CASCADE
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 -- ===== Assets module =======================================================
@@ -414,67 +392,6 @@ CREATE TABLE IF NOT EXISTS maintenance_messages (
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 -- ===== People module =======================================================
-
-CREATE TABLE IF NOT EXISTS positions (
-  id          INT UNSIGNED NOT NULL AUTO_INCREMENT,
-  name        VARCHAR(120) NOT NULL,
-  description VARCHAR(255) NULL,
-  color       VARCHAR(7)   NOT NULL DEFAULT '#d6336c',
-  sort_order  INT          NOT NULL DEFAULT 0,
-  PRIMARY KEY (id)
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
-
-CREATE TABLE IF NOT EXISTS user_positions (
-  user_id      INT UNSIGNED NOT NULL,
-  position_id  INT UNSIGNED NOT NULL,
-  PRIMARY KEY (user_id, position_id),
-  CONSTRAINT fk_up_user FOREIGN KEY (user_id)     REFERENCES users (id)     ON DELETE CASCADE,
-  CONSTRAINT fk_up_pos  FOREIGN KEY (position_id) REFERENCES positions (id) ON DELETE CASCADE
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
-
-CREATE TABLE IF NOT EXISTS training_modules (
-  id           INT UNSIGNED NOT NULL AUTO_INCREMENT,
-  name         VARCHAR(190) NOT NULL,
-  description  TEXT         NULL,
-  color        VARCHAR(7)   NOT NULL DEFAULT '#d6336c',
-  icon         VARCHAR(60)  NOT NULL DEFAULT 'school',
-  is_visible   TINYINT(1)   NOT NULL DEFAULT 1,
-  sort_order   INT          NOT NULL DEFAULT 0,
-  created_at   DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP,
-  PRIMARY KEY (id)
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
-
-CREATE TABLE IF NOT EXISTS training_steps (
-  id          INT UNSIGNED NOT NULL AUTO_INCREMENT,
-  module_id   INT UNSIGNED NOT NULL,
-  title       VARCHAR(190) NOT NULL,
-  body        MEDIUMTEXT   NULL,
-  sort_order  INT          NOT NULL DEFAULT 0,
-  PRIMARY KEY (id),
-  CONSTRAINT fk_ts_module FOREIGN KEY (module_id) REFERENCES training_modules (id) ON DELETE CASCADE
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
-
-CREATE TABLE IF NOT EXISTS training_progress (
-  user_id       INT UNSIGNED NOT NULL,
-  step_id       INT UNSIGNED NOT NULL,
-  completed_at  DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP,
-  PRIMARY KEY (user_id, step_id),
-  CONSTRAINT fk_tp_user FOREIGN KEY (user_id) REFERENCES users (id)          ON DELETE CASCADE,
-  CONSTRAINT fk_tp_step FOREIGN KEY (step_id) REFERENCES training_steps (id) ON DELETE CASCADE
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
-
-CREATE TABLE IF NOT EXISTS training_certifications (
-  id            INT UNSIGNED NOT NULL AUTO_INCREMENT,
-  module_id     INT UNSIGNED NOT NULL,
-  user_id       INT UNSIGNED NOT NULL,
-  certified_by  INT UNSIGNED NULL,
-  notes         VARCHAR(255) NULL,
-  created_at    DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP,
-  PRIMARY KEY (id),
-  UNIQUE KEY uq_cert (module_id, user_id),
-  CONSTRAINT fk_tc_module FOREIGN KEY (module_id) REFERENCES training_modules (id) ON DELETE CASCADE,
-  CONSTRAINT fk_tc_user   FOREIGN KEY (user_id)   REFERENCES users (id)            ON DELETE CASCADE
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 CREATE TABLE IF NOT EXISTS cms_pages (
   id                 INT UNSIGNED NOT NULL AUTO_INCREMENT,

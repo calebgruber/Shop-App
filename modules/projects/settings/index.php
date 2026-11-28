@@ -40,7 +40,7 @@ if (is_post()) {
             'is_cancelled'    => bool_in('is_cancelled'),
         ];
     } else {
-        foreach (['uses_assets', 'uses_crew', 'uses_finance', 'uses_files'] as $k) {
+        foreach (['uses_assets', 'uses_finance', 'uses_files'] as $k) {
             $data[$k] = bool_in($k);
         }
     }
@@ -70,7 +70,7 @@ $isStatusTab = $tab === 'statuses';
 $modal = $isStatusTab ? '#statusModal' : '#typeModal';
 $blank = $isStatusTab
     ? ['id' => '', 'name' => '', 'color' => '#066fd1', 'description' => '', 'assets_released' => 0, 'is_cancelled' => 0]
-    : ['id' => '', 'name' => '', 'color' => '#066fd1', 'uses_assets' => 1, 'uses_crew' => 1, 'uses_finance' => 1, 'uses_files' => 1];
+    : ['id' => '', 'name' => '', 'color' => '#066fd1', 'uses_assets' => 1, 'uses_finance' => 1, 'uses_files' => 1];
 
 page([
     'title'    => 'Project settings',
@@ -124,7 +124,7 @@ $flag = fn ($on, string $label, string $ic) => $on
             </table>
         </div>
     <?php else: ?>
-        <div class="card-body border-bottom text-secondary small"><?= icon('info-circle') ?> Types switch project features on or off: tabs for assets, crew, finance and files are hidden on projects whose type doesn't use them.</div>
+        <div class="card-body border-bottom text-secondary small"><?= icon('info-circle') ?> Types switch project features on or off: tabs for assets, finance and files are hidden on projects whose type doesn't use them.</div>
         <div class="table-responsive">
             <table class="table table-vcenter card-table">
                 <thead><tr><th class="w-1"></th><th>Type</th><th>Features</th><th class="text-end">Projects</th><th class="w-1"></th></tr></thead>
@@ -135,7 +135,6 @@ $flag = fn ($on, string $label, string $ic) => $on
                         <td><span class="me-2"><?= status_dot($t['color']) ?></span><strong><?= e($t['name']) ?></strong></td>
                         <td>
                             <?= $flag($t['uses_assets'], 'Assets', 'packages') ?>
-                            <?= $flag($t['uses_crew'], 'Crew', 'users') ?>
                             <?= $flag($t['uses_finance'], 'Finance', 'coin') ?>
                             <?= $flag($t['uses_files'], 'Files', 'paperclip') ?>
                         </td>
@@ -143,7 +142,7 @@ $flag = fn ($on, string $label, string $ic) => $on
                         <td class="text-nowrap">
                             <button type="button" class="btn btn-sm btn-icon" title="Edit" <?= projects_fill_attrs('#typeModal', [
                                 'id' => (int) $t['id'], 'name' => $t['name'], 'color' => $t['color'],
-                                'uses_assets' => (int) $t['uses_assets'], 'uses_crew' => (int) $t['uses_crew'],
+                                'uses_assets' => (int) $t['uses_assets'],
                                 'uses_finance' => (int) $t['uses_finance'], 'uses_files' => (int) $t['uses_files'],
                             ], 'Edit type') ?>><?= icon('edit') ?></button>
                             <?php if (!$t['used']): ?>
@@ -200,7 +199,6 @@ $flag = fn ($on, string $label, string $ic) => $on
                     <label class="form-label">Features</label>
                     <div class="row">
                         <div class="col-6"><?= form_switch('uses_assets', 'Assets', true) ?></div>
-                        <div class="col-6"><?= form_switch('uses_crew', 'Crew & vacancies', true) ?></div>
                         <div class="col-6"><?= form_switch('uses_finance', 'Finance', true) ?></div>
                         <div class="col-6"><?= form_switch('uses_files', 'Files', true) ?></div>
                     </div>

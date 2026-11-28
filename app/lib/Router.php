@@ -11,7 +11,7 @@ defined('APP_ROOT') || exit;
  *   /projects/shows/new       -> modules/projects/shows/new.php
  *   /projects/shows/1         -> modules/projects/shows/view.php     ($id = 1)
  *   /projects/shows/1/edit    -> modules/projects/shows/edit.php     ($id = 1)
- *   /projects/shows/1/crew/4/edit -> modules/projects/shows/crew/edit.php ($ids = [1, 4])
+ *   /projects/shows/1/notes/4/edit -> modules/projects/shows/notes/edit.php ($ids = [1, 4])
  *
  * Numeric segments become ids; every other segment must match [a-z0-9-] and is
  * part of the file path. Files whose name starts with "_" are partials and are

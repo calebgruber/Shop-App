@@ -58,6 +58,7 @@ require APP_ROOT . '/app/lib/View.php';
 require APP_ROOT . '/app/lib/Files.php';
 require APP_ROOT . '/app/lib/Domain.php';
 require APP_ROOT . '/app/lib/Migrate.php';
+require APP_ROOT . '/app/lib/WebAuthn.php';
 
 $configFile = APP_ROOT . '/app/config/config.php';
 $GLOBALS['APP_CONFIG'] = is_file($configFile) ? require $configFile : [];

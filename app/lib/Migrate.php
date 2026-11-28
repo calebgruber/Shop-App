@@ -4,8 +4,8 @@
  *
  * Fresh installs get the full database/schema.sql and are marked as up to date.
  * Existing installs apply database/migrations/NNNN_name.sql files (in number
- * order) automatically on the next request. The highest applied number is
- * stored in the settings table under "system.migration".
+ * order) automatically on the next request. Applied numbers are stored as a
+ * JSON list in the settings table under "system.migrations".
  *
  * Migrations must be safe to re-run (use IF EXISTS / IF NOT EXISTS) because
  * MySQL DDL is not transactional.
@@ -29,27 +29,30 @@ final class Migrate
         return $out;
     }
 
-    public static function latest(): int
+    /** @return int[] numbers of the migrations already applied. */
+    public static function applied(): array
     {
-        $files = self::files();
-        return $files ? (int) array_key_last($files) : 0;
+        $raw = DB::value("SELECT `value` FROM settings WHERE `key` = 'system.migrations'");
+        $list = json_decode((string) $raw, true);
+        return is_array($list) ? array_map('intval', $list) : [];
     }
 
-    public static function current(): int
+    /** @return array<int, string> migrations not yet applied. */
+    public static function pending(): array
     {
-        return (int) DB::value("SELECT `value` FROM settings WHERE `key` = 'system.migration'");
+        return array_diff_key(self::files(), array_flip(self::applied()));
     }
 
-    public static function markCurrent(int $version): void
+    /** Mark every existing migration as applied (fresh installs already have the full schema). */
+    public static function markAllApplied(): void
     {
-        setting_set('system.migration', (string) $version);
+        setting_set('system.migrations', json_encode(array_keys(self::files())));
     }
 
     /** Apply every pending migration. Returns the numbers applied. */
     public static function run(): array
     {
-        $latest = self::latest();
-        if ($latest === 0 || self::current() >= $latest) {
+        if (!self::pending()) {
             return [];
         }
         $pdo = DB::pdo();
@@ -58,15 +61,14 @@ final class Migrate
         }
         $applied = [];
         try {
-            $current = self::current();
-            foreach (self::files() as $num => $file) {
-                if ($num <= $current) {
-                    continue;
-                }
+            foreach (self::pending() as $num => $file) {
                 foreach (DB::splitSql((string) file_get_contents($file)) as $stmt) {
                     $pdo->exec($stmt);
                 }
-                self::markCurrent($num);
+                $done = self::applied();
+                $done[] = $num;
+                sort($done);
+                setting_set('system.migrations', json_encode(array_values(array_unique($done))));
                 $applied[] = $num;
                 error_log('Applied migration ' . basename($file));
             }

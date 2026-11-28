@@ -633,7 +633,7 @@ function pagination(array $p): string
 }
 
 /* ==========================================================================
- * HTML sanitising for rich-text (wiki, training, notes)
+ * HTML sanitising for rich-text (wiki, notes)
  * ======================================================================== */
 
 /**

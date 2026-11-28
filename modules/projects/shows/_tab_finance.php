@@ -74,7 +74,7 @@ $tabFinance = url('projects/shows/' . $pid, ['tab' => 'finance']);
         <input type="hidden" name="tab" value="finance">
         <?= form_selectgroup('type', '', $typeOpts, 'received') ?>
         <div class="row g-2">
-            <div class="col-md-4"><?= form_input('description', 'Description', '', ['required' => true, 'placeholder' => 'e.g. Deposit, Gaffer tape, Crew day rate']) ?></div>
+            <div class="col-md-4"><?= form_input('description', 'Description', '', ['required' => true, 'placeholder' => 'e.g. Deposit, Gaffer tape, Delivery charge']) ?></div>
             <div class="col-md-3"><?= form_input('supplier', 'Supplier / payer', '', ['maxlength' => 190]) ?></div>
             <div class="col-md-1"><?= form_input('quantity', 'Qty', '1', ['type' => 'number', 'min' => '1', 'max' => '100000']) ?></div>
             <div class="col-md-2"><?= form_money('amount', 'Amount (each)', '', ['required' => true, 'min' => null]) ?></div>

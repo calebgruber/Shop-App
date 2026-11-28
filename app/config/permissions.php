@@ -8,12 +8,11 @@ defined('APP_ROOT') || exit;
 
 return [
     'projects' => [
-        'projects.view'     => 'View projects, calendar and vacancies',
+        'projects.view'     => 'View projects and calendar',
         'projects.create'   => 'Create projects',
         'projects.edit'     => 'Edit projects (details, status, notes)',
         'projects.delete'   => 'Delete / archive projects',
         'projects.assets'   => 'Add and remove assets on projects',
-        'projects.crew'     => 'Manage crew and vacancies',
         'projects.finance'  => 'View finance and record payments',
         'projects.settings' => 'Manage project types and statuses',
         'clients.manage'    => 'Create and edit clients',
@@ -35,7 +34,6 @@ return [
     ],
     'people' => [
         'people.view'     => 'View the people directory',
-        'training.manage' => 'Manage training modules, certifications and positions',
         'cms.view'        => 'Read wiki pages',
         'cms.edit'        => 'Create and edit wiki pages',
     ],

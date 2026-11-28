@@ -41,23 +41,11 @@ if (is_post()) {
             audit('user.restore', 'user', $user['id']);
             flash('success', full_name($user) . ' was restored (inactive). Activate them when ready.');
             redirect($here);
-        case 'positions':
-            $valid = array_map('intval', array_column(DB::all('SELECT id FROM positions'), 'id'));
-            $ids = array_values(array_intersect(ids_in('positions'), $valid));
-            DB::transaction(function () use ($user, $ids) {
-                DB::run('DELETE FROM user_positions WHERE user_id = ?', [$user['id']]);
-                foreach ($ids as $pid) {
-                    DB::insert('user_positions', ['user_id' => $user['id'], 'position_id' => $pid]);
-                }
-            });
-            audit('user.positions', 'user', $user['id'], ['positions' => $ids]);
-            flash('success', 'Positions saved.');
-            redirect($here, ['tab' => 'positions']);
     }
     abort(400);
 }
 
-$tab = enum_in('tab', ['profile', 'positions', 'logins', 'audit'], 'profile', 'get');
+$tab = enum_in('tab', ['profile', 'logins', 'audit'], 'profile', 'get');
 $actions = [];
 if ($user['deleted_at']) {
     $actions[] = post_button(url($here), 'Restore', 'restore', 'btn-success', ['action' => 'restore'], 'Restore this user? They will be inactive until you activate them.');
@@ -77,7 +65,6 @@ page([
     'actions' => implode(' ', $actions),
 ]);
 
-$positions = DB::all('SELECT p.* FROM positions p JOIN user_positions up ON up.position_id = p.id WHERE up.user_id = ? ORDER BY p.sort_order, p.name', [$user['id']]);
 $loginCount = (int) DB::value('SELECT COUNT(*) FROM login_attempts WHERE email = ?', [$user['email']]);
 $auditCount = (int) DB::value('SELECT COUNT(*) FROM audit_log WHERE user_id = ?', [$user['id']]);
 $perms = admin_role_perms(['permissions' => $user['role_permissions']]);
@@ -111,7 +98,6 @@ $perms = admin_role_perms(['permissions' => $user['role_permissions']]);
             <div class="card-header">
                 <?= tabs([
                     'profile'   => ['label' => 'Profile', 'url' => url_with(['tab' => 'profile']), 'icon' => 'id'],
-                    'positions' => ['label' => 'Positions', 'url' => url_with(['tab' => 'positions']), 'icon' => 'id-badge-2', 'badge' => count($positions)],
                     'logins'    => ['label' => 'Sign-ins', 'url' => url_with(['tab' => 'logins']), 'icon' => 'login', 'badge' => $loginCount],
                     'audit'     => ['label' => 'Activity', 'url' => url_with(['tab' => 'audit']), 'icon' => 'history', 'badge' => $auditCount],
                 ], $tab) ?>
@@ -137,21 +123,6 @@ $perms = admin_role_perms(['permissions' => $user['role_permissions']]);
                         <p class="text-secondary mb-0">No permissions.</p>
                     <?php else: ?>
                         <div class="d-flex flex-wrap gap-1"><?php foreach ($perms as $perm): ?><span class="badge bg-secondary-lt"><?= e($perm) ?></span><?php endforeach; ?></div>
-                    <?php endif; ?>
-                </div>
-
-            <?php elseif ($tab === 'positions'): ?>
-                <div class="card-body">
-                    <?php $allPositions = options_lookup('positions'); ?>
-                    <?php if (!$allPositions): ?>
-                        <?= empty_state('No positions defined', 'Positions are managed in People › Positions.', 'id-badge-2') ?>
-                    <?php else: ?>
-                        <form method="post">
-                            <?= csrf_field() ?>
-                            <input type="hidden" name="action" value="positions">
-                            <?= form_select('positions', 'Positions held', $allPositions, array_column($positions, 'id'), ['multiple' => true, 'placeholder' => 'Choose positions…', 'hint' => 'Positions describe what someone is qualified to do on a show.']) ?>
-                            <button type="submit" class="btn btn-primary"><?= icon('device-floppy') ?> Save positions</button>
-                        </form>
                     <?php endif; ?>
                 </div>
 

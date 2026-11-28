@@ -83,7 +83,6 @@ function admin_entity_url(?string $type, ?int $id): ?string
         'maintenance_job' => 'maintenance/jobs/%d',
         'job'         => 'maintenance/jobs/%d',
         'cms_page'    => 'people/wiki/%d',
-        'training'    => 'people/training/%d',
         'asset_group' => 'assets/groups/%d',
     ];
     return isset($map[$type]) ? url(sprintf($map[$type], $id)) : null;

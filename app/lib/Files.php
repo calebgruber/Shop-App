@@ -17,7 +17,6 @@ function file_entity_permissions(): array
         'maintenance' => ['maintenance.view', 'maintenance.edit'],
         'client'      => ['projects.view', 'clients.manage'],
         'location'    => ['projects.view', 'locations.manage'],
-        'training'    => ['people.view', 'training.manage'],
         'cms'         => ['cms.view', 'cms.edit'],
     ];
 }

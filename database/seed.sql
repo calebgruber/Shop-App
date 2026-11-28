@@ -3,8 +3,8 @@ SET NAMES utf8mb4;
 
 INSERT INTO roles (name, description, color, permissions, is_system, sort_order) VALUES
  ('Administrator', 'Full access to everything', '#d63939', '["*"]', 1, 1),
- ('Manager', 'Runs projects, assets and maintenance', '#066fd1', '["projects.view","projects.create","projects.edit","projects.delete","projects.assets","projects.crew","projects.finance","projects.settings","clients.manage","locations.manage","assets.view","assets.create","assets.edit","assets.delete","assets.settings","maintenance.view","maintenance.create","maintenance.edit","maintenance.settings","people.view","training.manage","cms.view","cms.edit","reports.view","reports.export"]', 0, 2),
- ('Crew', 'Standard team member', '#2fb344', '["projects.view","assets.view","maintenance.view","maintenance.create","people.view","cms.view"]', 0, 3);
+ ('Manager', 'Runs projects, assets and maintenance', '#066fd1', '["projects.view","projects.create","projects.edit","projects.delete","projects.assets","projects.finance","projects.settings","clients.manage","locations.manage","assets.view","assets.create","assets.edit","assets.delete","assets.settings","maintenance.view","maintenance.create","maintenance.edit","maintenance.settings","people.view","cms.view","cms.edit","reports.view","reports.export"]', 0, 2),
+ ('Staff', 'Standard team member', '#2fb344', '["projects.view","assets.view","maintenance.view","maintenance.create","people.view","cms.view"]', 0, 3);
 
 INSERT INTO project_statuses (name, description, color, assets_released, is_cancelled, sort_order) VALUES
  ('Enquiry',     'Initial enquiry from a client', '#868e96', 1, 0, 1),
@@ -15,11 +15,10 @@ INSERT INTO project_statuses (name, description, color, assets_released, is_canc
  ('Returned',    'Kit back in the warehouse',     '#2fb344', 1, 0, 6),
  ('Cancelled',   'Project cancelled',             '#d63939', 1, 1, 7);
 
-INSERT INTO project_types (name, color, uses_assets, uses_crew, uses_finance, uses_files, sort_order) VALUES
- ('Full Service', '#066fd1', 1, 1, 1, 1, 1),
- ('Dry Hire',     '#2fb344', 1, 0, 1, 1, 2),
- ('Crew Only',    '#f76707', 0, 1, 1, 1, 3),
- ('Internal',     '#868e96', 1, 1, 0, 1, 4);
+INSERT INTO project_types (name, color, uses_assets, uses_finance, uses_files, sort_order) VALUES
+ ('Full Service', '#066fd1', 1, 1, 1, 1),
+ ('Dry Hire',     '#2fb344', 1, 1, 1, 2),
+ ('Internal',     '#868e96', 1, 0, 1, 3);
 
 INSERT INTO assignment_statuses (name, color, sort_order) VALUES
  ('Pending pick',  '#868e96', 1),
@@ -46,12 +45,6 @@ INSERT INTO maintenance_statuses (name, color, is_closed, sort_order) VALUES
  ('In repair',        '#066fd1', 0, 4),
  ('Resolved',         '#2fb344', 1, 5),
  ('Written off',      '#868e96', 1, 6);
-
-INSERT INTO positions (name, description, color, sort_order) VALUES
- ('Head of Lighting', NULL, '#f59f00', 1),
- ('Head of Sound',    NULL, '#066fd1', 2),
- ('Technician',       NULL, '#2fb344', 3),
- ('Volunteer',        NULL, '#868e96', 4);
 
 INSERT INTO settings (`key`, `value`) VALUES
  ('business.name', 'My Rental Co'),

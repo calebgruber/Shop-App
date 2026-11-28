@@ -21,7 +21,6 @@ return [
             ['label' => 'Overview',  'path' => '',          'icon' => 'layout-dashboard'],
             ['label' => 'Shows',     'path' => 'shows',     'icon' => 'confetti'],
             ['label' => 'Calendar',  'path' => 'calendar',  'icon' => 'calendar'],
-            ['label' => 'Vacancies', 'path' => 'vacancies', 'icon' => 'user-search'],
             ['label' => 'Clients',   'path' => 'clients',   'icon' => 'building-store'],
             ['label' => 'Locations', 'path' => 'locations', 'icon' => 'map-pin'],
             ['label' => 'Settings',  'path' => 'settings',  'icon' => 'adjustments', 'permission' => 'projects.settings'],
@@ -59,9 +58,7 @@ return [
         'permission' => 'people.view',
         'menu'       => [
             ['label' => 'Directory', 'path' => 'directory', 'icon' => 'address-book'],
-            ['label' => 'Training',  'path' => 'training',  'icon' => 'school'],
             ['label' => 'Wiki',      'path' => 'wiki',      'icon' => 'book', 'permission' => 'cms.view'],
-            ['label' => 'Positions', 'path' => 'positions', 'icon' => 'id-badge-2', 'permission' => 'training.manage'],
         ],
     ],
     'reports' => [
