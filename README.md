@@ -12,7 +12,7 @@ own sub-menu, and pages inside a module use tabs.
 
 | Module | Colour | What's inside |
 | --- | --- | --- |
-| **Projects** | Blue | Shows, autosaved shop order drafts, manually created initial orders/revisions, finance, calendar, clients and locations |
+| **Projects** | Blue | Shows, autosaved shop order drafts, manually created initial orders/revisions, finance, calendar, production contacts and locations |
 | **Assets** | Green | Products/models, serial/bulk/untracked stock, packages, components, hierarchical categories, barcodes and availability |
 | **Maintenance** | Orange | Maintenance jobs with message threads, asset flagging and blocking, priorities, statuses |
 | **Operations** | Pink | Show-first prep, pick, dispatch, return and QC scanning, counters and operation receipts |
@@ -36,6 +36,9 @@ own sub-menu, and pages inside a module use tabs.
 * **Responsive navigation**: compact module navigation with a search icon that expands the search/scan field and
   hides the modules. **⌘K / Ctrl+K** or **/** opens it; Escape or the close button restores the modules.
   Administration remains a permission-checked gear at the top right.
+* **Number pickers**: Tabler-styled minus/plus controls preserve field limits and decimal steps, including dynamically
+  rendered order rows; keyboard entry remains available. Order drafts, operation counters and document previews
+  update live without replacing unsaved edits.
 * **Passkey sign-in**: users type their username or email first. Sign-in options appear automatically after a brief
   pause; no Continue button is needed. If that account has a passkey, the form animates
   to a *Sign in with passkey* button; otherwise it slides open the password box. Passkeys are added, renamed and
@@ -57,6 +60,9 @@ own sub-menu, and pages inside a module use tabs.
    but do not automatically create revisions. Create the initial order explicitly before creating any revision;
    each revision is a separate manual action and preserves an immutable snapshot.
    Package and accessory controls expand product quantities.
+   Shows use a free-text **Production Electrician** instead of a client selector; rename this field in
+   **Admin › Settings › Business** to match your company. Existing show client names are migrated into this field.
+   The location field has a create button that opens a modal and selects the new location without leaving the form.
 5. Open **Operations** and scan or select the show **before** choosing prep, pick, dispatch, return or QC, then scan
    stock using a keyboard-wedge scanner or enter its tag/serial/barcode manually. Fullscreen mode provides large
    counters and distinct success/warning/error sounds. Every operation creates a logged receipt; safe retries do not
@@ -67,6 +73,7 @@ own sub-menu, and pages inside a module use tabs.
    column widths, cell padding, row height, alternating backgrounds and header/category colours.
    Starter templates cover pull sheets, shop orders, operation receipts, invoices and rental receipts.
    Customer-facing quantities combine required and spare, grouped by category with unit prices and totals.
+7. **Projects › Calendar** supports fullscreen viewing and refreshes events while the page is visible.
 
 ## Security
 * All SQL goes through PDO prepared statements, with native prepares and no emulation.
@@ -125,6 +132,19 @@ the pending schema changes. Failed migrations can be retried from System; detail
 Updates include crew removal, passkeys, product tracking, show order history, manual snapshots and dispatch/QC counters.
 Existing order history is retained, with its first snapshot treated as the initial order. Reprint show labels for
 the PDF417 format; their lookup values stay unchanged.
+
+### Development-site markings
+Only someone with server/terminal filesystem access can toggle development mode:
+
+```bash
+php bin/development.php on
+php bin/development.php status
+php bin/development.php off
+```
+
+When enabled, every application page—including login, installer and errors—shows a yellow/black caution banner
+and a thin matching viewport border. This is a visual warning, not an authentication bypass or a public debugging
+switch. No web PIN or settings endpoint can enable it; the local flag is not committed. Exports remain clean.
 
 ### Tabler assets (local or CDN)
 By default Tabler, its libraries and Tabler Icons load from the jsDelivr CDN. To self-host them, copy:

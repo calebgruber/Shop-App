@@ -30,10 +30,9 @@ if (isset($mods['operations'])) {
 }
 
 $upcoming = isset($mods['projects']) ? DB::all(
-    'SELECT p.id, p.name, p.start_at, p.end_at, s.name AS status, s.color AS status_color, c.name AS client
+    'SELECT p.id, p.name, p.start_at, p.end_at, s.name AS status, s.color AS status_color, p.contact_name
        FROM projects p
        LEFT JOIN project_statuses s ON s.id = p.status_id
-       LEFT JOIN clients c ON c.id = p.client_id
       WHERE p.deleted_at IS NULL AND p.archived = 0 AND COALESCE(s.is_cancelled, 0) = 0
         AND (p.end_at IS NULL OR p.end_at >= :n)
       ORDER BY p.start_at IS NULL, p.start_at LIMIT 8',
@@ -87,7 +86,7 @@ $wiki = can('cms.view') ? DB::all('SELECT id, title, icon, body FROM cms_pages W
                                     <div class="col-auto"><?= status_dot($p['status_color'] ?? '#868e96', true) ?></div>
                                     <div class="col text-truncate">
                                         <div class="fw-bold text-truncate"><?= e($p['name']) ?></div>
-                                        <div class="text-secondary small"><?= e($p['client'] ?? 'No client') ?> · <?= e(fmt_date($p['start_at'])) ?> → <?= e(fmt_date($p['end_at'])) ?></div>
+                                        <div class="text-secondary small"><?= e($p['contact_name'] ?: 'No '.ProductionContact::label()) ?> · <?= e(fmt_date($p['start_at'])) ?> → <?= e(fmt_date($p['end_at'])) ?></div>
                                     </div>
                                     <div class="col-auto"><?= badge($p['status'] ?? 'No status', $p['status_color'] ?? null) ?></div>
                                 </div>

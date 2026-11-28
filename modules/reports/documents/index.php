@@ -39,8 +39,8 @@ if (is_post()) {
 }
 $projects = DB::all('SELECT id,name FROM projects WHERE deleted_at IS NULL AND archived=0 ORDER BY name LIMIT 500');
 $custom = DB::all('SELECT id,name,kind FROM document_templates ORDER BY name');
-$revisions = $projectId ? DB::all('SELECT id,revision_number,created_at FROM project_order_revisions WHERE project_id=? ORDER BY revision_number DESC', [$projectId]) : [];
 $operationKind = document_operation_kind($template['kind']);
+$revisions = $projectId && !$operationKind ? DB::all('SELECT id,revision_number,created_at FROM project_order_revisions WHERE project_id=? ORDER BY revision_number DESC', [$projectId]) : [];
 $operations = $projectId && $operationKind ? DB::all('SELECT id,created_at,quantity FROM project_asset_operations WHERE project_id=? AND operation=? ORDER BY id DESC LIMIT 500', [$projectId, $operationKind]) : [];
 page(['title' => 'Documents', 'pretitle' => 'Reports', 'actions' => btn('Templates', url('reports/templates'), 'template'), 'menu' => 'documents']);
 ?>

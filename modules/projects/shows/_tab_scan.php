@@ -27,6 +27,7 @@ $canExportReceipts = can('reports.view') && can('reports.export');
     </form>
     <?php else: ?><div class="alert alert-info">Scanning requires operations management permission.</div><?php endif; ?>
     <div class="alert alert-info mt-3" id="scanStatus" role="status" aria-live="assertive">Ready. Choose an operation, then scan.</div>
+    <p id="scanLiveStatus" class="text-secondary small" role="status">Counters and receipts refresh every five seconds while this page is visible.</p>
     <button type="button" class="btn btn-sm mb-3" id="scanFocus">Focus scan box</button>
     <button type="button" class="btn btn-sm mb-3" id="scanRetry" hidden>Retry same operation safely</button>
     <div class="table-responsive"><table class="table table-sm"><thead><tr><th>Item</th><th>Product</th><th>Allocated</th><th>Prepared</th><th>Picked</th><th>Dispatched</th><th>Returned</th><th>QC passed</th></tr></thead><tbody id="scanAllocationRows"><?php foreach($scanLines as $line): ?><tr data-asset="<?= (int)$line['asset_id'] ?>"><td><?= e($line['tag']) ?></td><td><?= e($line['name']) ?></td><?php foreach(['quantity','prepared_quantity','picked_quantity','dispatched_quantity','returned_quantity','qc_quantity'] as $field): ?><td data-counter="<?= e($field) ?>"><?= (int)$line[$field] ?></td><?php endforeach; ?></tr><?php endforeach; ?></tbody></table></div>
@@ -40,7 +41,9 @@ $canExportReceipts = can('reports.view') && can('reports.export');
 <script nonce="<?= e(csp_nonce()) ?>">
 (() => {
     const panel = document.getElementById('showScanPanel'), form = document.getElementById('showScanForm'), box = document.getElementById('scanBarcode'), status = document.getElementById('scanStatus'), retry = document.getElementById('scanRetry');
-    let audio, pending = null, busy = false;
+    let audio, pending = null, busy = false, polling = false;
+    const receiptIds = new Set(<?= json_encode(array_map('intval',array_column($operations,'id'))) ?>);
+    let lastOperation = Math.max(0,...receiptIds);
     const focus = () => { if(box) { box.focus(); box.select(); } };
     function unlockAudio() {
         if(!document.getElementById('scanAudio').checked) return;
@@ -62,11 +65,16 @@ $canExportReceipts = can('reports.view') && can('reports.export');
     function feedback(level,message) { status.className = 'alert mt-3 alert-' + ({success:'success',warning:'warning',error:'danger'}[level] || 'info'); status.textContent = message; tone(level); }
     function receipt(result) {
         if(!result.receipt) return;
+        if(receiptIds.has(result.operation_id)) return;
+        receiptIds.add(result.operation_id);
         const r = result.receipt, list = document.getElementById('scanReceipts'), li = document.createElement('li'), details = document.createElement('details'), summary = document.createElement('summary'), pre = document.createElement('pre');
         li.className = 'list-group-item'; summary.textContent = '#' + (result.operation_id || 'retry') + ' · ' + r.at + ' · ' + r.operation + ' · ' + r.tag + ' × ' + r.quantity; pre.textContent = JSON.stringify(r,null,2); details.append(summary,pre); li.append(details); list.prepend(li);
         <?php if($canExportReceipts): ?>
         if(result.operation_id) { const link=document.createElement('a'); link.className='btn btn-sm mt-2'; link.textContent='Export receipt'; const base=<?= json_encode(url('reports/documents'),JSON_HEX_TAG) ?>; link.href=base+(base.includes('?')?'&':'?')+new URLSearchParams({project_id:String(r.project_id),operation_id:String(result.operation_id),template:'builtin:'+r.operation+'-receipt'}); li.append(link); }
         <?php endif; ?>
+        updateAllocation(r);
+    }
+    function updateAllocation(r) {
         const rows = document.getElementById('scanAllocationRows'); let row = rows.querySelector('[data-asset="' + r.asset_id + '"]');
         if(!row) {
             row = document.createElement('tr'); row.dataset.asset = r.asset_id;
@@ -75,6 +83,25 @@ $canExportReceipts = can('reports.view') && can('reports.export');
         }
         Object.entries(r.state).forEach(([key,value]) => { row.querySelector('[data-counter="' + key + '"]').textContent=String(value); });
     }
+    async function poll() {
+        if(document.hidden || busy || pending || polling) return;
+        polling = true;
+        try {
+            const endpoint = <?= json_encode($endpoint,JSON_HEX_TAG) ?>;
+            const response = await fetch(endpoint+(endpoint.includes('?')?'&':'?')+new URLSearchParams({operations_api:'live',after_id:String(lastOperation)}),{headers:{Accept:'application/json'},cache:'no-store'});
+            if(!response.ok) { document.getElementById('scanLiveStatus').textContent='Live updates unavailable; last known counters are shown.'; return; }
+            const result = await response.json();
+            if(busy || pending) return;
+            result.receipts.forEach(receipt); result.allocations.forEach(updateAllocation);
+            lastOperation = Math.max(lastOperation,...result.receipts.map(r=>r.operation_id));
+            const current = new Set(result.allocations.map(r=>String(r.asset_id)));
+            document.querySelectorAll('#scanAllocationRows tr').forEach(row=>{ if(!current.has(row.dataset.asset)) row.remove(); });
+            document.getElementById('scanLiveStatus').textContent='Live counters updated '+new Date().toLocaleTimeString();
+        } catch(error) { document.getElementById('scanLiveStatus').textContent='Connection interrupted; last known counters are shown.'; }
+        finally { polling = false; }
+    }
+    setInterval(poll,5000);
+    document.addEventListener('visibilitychange',()=>{ if(!document.hidden) poll(); });
     async function send() {
         if(busy || !pending) return; busy = true; retry.hidden = true; document.getElementById('scanSubmit').disabled = true; status.textContent = 'Recording…';
         try {

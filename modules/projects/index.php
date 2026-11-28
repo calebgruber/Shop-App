@@ -38,9 +38,9 @@ if ($finance) {
 }
 
 $upcoming = DB::all(
-    "SELECT p.id, p.name, p.start_at, p.end_at, s.name AS status_name, s.color AS status_color, c.name AS client_name,
+    "SELECT p.id, p.name, p.start_at, p.end_at, s.name AS status_name, s.color AS status_color, p.contact_name AS client_name,
             l.name AS location_name, u.id AS uid, u.first_name, u.last_name, u.color
-       $from LEFT JOIN clients c ON c.id = p.client_id LEFT JOIN locations l ON l.id = p.location_id
+       $from LEFT JOIN locations l ON l.id = p.location_id
        LEFT JOIN users u ON u.id = p.manager_id
       WHERE $live AND COALESCE(p.end_at, p.start_at) >= ?
    ORDER BY p.start_at IS NULL, p.start_at LIMIT 8",
@@ -160,7 +160,6 @@ $user = fn (array $r) => $r['uid'] ? ['id' => $r['uid'], 'first_name' => $r['fir
             <div class="list-group list-group-flush">
                 <a class="list-group-item list-group-item-action" href="<?= e(url('projects/shows')) ?>"><?= icon('list', 'me-2') ?>All projects</a>
                 <a class="list-group-item list-group-item-action" href="<?= e(url('projects/calendar')) ?>"><?= icon('calendar', 'me-2') ?>Calendar</a>
-                <a class="list-group-item list-group-item-action" href="<?= e(url('projects/clients')) ?>"><?= icon('building', 'me-2') ?>Clients</a>
                 <a class="list-group-item list-group-item-action" href="<?= e(url('projects/locations')) ?>"><?= icon('map-pin', 'me-2') ?>Locations</a>
                 <?php if (can('projects.settings')): ?><a class="list-group-item list-group-item-action" href="<?= e(url('projects/settings')) ?>"><?= icon('settings', 'me-2') ?>Settings</a><?php endif; ?>
             </div>

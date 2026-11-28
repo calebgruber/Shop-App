@@ -6,6 +6,7 @@
  * The real front controller is app/front.php.
  */
 define('APP_ROOT', __DIR__);
+require_once APP_ROOT . '/app/lib/Development.php';
 
 $rmsProblems = array();
 if (PHP_VERSION_ID < 80100) {
@@ -28,8 +29,9 @@ if ($rmsProblems) {
         header('X-Content-Type-Options: nosniff');
     }
     echo '<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">'
-        . '<title>Server requirements not met</title></head>'
-        . '<body style="font-family:system-ui,sans-serif;max-width:46rem;margin:3rem auto;padding:0 1rem;color:#1d273b">'
+        . '<title>Server requirements not met</title>' . Development::fallbackStyles() . '</head>'
+        . '<body class="' . Development::bodyClass() . '" style="font-family:system-ui,sans-serif;max-width:46rem;margin:3rem auto;padding:0 1rem;color:#1d273b">'
+        . Development::banner()
         . '<h1 style="font-size:1.4rem">This server is not ready to run the app yet</h1>'
         . '<p>Please fix the following, then reload this page:</p><ul>';
     foreach ($rmsProblems as $rmsProblem) {

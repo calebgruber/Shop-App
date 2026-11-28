@@ -285,7 +285,8 @@ function projects_order_snapshot(array $project): array
         $line['components'] = $components[$line['asset_type_id']] ?? [];
         $line['linked_accessories'] = $linked[$line['asset_type_id']] ?? [];
     }
-    return ['project' => array_intersect_key($project, array_flip(['id','name','start_at','end_at','client_name','location_name'])), 'lines' => $lines];
+    $snapshotProject = array_intersect_key($project, array_flip(['id','name','start_at','end_at','contact_name','client_name','location_name']));
+    return ['project'=>$snapshotProject, 'lines' => $lines];
 }
 
 function projects_order_public_snapshot(array $snapshot): array
@@ -440,6 +441,7 @@ function projects_order_scan(array $project): array
         }
         $cost = $orderLine['rental_price'] ?? hire_price((float)$asset['eff_day_rate'],(float)$asset['eff_week_rate'],hire_days($project['start_at'],$project['end_at']),$line['custom_price'] ?? null,(float)($line['discount_pct'] ?? 0));
         $receipt = ['project_id'=>$pid,'show_name'=>$project['name'],'asset_id'=>(int)$asset['id'],'asset_type_id'=>(int)$asset['asset_type_id'],'tag'=>$asset['tag'],'product'=>$asset['name'],'category_name'=>projects_order_categories()[$asset['category_id']] ?? null,'unit_cost'=>$cost,'operation'=>$operation,'quantity'=>$quantity,'state'=>$state,'actor_id'=>auth_id(),'at'=>date('c')];
+        $receipt['contact_name'] = $project['contact_name'] ?? $project['client_name'] ?? null;
         $receipt['components'] = projects_order_components()[$asset['asset_type_id']] ?? [];
         $receipt['linked_accessories'] = array_values(array_filter(projects_order_linked_accessories()[$asset['asset_type_id']] ?? [],fn($link)=>(int)$link['source_asset_id']===(int)$asset['id']));
         $id = DB::insert('project_asset_operations', ['project_id'=>$pid,'asset_id'=>$asset['id'],'operation'=>$operation,'quantity'=>$quantity,'request_key'=>$key,'receipt_json'=>json_encode($receipt, JSON_THROW_ON_ERROR),'created_by'=>auth_id()]);

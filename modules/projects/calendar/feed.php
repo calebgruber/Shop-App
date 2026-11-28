@@ -45,11 +45,10 @@ if (query('archived') !== '1') {
 
 $rows = DB::all(
     'SELECT p.id, p.name, p.start_at, p.end_at, s.name AS status_name, s.color AS status_color, t.name AS type_name,
-            c.name AS client_name, l.name AS location_name
+            p.contact_name AS client_name, l.name AS location_name
        FROM projects p
   LEFT JOIN project_statuses s ON s.id = p.status_id
   LEFT JOIN project_types t ON t.id = p.type_id
-  LEFT JOIN clients c ON c.id = p.client_id
   LEFT JOIN locations l ON l.id = p.location_id
       WHERE ' . implode(' AND ', $where) . '
    ORDER BY p.start_at LIMIT 1000',

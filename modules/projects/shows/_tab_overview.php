@@ -39,7 +39,7 @@ $fin = $showFinance ? project_finance($project) : null;
             <div class="datagrid mb-4">
                 <div class="datagrid-item"><div class="datagrid-title">Type</div><div class="datagrid-content"><?= $project['type_name'] ? badge($project['type_name'], $project['type_color']) : '—' ?></div></div>
                 <div class="datagrid-item"><div class="datagrid-title">Status</div><div class="datagrid-content"><?= projects_status_badge($project['status_name'], $project['status_color']) ?></div></div>
-                <div class="datagrid-item"><div class="datagrid-title">Client</div><div class="datagrid-content"><?= $project['client_id'] ? '<a href="' . e(url('projects/clients/' . $project['client_id'])) . '">' . e($project['client_name']) . '</a>' : '—' ?></div></div>
+                <div class="datagrid-item"><div class="datagrid-title"><?= e(ProductionContact::label()) ?></div><div class="datagrid-content"><?= e($project['contact_name'] !== null && $project['contact_name'] !== '' ? $project['contact_name'] : '—') ?></div></div>
                 <div class="datagrid-item"><div class="datagrid-title">Location</div><div class="datagrid-content"><?= $project['location_id'] ? '<a href="' . e(url('projects/locations/' . $project['location_id'])) . '">' . e($project['location_name']) . '</a>' : '—' ?></div></div>
                 <div class="datagrid-item"><div class="datagrid-title">Starts</div><div class="datagrid-content"><?= e(fmt_date($project['start_at'], true)) ?></div></div>
                 <div class="datagrid-item"><div class="datagrid-title">Ends</div><div class="datagrid-content"><?= e(fmt_date($project['end_at'], true)) ?></div></div>

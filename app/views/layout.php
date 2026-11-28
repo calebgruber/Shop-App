@@ -45,7 +45,8 @@ $navStyle = (string) setting('appearance.navbar', 'light');
     <?php endif; ?>
     <link rel="stylesheet" href="<?= e(asset('css/app.css')) ?>">
 </head>
-<body class="<?= $currentModule ? 'module-' . e($currentModule) : 'module-home' ?>">
+<body class="<?= $currentModule ? 'module-' . e($currentModule) : 'module-home' ?><?= Development::bodyClass() ?>">
+<?= Development::banner() ?>
 
 <!-- Page loader: shown until everything has loaded, and again while navigating -->
 <div class="app-loader" id="app-loader" role="status" aria-live="polite">

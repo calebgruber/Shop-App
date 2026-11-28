@@ -43,7 +43,7 @@ $packages = projects_order_packages();
     const packages = <?= json_encode($packages, JSON_HEX_TAG|JSON_HEX_AMP|JSON_HEX_APOS|JSON_HEX_QUOT) ?>;
     const canEdit = <?= $canOrder ? 'true' : 'false' ?>, canPrice = <?= $canPrice ? 'true' : 'false' ?>;
     const endpoint = <?= json_encode(url('projects/shows/'.$pid), JSON_HEX_TAG) ?>, csrf = <?= json_encode(csrf_token()) ?>;
-    let created = <?= $orderHeader['created_at'] ? 'true' : 'false' ?>, version = <?= (int)$orderHeader['version'] ?>, draft = initial.lines, latest = structuredClone(draft), timer, dirty = false, busy = false, conflict = false, generation = 0, historical = false, revisionLoading = false, revisionRequest = 0, displayedRevision = '';
+    let displayedProject = initial.project, displayedNumber = null, created = <?= $orderHeader['created_at'] ? 'true' : 'false' ?>, version = <?= (int)$orderHeader['version'] ?>, draft = initial.lines, latest = structuredClone(draft), timer, dirty = false, busy = false, conflict = false, generation = 0, historical = false, revisionLoading = false, revisionRequest = 0, displayedRevision = '';
     const status = document.getElementById('orderSaveStatus'), body = document.querySelector('#productOrder tbody'), revision = document.getElementById('orderRevision');
     const msg = (text, error = false) => { status.textContent = text; status.className = error ? 'text-danger' : 'text-secondary'; };
     function selectRevision(value) {
@@ -186,6 +186,7 @@ $packages = projects_order_packages();
             if(request !== revisionRequest || revision.value !== requestedRevision) return;
             if(!res.ok) throw new Error(data.error);
             historical = Boolean(requestedRevision); displayedRevision = requestedRevision; draft = data.lines;
+            displayedProject = data.project; displayedNumber = data.revision_number ?? null;
             if(!historical) { version = data.version; latest = structuredClone(draft); conflict = false; }
             render(draft); document.getElementById('orderSnapshot')?.toggleAttribute('disabled',historical); msg(historical ? 'Earlier revision · Read-only' : 'Tracking current draft');
         } catch(error) {
@@ -194,9 +195,27 @@ $packages = projects_order_packages();
         } finally { if(request === revisionRequest) revisionLoading=false; }
     });
     document.getElementById('orderExport').addEventListener('click',() => {
-        const blob = new Blob([JSON.stringify({project:initial.project,version,lines:collect()},null,2)],{type:'application/json'}), a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = 'show-order-<?= $pid ?>.json'; a.click(); URL.revokeObjectURL(a.href);
+        const blob = new Blob([JSON.stringify({project:displayedProject,draft_version:historical ? null : version,revision_id:displayedRevision || null,revision_number:displayedNumber,lines:historical ? draft : collect()},null,2)],{type:'application/json'}), a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = 'show-order-<?= $pid ?>.json'; a.click(); URL.revokeObjectURL(a.href);
     });
     window.addEventListener('beforeunload',event => { if(dirty || busy) { event.preventDefault(); event.returnValue = ''; } });
+    let checkingVersion = false;
+    async function checkRemoteVersion() {
+        if(document.hidden || busy || historical || revisionLoading || conflict || checkingVersion) return;
+        checkingVersion = true;
+        try {
+            const response = await fetch(endpoint+(endpoint.includes('?')?'&':'?')+'order_api=version',{headers:{Accept:'application/json'},cache:'no-store'});
+            if(!response.ok) return;
+            const remote = await response.json();
+            if(busy || historical || revisionLoading) return;
+            if(remote.version !== version) {
+                conflict = true; clearTimeout(timer);
+                msg('Another editor changed the draft. '+(dirty ? 'Your local edits are retained; download them before reloading.' : 'Reload latest to see the new draft.'),true);
+            }
+        } catch(error) { /* Saving still performs the authoritative concurrency check. */ }
+        finally { checkingVersion = false; }
+    }
+    setInterval(checkRemoteVersion,5000);
+    document.addEventListener('visibilitychange',()=>{ if(!document.hidden) checkRemoteVersion(); });
     render(draft);
 })();
 </script>

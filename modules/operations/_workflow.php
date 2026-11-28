@@ -17,6 +17,28 @@ $project = $pid ? projects_load($pid) : null;
 if ($pid && !$project) {
     $selectionError = 'Show not found or deleted. Select another show.';
 }
+if (query('operations_api') === 'live') {
+    if (!$project) {
+        json_response(['error'=>'Select a valid show first.'],422);
+    }
+    $allocations = [];
+    foreach (DB::all('SELECT pa.*,a.tag,t.name FROM project_assets pa JOIN assets a ON a.id=pa.asset_id JOIN asset_types t ON t.id=a.asset_type_id WHERE pa.project_id=? ORDER BY t.name,a.tag',[$pid]) as $line) {
+        $state = [];
+        foreach (['quantity','prepared_quantity','picked_quantity','dispatched_quantity','returned_quantity','qc_quantity'] as $field) {
+            $state[$field] = (int)$line[$field];
+        }
+        $allocations[] = ['asset_id'=>(int)$line['asset_id'],'tag'=>$line['tag'],'product'=>$line['name'],'state'=>$state];
+    }
+    $receipts = [];
+    foreach (DB::all('SELECT id,receipt_json FROM project_asset_operations WHERE project_id=? AND id>? ORDER BY id LIMIT 50',[$pid,id_in('after_id','get') ?? 0]) as $operation) {
+        $receipt = json_decode($operation['receipt_json'],true);
+        if (!can('projects.finance')) {
+            unset($receipt['unit_cost']);
+        }
+        $receipts[] = ['operation_id'=>(int)$operation['id'],'receipt'=>$receipt];
+    }
+    json_response(['allocations'=>$allocations,'receipts'=>$receipts,'version'=>(int)projects_order_header($pid)['version']]);
+}
 if (is_post()) {
     if (!$project || input('action') !== 'order_scan') {
         json_response(['error'=>'Select a valid show before recording an operation.'],422);

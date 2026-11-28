@@ -8,6 +8,7 @@ if (!defined('APP_ROOT')) {
     define('APP_ROOT', dirname(__DIR__));
 }
 const APP_VERSION = '0.1.0';
+require_once APP_ROOT . '/app/lib/Development.php';
 
 // Log (never display) errors from the very first line, so boot failures end up
 // in storage/logs/php-error.log (or the host's error_log) instead of a blank 500.
@@ -36,8 +37,10 @@ if (PHP_SAPI !== 'cli') {
             header('Cache-Control: no-store');
         }
         $log = (string) ini_get('error_log');
-        echo '<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Something went wrong</title></head>'
-            . '<body style="font-family:system-ui,sans-serif;max-width:46rem;margin:3rem auto;padding:0 1rem;color:#1d273b">'
+        echo '<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Something went wrong</title>'
+            . Development::fallbackStyles() . '</head>'
+            . '<body class="' . Development::bodyClass() . '" style="font-family:system-ui,sans-serif;max-width:46rem;margin:3rem auto;padding:0 1rem;color:#1d273b">'
+            . Development::banner()
             . '<h1 style="font-size:1.4rem">Something went wrong</h1>'
             . '<p>The application hit a fatal error and could not finish loading. It has been written to the PHP error log'
             . ($details && $log !== '' ? ' (<code>' . htmlspecialchars($log, ENT_QUOTES, 'UTF-8') . '</code>)' : '') . '.</p>';
@@ -51,6 +54,7 @@ if (PHP_SAPI !== 'cli') {
 
 require APP_ROOT . '/app/lib/DB.php';
 require APP_ROOT . '/app/lib/helpers.php';
+require APP_ROOT . '/app/lib/ProductionContact.php';
 require APP_ROOT . '/app/lib/Auth.php';
 require APP_ROOT . '/app/lib/Modules.php';
 require APP_ROOT . '/app/lib/Router.php';
@@ -81,7 +85,10 @@ if (is_file($configFile) && !empty($GLOBALS['APP_CONFIG']['db'])) {
         error_log('DB connection failed: ' . $e->getMessage());
         if (PHP_SAPI !== 'cli') {
             http_response_code(503);
-            echo '<!doctype html><title>Unavailable</title><p style="font-family:sans-serif;padding:2rem">The database is unavailable. Please try again shortly.</p>';
+            echo '<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Unavailable</title>'
+                . Development::fallbackStyles() . '</head><body class="' . Development::bodyClass() . '">'
+                . Development::banner()
+                . '<p style="font-family:sans-serif;padding:2rem">The database is unavailable. Please try again shortly.</p></body></html>';
             exit;
         }
         throw $e;

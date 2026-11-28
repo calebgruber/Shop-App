@@ -1,12 +1,12 @@
 <?php
 /**
  * Global search + barcode lookup. ?q=...  Add ?format=json for Tom Select
- * remote lookups (?type=assets|projects|clients|users).
+ * remote lookups (?type=assets|projects|users).
  */
 defined('APP_ROOT') || exit;
 
 $q = str_in('q', 190, 'get');
-$type = enum_in('type', ['all', 'assets', 'projects', 'clients', 'users', 'jobs'], 'all', 'get');
+$type = enum_in('type', ['all', 'assets', 'projects', 'users', 'jobs'], 'all', 'get');
 $like = DB::like($q);
 $results = [];
 
@@ -42,17 +42,12 @@ if ($q !== '') {
     }
     if (($type === 'all' || $type === 'projects') && can('projects.view')) {
         foreach (DB::all(
-            'SELECT p.id, p.name, p.start_at, s.color FROM projects p LEFT JOIN project_statuses s ON s.id = p.status_id
+            'SELECT p.id, p.name, p.start_at, p.contact_name, s.color FROM projects p LEFT JOIN project_statuses s ON s.id = p.status_id
               LEFT JOIN project_orders o ON o.project_id=p.id
-              WHERE p.deleted_at IS NULL AND (p.name LIKE :q1 OR o.barcode LIKE :q2) ORDER BY p.start_at DESC LIMIT 25',
-            ['q1' => $like, 'q2' => $like]
+              WHERE p.deleted_at IS NULL AND (p.name LIKE :q1 OR o.barcode LIKE :q2 OR p.contact_name LIKE :q3) ORDER BY p.start_at DESC LIMIT 25',
+            ['q1' => $like, 'q2' => $like, 'q3'=>$like]
         ) as $r) {
-            $results['projects'][] = ['value' => (int) $r['id'], 'text' => $r['name'], 'sub' => fmt_date($r['start_at']), 'color' => $r['color'], 'icon' => 'calendar-event', 'url' => url('projects/shows/' . (int) $r['id'])];
-        }
-    }
-    if (($type === 'all' || $type === 'clients') && can('projects.view')) {
-        foreach (DB::all('SELECT id, name, email FROM clients WHERE name LIKE :q1 OR email LIKE :q2 ORDER BY name LIMIT 25', ['q1' => $like, 'q2' => $like]) as $r) {
-            $results['clients'][] = ['value' => (int) $r['id'], 'text' => $r['name'], 'sub' => (string) $r['email'], 'icon' => 'building', 'url' => url('projects/clients/' . (int) $r['id'])];
+            $results['projects'][] = ['value' => (int) $r['id'], 'text' => $r['name'], 'sub' => fmt_date($r['start_at']).($r['contact_name'] ? ' · '.$r['contact_name'] : ''), 'color' => $r['color'], 'icon' => 'calendar-event', 'url' => url('projects/shows/' . (int) $r['id'])];
         }
     }
     if ($type === 'users' && (can('admin.users') || can('people.view'))) {
@@ -77,13 +72,13 @@ if (query('format') === 'json') {
 }
 
 page(['title' => 'Search', 'pretitle' => $q !== '' ? 'Results for “' . $q . '”' : 'Find anything']);
-$labels = ['assets' => ['Assets', 'packages'], 'projects' => ['Projects', 'calendar-event'], 'clients' => ['Clients', 'building'], 'users' => ['People', 'users'], 'jobs' => ['Maintenance', 'tool']];
+$labels = ['assets' => ['Assets', 'packages'], 'projects' => ['Shows', 'calendar-event'], 'users' => ['Users', 'users'], 'jobs' => ['Maintenance', 'tool']];
 ?>
 <form method="get" action="<?= e(url('search')) ?>" class="card mb-3">
     <div class="card-body">
         <div class="input-group input-group-flat">
             <span class="input-group-text"><?= icon('search') ?></span>
-            <input type="search" name="q" class="form-control" value="<?= e($q) ?>" placeholder="Search shows, assets, clients… or scan a show barcode" autofocus>
+            <input type="search" name="q" class="form-control" value="<?= e($q) ?>" placeholder="<?= e('Search shows, assets, '.ProductionContact::label().'… or scan a show barcode') ?>" autofocus>
             <button class="btn btn-primary" type="submit">Search</button>
         </div>
     </div>

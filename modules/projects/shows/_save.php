@@ -7,7 +7,7 @@ function projects_form_data(int $projectId = 0): array
 {
     $data = [
         'name'           => str_in('name', 190),
-        'client_id'      => id_in('client_id'),
+        'contact_name'   => str_in('contact_name', 190),
         'location_id'    => id_in('location_id'),
         'manager_id'     => id_in('manager_id'),
         'type_id'        => id_in('type_id'),
@@ -22,11 +22,14 @@ function projects_form_data(int $projectId = 0): array
         'delivery_notes' => text_in('delivery_notes', 5000) ?: null,
     ];
     $errors = [];
+    $contact = $_POST['contact_name'] ?? '';
+    if (!is_string($contact) || !mb_check_encoding($contact, 'UTF-8') || mb_strlen($contact) > 190) {
+        $errors['contact_name'] = 'Please enter a contact name of up to 190 characters.';
+    }
     if ($data['name'] === '') {
         $errors['name'] = 'Please enter a project name.';
     }
     $lookups = [
-        'client_id'   => 'clients',
         'location_id' => 'locations',
         'manager_id'  => 'users',
         'type_id'     => 'project_types',

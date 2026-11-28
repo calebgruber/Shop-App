@@ -17,5 +17,5 @@ if (is_post()) {
     redirect('projects/locations/' . $id);
 }
 
-$location = ['parent_id' => int_in('parent', null, 'get'), 'client_id' => int_in('client', null, 'get')];
+$location = ['parent_id' => int_in('parent', null, 'get')];
 require __DIR__ . '/_form.php';

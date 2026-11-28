@@ -15,7 +15,6 @@ return [
         'projects.assets'   => 'Add and remove assets on projects',
         'projects.finance'  => 'View finance and record payments',
         'projects.settings' => 'Manage project types and statuses',
-        'clients.manage'    => 'Create and edit clients',
         'locations.manage'  => 'Create and edit locations',
     ],
     'assets' => [

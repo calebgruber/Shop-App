@@ -31,9 +31,9 @@ CREATE TABLE roles(id INTEGER PRIMARY KEY,name TEXT,permissions TEXT,color TEXT)
 CREATE TABLE users(id INTEGER PRIMARY KEY,role_id INTEGER,is_active INTEGER,deleted_at TEXT,password_hash TEXT);
 INSERT INTO roles VALUES(1,'Tester','[\"*\"]','#066fd1');
 INSERT INTO users VALUES(1,1,1,NULL,'fixture');
-CREATE TABLE projects(id INTEGER PRIMARY KEY,name TEXT,client_id INTEGER,start_at TEXT,end_at TEXT,deleted_at TEXT,archived INTEGER DEFAULT 0);
+CREATE TABLE projects(id INTEGER PRIMARY KEY,name TEXT,client_id INTEGER,start_at TEXT,end_at TEXT,deleted_at TEXT,archived INTEGER DEFAULT 0,contact_name TEXT);
 CREATE TABLE clients(id INTEGER PRIMARY KEY,name TEXT);
-INSERT INTO projects(id,name,client_id,start_at,end_at,deleted_at) VALUES(1,'Live show',1,'2026-01-01','2026-01-03',NULL);
+INSERT INTO projects(id,name,client_id,start_at,end_at,deleted_at,contact_name) VALUES(1,'Live show',1,'2026-01-01','2026-01-03',NULL,'Alex current');
 INSERT INTO clients VALUES(1,'Example client');
 CREATE TABLE asset_categories(id INTEGER PRIMARY KEY,name TEXT,parent_id INTEGER);
 INSERT INTO asset_categories VALUES(1,'Lighting',NULL),(2,'Fixtures',1),(3,'LED',2);
@@ -59,11 +59,11 @@ if (in_array('--operations-only', $argv, true) || in_array('--operations-manage-
         $receipt = document_data(1, $operation . '-receipt', 0, $i + 1);
         doc_check($permission . ' receipt without legacy project permissions ' . $operation, $receipt['rows'][0]['quantity'] === 1 && $receipt['rows'][0]['unit_cost'] === null);
         $_SERVER['REQUEST_METHOD'] = 'GET';
-        $_GET = ['template' => 'builtin:' . $operation . '-receipt'];
+        $_GET = ['template' => 'builtin:' . $operation . '-receipt', 'project_id' => 1, 'operation_id' => $i + 1];
         ob_start();
         require __DIR__ . '/documents/index.php';
         $routeHtml = ob_get_clean();
-        doc_check('document route allows operations-only ' . $operation, str_contains($routeHtml, 'Preview document'));
+        doc_check('document route allows operations-only selected show and export ' . $operation, str_contains($routeHtml, 'Preview document') && str_contains($routeHtml, 'Export grouped CSV') && str_contains($routeHtml, 'Recorded equipment') && str_contains($routeHtml, 'Restricted'));
     }
     foreach (['shop-order', 'pull-sheet', 'invoice', 'rental-receipt'] as $kind) {
         try {
@@ -184,6 +184,14 @@ doc_check('quantities aggregate', document_rows($rows, $categories, true)[0]['qu
 doc_check('finance redaction', document_rows($rows, $categories, false)[0]['unit_cost'] === null);
 doc_check('components and accessories are descriptive not double-counted', document_rows($rows, $categories, true)[0]['details'] === ['Includes 2 × Cable', 'Linked accessory: Case [CASE-1]']);
 $data = document_data(1, 'pull-sheet');
+doc_check('current contact comes from show free text, not clients table', $data['contact'] === 'Alex current' && $data['client'] === 'Alex current');
+doc_check('default configurable contact label', $data['contact_label'] === 'Production Electrician');
+DB::insert('settings', ['key' => 'business.production_contact_label', 'value' => 'Production Lead']);
+setting('__flush__');
+$customLabelData = document_data(1, 'pull-sheet');
+doc_check('company label used in details and new tokens', str_contains(document_render(document_defaults('pull-sheet'), $customLabelData), '<strong>Production Lead:</strong> Alex current') && document_text('{{contact_label}}: {{contact}} / {{client}}', $customLabelData) === 'Production Lead: Alex current / Alex current');
+DB::delete('settings', ['key' => 'business.production_contact_label']);
+setting('__flush__');
 doc_check('pull sheet includes barcode block', in_array('barcode', array_column(document_defaults('pull-sheet')['blocks'], 'type'), true));
 doc_check('document barcode is exact reserved show scan code', $data['barcode'] === 'SHOW-1');
 $uri = document_barcode_uri($data['barcode']);
@@ -220,19 +228,23 @@ doc_check('stripe toggle disables alternate colour', !str_contains(document_rend
 doc_check('template text escaped not executed', str_contains($html, '&lt;script&gt;') && !str_contains($html, '<script>'));
 doc_check('show token resolves', str_contains($html, 'Live show'));
 doc_check('no external spare/required data', !str_contains($html, 'spare_quantity') && !str_contains($html, 'required_quantity'));
-DB::insert('project_order_revisions', ['id' => 10, 'project_id' => 1, 'revision_number' => 1, 'snapshot_json' => json_encode(['project' => ['name' => 'Original show'], 'lines' => [['asset_type_id' => 1, 'name' => 'Original item', 'category_name' => 'Original - Category', 'required_quantity' => 3, 'spare_quantity' => 1, 'rental_price' => 12]]])]);
+DB::insert('project_order_revisions', ['id' => 10, 'project_id' => 1, 'revision_number' => 1, 'snapshot_json' => json_encode(['project' => ['name' => 'Original show', 'client_name' => 'Legacy client'], 'lines' => [['asset_type_id' => 1, 'name' => 'Original item', 'category_name' => 'Original - Category', 'required_quantity' => 3, 'spare_quantity' => 1, 'rental_price' => 12]]])]);
 $data = document_data(1, 'invoice', 10);
 doc_check('immutable revision identity and quantity', $data['show'] === 'Original show' && $data['rows'][0]['name'] === 'Original item' && $data['rows'][0]['quantity'] === 4);
 doc_check('immutable category path', $data['rows'][0]['category'] === 'Original - Category');
+doc_check('historical legacy client alias remains immutable', $data['contact'] === 'Legacy client' && $data['client'] === 'Legacy client');
 DB::insert('project_order_revisions', ['id' => 11, 'project_id' => 1, 'revision_number' => 2, 'snapshot_json' => json_encode(['project' => ['name' => 'Original empty dates', 'client_name' => null, 'start_at' => null, 'end_at' => null], 'lines' => []])]);
 $emptyRevision = document_data(1, 'invoice', 11);
 doc_check('historical explicit null dates remain empty', $emptyRevision['dates'] === '— – —');
 doc_check('historical explicit null client remains empty', $emptyRevision['client'] === '');
 DB::insert('project_order_revisions', ['id' => 12, 'project_id' => 1, 'revision_number' => 3, 'snapshot_json' => json_encode(['project' => [], 'lines' => [['asset_type_id' => 1, 'name' => 'Originally uncategorised', 'category_name' => null, 'required_quantity' => 1, 'spare_quantity' => 0, 'rental_price' => 12]]])]);
 doc_check('revision null category never falls back to current hierarchy', document_data(1, 'invoice', 12)['rows'][0]['category'] === 'Uncategorised');
-DB::insert('project_asset_operations', ['id' => 20, 'project_id' => 1, 'asset_id' => 1, 'operation' => 'prep', 'quantity' => 2, 'receipt_json' => json_encode(['product' => 'Prepared original', 'unit_cost' => 17, 'category_name' => 'Root - Original'])]);
+DB::insert('project_order_revisions', ['id' => 13, 'project_id' => 1, 'revision_number' => 4, 'snapshot_json' => json_encode(['project' => ['contact_name' => null, 'client_name' => 'Do not fallback'], 'lines' => []])]);
+doc_check('explicit null snapshot contact never falls back to legacy or current values', document_data(1, 'invoice', 13)['contact'] === '');
+DB::insert('project_asset_operations', ['id' => 20, 'project_id' => 1, 'asset_id' => 1, 'operation' => 'prep', 'quantity' => 2, 'receipt_json' => json_encode(['product' => 'Prepared original', 'unit_cost' => 17, 'category_name' => 'Root - Original', 'client_name' => 'Legacy receipt contact'])]);
 $data = document_data(1, 'prep-receipt', 0, 20);
 doc_check('operation receipt snapshot', $data['rows'][0]['name'] === 'Prepared original' && $data['rows'][0]['unit_cost'] === 17.0 && $data['rows'][0]['quantity'] === 2);
+doc_check('historical receipt contact alias remains immutable', $data['contact'] === 'Legacy receipt contact');
 DB::insert('project_asset_operations', ['id' => 21, 'project_id' => 1, 'asset_id' => 1, 'operation' => 'prep', 'quantity' => 1, 'receipt_json' => json_encode(['product' => 'Originally uncategorised', 'unit_cost' => 17, 'category_name' => null])]);
 doc_check('receipt null category never falls back to current hierarchy', document_data(1, 'prep-receipt', 0, 21)['rows'][0]['category'] === 'Uncategorised');
 foreach (['dispatch', 'qc'] as $i => $operation) {
@@ -283,5 +295,30 @@ try {
 DB::update('project_orders', ['created_at' => '2026-01-01', 'initial_revision_id' => 10, 'latest_revision_id' => 11], ['project_id' => 1]);
 doc_check('default document uses latest explicitly created revision', document_data(1, 'shop-order')['show'] === 'Original empty dates');
 doc_check('initial revision remains independently printable', document_data(1, 'shop-order', 10)['show'] === 'Original show');
+$pdo->exec("ALTER TABLE projects ADD COLUMN status_id INTEGER; ALTER TABLE projects ADD COLUMN manager_id INTEGER;
+ALTER TABLE projects ADD COLUMN location_id INTEGER; ALTER TABLE projects ADD COLUMN deliver_at TEXT; ALTER TABLE projects ADD COLUMN return_at TEXT;
+ALTER TABLE users ADD COLUMN first_name TEXT; ALTER TABLE users ADD COLUMN last_name TEXT;
+ALTER TABLE assets ADD COLUMN mass_kg REAL; ALTER TABLE asset_types ADD COLUMN mass_kg REAL;
+CREATE TABLE project_statuses(id INTEGER PRIMARY KEY,name TEXT,color TEXT,is_cancelled INTEGER);
+CREATE TABLE locations(id INTEGER PRIMARY KEY,name TEXT);
+CREATE TABLE project_payments(id INTEGER PRIMARY KEY,project_id INTEGER,type TEXT,paid_on TEXT,description TEXT,comment TEXT,quantity INTEGER,amount REAL,created_by INTEGER);
+INSERT INTO project_payments VALUES(1,1,'received','2026-01-02','Rental payment','',1,50,1);");
+DB::update('projects', ['start_at' => '2026-01-01 09:00:00', 'deliver_at' => '2026-01-01 09:00:00'], ['id' => 1]);
+$pdo->sqliteCreateFunction('CONCAT', static fn (...$parts) => implode('', $parts));
+require APP_ROOT . '/app/lib/Modules.php';
+require APP_ROOT . '/modules/reports/_lib.php';
+$period = ['from' => '2026-01-01', 'to' => '2026-01-31'];
+foreach (['payments-received' => ['period' => $period, 'contact' => 'Alex', 'q' => ''],
+    'project-revenue' => ['period' => $period, 'contact' => 'Alex', 'status' => [], 'outstanding' => false],
+    'upcoming-dispatches' => ['period' => $period, 'manager' => null, 'cancelled' => false]] as $slug => $filters) {
+    $report = require __DIR__ . '/_definitions/' . $slug . '.php';
+    $result = ($report['run'])($filters);
+    doc_check($slug . ' uses free-text contact and configured column label', count($result['rows']) === 1 && $result['rows'][0]['contact'] === 'Alex current' && $result['columns']['contact']['label'] === ProductionContact::label() && !isset($result['columns']['client']));
+    if (isset($filters['contact'])) {
+        doc_check($slug . ' contact filter is text not client dropdown', $report['filters'][1]['type'] === 'text' && $report['filters'][1]['name'] === 'contact');
+        $filters['contact'] = 'Example client';
+        doc_check($slug . ' filter does not match legacy client association', ($report['run'])($filters)['rows'] === []);
+    }
+}
 echo "$checks checks, $fail failures\n";
 exit($fail ? 1 : 0);

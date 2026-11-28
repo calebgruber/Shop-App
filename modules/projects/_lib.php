@@ -1,12 +1,13 @@
 <?php
 defined('APP_ROOT') || exit;
+require_once APP_ROOT . '/app/lib/ProductionContact.php';
 
 /**
  * Shared helpers for the Projects module (never routable: starts with "_").
  * Function names are prefixed with "projects_" to avoid collisions.
  */
 
-/** Full project row with status / type / client / location / manager details, or null. */
+/** Full project row; client_name is a legacy document snapshot alias for the contact. */
 function projects_load(int $id, bool $withDeleted = false): ?array
 {
     return DB::one(
@@ -14,13 +15,12 @@ function projects_load(int $id, bool $withDeleted = false): ?array
                 t.name AS type_name, t.color AS type_color,
                 COALESCE(t.uses_assets, 1) AS uses_assets,
                 COALESCE(t.uses_finance, 1) AS uses_finance, COALESCE(t.uses_files, 1) AS uses_files,
-                c.name AS client_name, l.name AS location_name, l.address AS location_address,
+                p.contact_name AS client_name, l.name AS location_name, l.address AS location_address,
                 m.first_name, m.last_name, m.color, m.email AS manager_email, m.phone AS manager_phone,
                 pp.name AS parent_name, cb.first_name AS cb_first, cb.last_name AS cb_last
            FROM projects p
       LEFT JOIN project_statuses s ON s.id = p.status_id
       LEFT JOIN project_types t ON t.id = p.type_id
-      LEFT JOIN clients c ON c.id = p.client_id
       LEFT JOIN locations l ON l.id = p.location_id
       LEFT JOIN users m ON m.id = p.manager_id
       LEFT JOIN projects pp ON pp.id = p.parent_id
@@ -54,18 +54,6 @@ function projects_status_options(): array
     $out = [];
     foreach (DB::all('SELECT * FROM project_statuses ORDER BY sort_order, name') as $s) {
         $out[$s['id']] = ['label' => $s['name'], 'color' => $s['color'], 'sub' => $s['description']];
-    }
-    return $out;
-}
-
-function projects_client_options(bool $includeArchived = false, ?int $keep = null): array
-{
-    $out = [];
-    foreach (DB::all('SELECT id, name, contact, archived FROM clients ORDER BY name') as $c) {
-        if ($c['archived'] && !$includeArchived && (int) $c['id'] !== (int) $keep) {
-            continue;
-        }
-        $out[$c['id']] = ['label' => $c['name'], 'icon' => 'building-store', 'sub' => $c['contact']];
     }
     return $out;
 }
@@ -111,6 +99,37 @@ function projects_location_path(int $id, array $byId): string
         $id = (int) $byId[$id]['parent_id'];
     }
     return implode(' › ', $parts);
+}
+
+/** Validate inline location creation without truncating submitted data. */
+function projects_location_creation_data(): array
+{
+    $data = [];
+    $errors = [];
+    foreach (['name' => 190, 'address' => 2000, 'phone' => 50, 'notes' => 20000] as $field => $limit) {
+        $raw = $_POST[$field] ?? '';
+        if (!is_string($raw) || !mb_check_encoding($raw, 'UTF-8') || mb_strlen($raw) > $limit) {
+            $errors[$field] = 'Please enter a valid ' . $field . ' (up to ' . $limit . ' characters).';
+            $raw = '';
+        }
+        $value = trim($raw);
+        $data[$field] = $value !== '' ? $value : null;
+    }
+    if ($data['name'] === null && !isset($errors['name'])) {
+        $errors['name'] = 'Please enter a location name.';
+    }
+    $rawParent = $_POST['parent_id'] ?? '';
+    $data['parent_id'] = null;
+    if ($rawParent !== '') {
+        if (!is_string($rawParent) || !ctype_digit($rawParent) || strlen($rawParent) > 10 || (int) $rawParent < 1) {
+            $errors['parent_id'] = 'Please choose a valid parent location.';
+        } elseif (!DB::value('SELECT id FROM locations WHERE id = ? AND archived = 0', [(int) $rawParent])) {
+            $errors['parent_id'] = 'That parent location is unavailable.';
+        } else {
+            $data['parent_id'] = (int) $rawParent;
+        }
+    }
+    return [$data, $errors];
 }
 
 /** Other projects usable as a parent. */

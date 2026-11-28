@@ -3,8 +3,8 @@ defined('APP_ROOT') || exit;
 require_once __DIR__ . '/../_lib.php';
 
 $location = DB::one(
-    'SELECT l.*, pl.name AS parent_name, c.name AS client_name FROM locations l
-  LEFT JOIN locations pl ON pl.id = l.parent_id LEFT JOIN clients c ON c.id = l.client_id WHERE l.id = ?',
+    'SELECT l.*, pl.name AS parent_name FROM locations l
+  LEFT JOIN locations pl ON pl.id = l.parent_id WHERE l.id = ?',
     [route_id()]
 ) ?? abort(404);
 $lid = (int) $location['id'];
@@ -42,7 +42,7 @@ if ($canManage) {
     $actions = btn('Edit', url('projects/locations/' . $lid . '/edit'), 'edit', 'btn-primary')
         . ' <div class="dropdown d-inline-block"><button class="btn btn-icon" data-bs-toggle="dropdown" aria-label="More">' . icon('dots-vertical') . '</button>'
         . '<div class="dropdown-menu dropdown-menu-end">'
-        . '<a class="dropdown-item" href="' . e(url('projects/locations/new', ['parent' => $lid, 'client' => $location['client_id']])) . '">' . icon('plus', 'dropdown-item-icon') . 'Add sub-location</a>'
+        . '<a class="dropdown-item" href="' . e(url('projects/locations/new', ['parent' => $lid])) . '">' . icon('plus', 'dropdown-item-icon') . 'Add sub-location</a>'
         . '<form method="post" action="' . e(url('projects/locations/' . $lid)) . '">' . csrf_field()
         . '<input type="hidden" name="action" value="' . ($location['archived'] ? 'unarchive' : 'archive') . '">'
         . '<button class="dropdown-item">' . icon($location['archived'] ? 'archive-off' : 'archive', 'dropdown-item-icon') . ($location['archived'] ? 'Unarchive' : 'Archive') . '</button></form>'
@@ -59,8 +59,8 @@ page([
 ]);
 
 $projects = DB::all(
-    'SELECT p.id, p.name, p.start_at, p.end_at, p.archived, s.name AS status, s.color AS status_color, c.name AS client_name
-       FROM projects p LEFT JOIN project_statuses s ON s.id = p.status_id LEFT JOIN clients c ON c.id = p.client_id
+    'SELECT p.id, p.name, p.start_at, p.end_at, p.archived, s.name AS status, s.color AS status_color, p.contact_name AS client_name
+       FROM projects p LEFT JOIN project_statuses s ON s.id = p.status_id
       WHERE p.location_id = ? AND p.deleted_at IS NULL ORDER BY p.start_at DESC',
     [$lid]
 );
@@ -81,7 +81,6 @@ $upcoming = count(array_filter($projects, fn ($p) => $p['end_at'] && strtotime($
                 <?php if ($location['archived']): ?><div class="mt-2"><?= badge('Archived', '#868e96') ?></div><?php endif; ?>
             </div>
             <div class="list-group list-group-flush">
-                <?php if ($location['client_id']): ?><a class="list-group-item" href="<?= e(url('projects/clients/' . $location['client_id'])) ?>"><?= icon('building-store', 'me-2') ?><?= e($location['client_name']) ?></a><?php endif; ?>
                 <?php if ($location['phone']): ?><a class="list-group-item" data-no-loader href="tel:<?= e($location['phone']) ?>"><?= icon('phone', 'me-2') ?><?= e($location['phone']) ?></a><?php endif; ?>
                 <?php if ($location['address']): ?>
                     <div class="list-group-item"><?= icon('map-pin', 'me-2') ?><?= nl2br_e($location['address']) ?>
@@ -112,7 +111,7 @@ $upcoming = count(array_filter($projects, fn ($p) => $p['end_at'] && strtotime($
                 <div class="card-body"><?= files_panel('location', $lid) ?></div>
             <?php elseif ($tab === 'children'): ?>
                 <?php if (!$children): ?>
-                    <div class="card-body"><?= empty_state('No sub-locations', 'Add rooms, stages or areas within this location.', 'sitemap', $canManage ? btn('Add sub-location', url('projects/locations/new', ['parent' => $lid, 'client' => $location['client_id']]), 'plus') : '') ?></div>
+                    <div class="card-body"><?= empty_state('No sub-locations', 'Add rooms, stages or areas within this location.', 'sitemap', $canManage ? btn('Add sub-location', url('projects/locations/new', ['parent' => $lid]), 'plus') : '') ?></div>
                 <?php else: ?>
                     <div class="list-group list-group-flush">
                         <?php foreach ($children as $c): ?>
@@ -123,14 +122,14 @@ $upcoming = count(array_filter($projects, fn ($p) => $p['end_at'] && strtotime($
                             </a>
                         <?php endforeach; ?>
                     </div>
-                    <?php if ($canManage): ?><div class="card-footer text-end"><?= btn('Add sub-location', url('projects/locations/new', ['parent' => $lid, 'client' => $location['client_id']]), 'plus', 'btn-sm') ?></div><?php endif; ?>
+                    <?php if ($canManage): ?><div class="card-footer text-end"><?= btn('Add sub-location', url('projects/locations/new', ['parent' => $lid]), 'plus', 'btn-sm') ?></div><?php endif; ?>
                 <?php endif; ?>
             <?php elseif (!$projects): ?>
                 <div class="card-body"><?= empty_state('No projects yet', 'Projects at this location will be listed here.', 'confetti', can('projects.create') ? btn('New project', url('projects/shows/new'), 'plus') : '') ?></div>
             <?php else: ?>
                 <div class="table-responsive">
                     <table class="table table-vcenter card-table table-hover">
-                        <thead><tr><th>Project</th><th>Client</th><th>Dates</th><th>Status</th></tr></thead>
+                        <thead><tr><th>Project</th><th><?= e(ProductionContact::label()) ?></th><th>Dates</th><th>Status</th></tr></thead>
                         <tbody>
                         <?php foreach ($projects as $p): ?>
                             <tr>

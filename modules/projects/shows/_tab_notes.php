@@ -47,7 +47,7 @@ $notes = DB::all(
                         <?= csrf_field() ?>
                         <input type="hidden" name="action" value="note_add">
                         <input type="hidden" name="tab" value="notes">
-                        <?= form_input('title', 'Title', '', ['maxlength' => 190, 'placeholder' => 'e.g. Client call']) ?>
+                        <?= form_input('title', 'Title', '', ['maxlength' => 190, 'placeholder' => 'e.g. ' . ProductionContact::label() . ' call']) ?>
                         <?= form_textarea('body', 'Note', '', ['rows' => 5]) ?>
                         <button type="submit" class="btn btn-primary w-100"><?= icon('device-floppy') ?> Save note</button>
                     </form>

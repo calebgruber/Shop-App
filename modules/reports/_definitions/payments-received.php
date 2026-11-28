@@ -3,32 +3,31 @@ defined('APP_ROOT') || exit;
 
 return [
     'title'       => 'Payments received',
-    'description' => 'Every payment received in a period, by project and client, with a daily chart.',
+    'description' => 'Every payment received in a period, by project and production contact, with a daily chart.',
     'category'    => 'Finance',
     'icon'        => 'cash',
     'permission'  => 'projects.finance',
     'filters'     => [
         ['type' => 'daterange', 'name' => 'period', 'label' => 'Paid between', 'default' => fn () => report_this_month()],
-        ['type' => 'select', 'name' => 'client', 'label' => 'Client', 'options' => fn () => DB::pairs('SELECT id, name FROM clients ORDER BY name')],
+        ['type' => 'text', 'name' => 'contact', 'label' => ProductionContact::label() . ' contains'],
         ['type' => 'text', 'name' => 'q', 'label' => 'Description contains'],
     ],
     'run' => function (array $f): array {
         $params = ['from' => $f['period']['from'] ?? '1000-01-01', 'to' => $f['period']['to'] ?? '9999-12-31'];
         $where = "pp.type = 'received' AND p.deleted_at IS NULL AND pp.paid_on BETWEEN :from AND :to";
-        if ($f['client'] !== null) {
-            $where .= ' AND p.client_id = :client';
-            $params['client'] = (int) $f['client'];
+        if (($f['contact'] ?? '') !== '') {
+            $where .= ' AND p.contact_name LIKE :contact';
+            $params['contact'] = DB::like($f['contact']);
         }
         if ($f['q'] !== '') {
             $where .= ' AND (pp.description LIKE :q1 OR pp.comment LIKE :q2)';
             $params['q1'] = $params['q2'] = DB::like($f['q']);
         }
         $rows = DB::all(
-            "SELECT pp.paid_on, pp.description, pp.comment, pp.quantity * pp.amount AS amount, p.id AS project_id, p.name AS project, c.name AS client,
+            "SELECT pp.paid_on, pp.description, pp.comment, pp.quantity * pp.amount AS amount, p.id AS project_id, p.name AS project, p.contact_name AS contact,
                     CONCAT(u.first_name, ' ', u.last_name) AS recorded_by
                FROM project_payments pp
                JOIN projects p ON p.id = pp.project_id
-          LEFT JOIN clients c ON c.id = p.client_id
           LEFT JOIN users u ON u.id = pp.created_by
               WHERE $where ORDER BY pp.paid_on, pp.id LIMIT 5000",
             $params
@@ -44,7 +43,7 @@ return [
             'columns' => [
                 'paid_on'     => ['label' => 'Paid on', 'type' => 'date'],
                 'project'     => ['label' => 'Project', 'type' => 'link'],
-                'client'      => ['label' => 'Client'],
+                'contact'     => ['label' => ProductionContact::label()],
                 'description' => ['label' => 'Description'],
                 'comment'     => ['label' => 'Comment'],
                 'recorded_by' => ['label' => 'Recorded by'],

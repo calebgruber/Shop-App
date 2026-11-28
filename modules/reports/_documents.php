@@ -1,5 +1,6 @@
 <?php
 defined('APP_ROOT') || exit;
+require_once APP_ROOT . '/app/lib/ProductionContact.php';
 
 function document_kinds(): array
 {
@@ -202,7 +203,7 @@ function document_data(int $projectId, string $kind, int $revisionId = 0, int $o
     if (!document_can_view($kind)) {
         abort(403);
     }
-    $project = DB::one('SELECT p.*, c.name AS client_name FROM projects p LEFT JOIN clients c ON c.id=p.client_id WHERE p.id=? AND p.deleted_at IS NULL', [$projectId]) ?? abort(404);
+    $project = DB::one('SELECT p.*,p.contact_name AS client_name FROM projects p WHERE p.id=? AND p.deleted_at IS NULL', [$projectId]) ?? abort(404);
     $order = DB::one('SELECT * FROM project_orders WHERE project_id=?', [$projectId]);
     $categories = [];
     foreach (DB::all('SELECT * FROM asset_categories') as $c) {
@@ -246,6 +247,13 @@ function document_data(int $projectId, string $kind, int $revisionId = 0, int $o
             if ($operationId && isset($receipt['show_name'])) {
                 $project['name'] = $receipt['show_name'];
             }
+            if ($operationId && is_array($receipt)) {
+                if (array_key_exists('contact_name', $receipt)) {
+                    $project['contact_name'] = $receipt['contact_name'];
+                } elseif (array_key_exists('client_name', $receipt)) {
+                    $project['contact_name'] = $receipt['client_name'];
+                }
+            }
         }
         unset($row);
         if ($operationId && !$rows) {
@@ -267,10 +275,15 @@ function document_data(int $projectId, string $kind, int $revisionId = 0, int $o
                 'components' => $line['components'] ?? [], 'linked_accessories' => $line['linked_accessories'] ?? []];
         }
         if (is_array($snapshot['project'] ?? null)) {
-            foreach (['name', 'client_name', 'start_at', 'end_at'] as $field) {
+            foreach (['name', 'start_at', 'end_at'] as $field) {
                 if (array_key_exists($field, $snapshot['project'])) {
                     $project[$field] = $snapshot['project'][$field];
                 }
+            }
+            if (array_key_exists('contact_name', $snapshot['project'])) {
+                $project['contact_name'] = $snapshot['project']['contact_name'];
+            } elseif (array_key_exists('client_name', $snapshot['project'])) {
+                $project['contact_name'] = $snapshot['project']['client_name'];
             }
         }
         $reference = 'Order revision #' . $revision['revision_number'];
@@ -304,7 +317,9 @@ function document_data(int $projectId, string $kind, int $revisionId = 0, int $o
         }
         unset($row);
     }
-    return ['show' => $project['name'], 'client' => $project['client_name'] ?? '', 'business' => setting('business.name', 'RMS'),
+    $contact = (string) ($project['contact_name'] ?? '');
+    return ['show' => $project['name'], 'contact' => $contact, 'client' => $contact,
+        'contact_label' => ProductionContact::label(), 'business' => setting('business.name', 'RMS'),
         'dates' => fmt_date($project['start_at'], true) . ' – ' . fmt_date($project['end_at'], true),
         'reference' => $reference, 'barcode' => $order['barcode'] ?? '', 'finance' => $finance, 'rows' => document_rows($rows, $categories, $finance),
         'currency' => setting('business.currency_symbol', '£')];
@@ -313,7 +328,7 @@ function document_data(int $projectId, string $kind, int $revisionId = 0, int $o
 function document_text(string $text, array $data): string
 {
     $replace = [];
-    foreach (['show', 'client', 'business', 'dates', 'reference'] as $field) {
+    foreach (['show', 'contact', 'contact_label', 'client', 'business', 'dates', 'reference'] as $field) {
         $replace['{{' . $field . '}}'] = (string) ($data[$field] ?? '');
     }
 
@@ -351,7 +366,9 @@ function document_render(array $definition, array $data): string
                 break;
             case 'text': $html .= '<p class="document-text">' . nl2br($text) . '</p>'; break;
             case 'details':
-                $html .= '<p><strong>' . e($data['business']) . '</strong><br>' . e($data['show']) . '<br>' . e($data['client']) . '<br>' . e($data['dates']) . '<br>' . e($data['reference']) . '</p>';
+                $html .= '<p><strong>' . e($data['business']) . '</strong><br>' . e($data['show'])
+                    . '<br><strong>' . e($data['contact_label'] ?? ProductionContact::label()) . ':</strong> '
+                    . e($data['contact'] ?? $data['client'] ?? '') . '<br>' . e($data['dates']) . '<br>' . e($data['reference']) . '</p>';
                 break;
             case 'barcode':
                 $value = (string) ($data['barcode'] ?? '');

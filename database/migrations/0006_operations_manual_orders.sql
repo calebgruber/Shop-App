@@ -19,7 +19,7 @@ DEALLOCATE PREPARE st;
 ALTER TABLE project_asset_operations MODIFY operation ENUM('prep','pick','dispatch','return','qc') NOT NULL;
 
 -- Keep legacy directory/wiki permissions and user records; grant operators access.
-UPDATE roles SET permissions=JSON_ARRAY_APPEND(permissions,'$','operations.view','$','operations.manage')
+UPDATE roles SET permissions=JSON_ARRAY_APPEND(permissions,'$','operations.manage')
 WHERE JSON_VALID(permissions) AND JSON_CONTAINS(permissions,JSON_QUOTE('projects.assets')) AND NOT JSON_CONTAINS(permissions,JSON_QUOTE('operations.manage'));
 UPDATE roles SET permissions=JSON_ARRAY_APPEND(permissions,'$','operations.view')
-WHERE JSON_VALID(permissions) AND JSON_CONTAINS(permissions,JSON_QUOTE('projects.view')) AND NOT JSON_CONTAINS(permissions,JSON_QUOTE('operations.view'));
+WHERE JSON_VALID(permissions) AND (JSON_CONTAINS(permissions,JSON_QUOTE('projects.view')) OR JSON_CONTAINS(permissions,JSON_QUOTE('projects.assets')) OR JSON_CONTAINS(permissions,JSON_QUOTE('operations.manage'))) AND NOT JSON_CONTAINS(permissions,JSON_QUOTE('operations.view'));

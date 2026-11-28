@@ -12,17 +12,21 @@ if (is_post()) {
     }
     require __DIR__ . '/_actions.php';
 }
-if (in_array(query('order_api'),['revision','latest'],true)) {
+if (in_array(query('order_api'),['revision','latest','version'],true)) {
     require_perm('projects.view');
+    if (query('order_api') === 'version') {
+        $header = projects_order_header($pid);
+        json_response(['version'=>(int)$header['version'],'created'=>!empty($header['created_at'])]);
+    }
     if (query('order_api') === 'latest') {
         $header = projects_order_header($pid);
         json_response(projects_order_public_snapshot(projects_order_snapshot($project)) + ['version'=>(int)$header['version']]);
     }
-    $revision = DB::one('SELECT snapshot_json FROM project_order_revisions WHERE id=? AND project_id=?', [id_in('revision_id', 'get'), $pid]);
+    $revision = DB::one('SELECT id,revision_number,snapshot_json FROM project_order_revisions WHERE id=? AND project_id=?', [id_in('revision_id', 'get'), $pid]);
     if (!$revision) {
         json_response(['error'=>'Revision not found.'], 404);
     }
-    json_response(projects_order_public_snapshot(json_decode($revision['snapshot_json'], true)));
+    json_response(projects_order_public_snapshot(json_decode($revision['snapshot_json'], true)) + ['revision_id'=>(int)$revision['id'],'revision_number'=>(int)$revision['revision_number']]);
 }
 
 // Tabs – hidden when the project type does not use the feature.
@@ -108,8 +112,8 @@ $canEdit = can('projects.edit');
                     <div class="col-sm-6 col-lg-3 d-flex align-items-center">
                         <span class="avatar me-3 bg-azure-lt"><?= icon('building-store') ?></span>
                         <div class="text-truncate">
-                            <div class="fw-medium text-truncate"><?php if ($project['client_id']): ?><a href="<?= e(url('projects/clients/' . $project['client_id'])) ?>" class="text-reset"><?= e($project['client_name']) ?></a><?php else: ?>No client<?php endif; ?></div>
-                            <div class="text-secondary small">Client</div>
+                            <div class="fw-medium text-truncate"><?= e($project['contact_name'] !== null && $project['contact_name'] !== '' ? $project['contact_name'] : '—') ?></div>
+                            <div class="text-secondary small"><?= e(ProductionContact::label()) ?></div>
                         </div>
                     </div>
                     <div class="col-sm-6 col-lg-3 d-flex align-items-center">

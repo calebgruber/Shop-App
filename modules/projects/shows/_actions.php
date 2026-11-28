@@ -81,7 +81,7 @@ switch ($action) {
         $newId = DB::transaction(function () use ($pid, $defaultAssignment) {
             $src = DB::one('SELECT * FROM projects WHERE id = ?', [$pid]);
             $copy = array_intersect_key($src, array_flip([
-                'parent_id', 'client_id', 'location_id', 'manager_id', 'type_id', 'description',
+                'parent_id', 'client_id', 'contact_name', 'location_id', 'manager_id', 'type_id', 'description',
                 'start_at', 'end_at', 'deliver_at', 'return_at', 'invoice_notes', 'delivery_notes',
             ]));
             $copy['name'] = mb_substr('Copy of ' . $src['name'], 0, 190);

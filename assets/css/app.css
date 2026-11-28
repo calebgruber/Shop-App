@@ -74,7 +74,12 @@
     color: var(--tblr-primary) !important;
 }
 
-/* ---------- Sortable ---------- */
+/* ---------- Number pickers & navigation ---------- */
+.app-number-picker { flex-wrap: nowrap; min-width: 7rem; }
+.app-number-picker > .form-control { min-width: 2.5rem; text-align: center; padding-left: .25rem; padding-right: .25rem; }
+.app-number-picker > .btn { padding: .25rem .5rem; min-width: 2rem; }
+.app-number-picker input::-webkit-inner-spin-button, .app-number-picker input::-webkit-outer-spin-button { appearance: none; margin: 0; }
+.app-number-picker input[type="number"] { appearance: textfield; }
 .app-topbar > .container-xl { flex-wrap: wrap; gap: .5rem; }
 .app-nav-search { flex: 1 1 18rem; min-width: 0; margin: 0 .75rem; order: 1; }
 .app-nav-search[hidden] { display: none !important; }
@@ -193,4 +198,68 @@
     display: flex; align-items: center; justify-content: center;
     border: 1px dashed var(--tblr-border-color); border-radius: var(--tblr-border-radius);
     background: var(--tblr-bg-surface-secondary);
+}
+
+/* CLI-enabled development sites only; never decorate printed/exported output. */
+body.development-site::after,
+body.development-site :fullscreen::after {
+    content: "";
+    position: fixed;
+    inset: 0;
+    border: 4px solid transparent;
+    border-image: repeating-linear-gradient(45deg, #facc15 0, #facc15 6px, #111827 6px, #111827 12px) 4;
+    pointer-events: none;
+    z-index: 10000;
+}
+.development-site .development-banner {
+    position: sticky;
+    top: 0;
+    z-index: 10001;
+    display: flex;
+    flex-shrink: 0;
+    align-items: center;
+    justify-content: center;
+    gap: .5rem;
+    min-height: 2.5rem;
+    padding: .375rem .75rem;
+    background: repeating-linear-gradient(45deg, #facc15 0, #facc15 10px, #111827 10px, #111827 20px);
+    color: #111827;
+    font-size: .875rem;
+    border-bottom: 4px solid transparent;
+    border-image: repeating-linear-gradient(45deg, #facc15 0, #facc15 6px, #111827 6px, #111827 12px) 4;
+}
+.development-site .development-banner .icon { flex-shrink: 0; }
+.development-site .development-banner-label {
+    display: inline-flex;
+    align-items: center;
+    gap: .5rem;
+    padding: .125rem .5rem;
+    background: #facc15;
+    border-radius: 2px;
+}
+/* Fullscreen's top layer hides the body banner, so mark that viewport too. */
+body.development-site :fullscreen { padding-top: 3rem !important; }
+body.development-site :fullscreen::before {
+    content: "Development site";
+    position: fixed;
+    top: 0;
+    left: 0;
+    right: 0;
+    z-index: 10001;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    min-height: 2.5rem;
+    background: linear-gradient(#facc15, #facc15) center / 11rem 1.75rem no-repeat,
+        repeating-linear-gradient(45deg, #facc15 0, #facc15 10px, #111827 10px, #111827 20px);
+    color: #111827;
+    font: 600 .875rem var(--tblr-font-sans-serif, system-ui, sans-serif);
+    border-bottom: 4px solid transparent;
+    border-image: repeating-linear-gradient(45deg, #facc15 0, #facc15 6px, #111827 6px, #111827 12px) 4;
+}
+@media print {
+    body.development-site::after,
+    body.development-site :fullscreen::before,
+    body.development-site :fullscreen::after,
+    .development-site .development-banner { display: none !important; }
 }

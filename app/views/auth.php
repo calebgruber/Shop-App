@@ -21,7 +21,8 @@ $color = APP_INSTALLED ? hex_color((string) setting('appearance.primary', '#066f
     <link rel="stylesheet" href="<?= e(tabler_icons_url()) ?>">
     <link rel="stylesheet" href="<?= e(asset('css/app.css')) ?>">
 </head>
-<body class="d-flex flex-column">
+<body class="d-flex flex-column<?= Development::bodyClass() ?>">
+<?= Development::banner() ?>
 <?php if (brand_logo_path('background')): ?>
     <img class="app-auth-background" src="<?= e(url('logo', ['kind' => 'background', 'v' => basename(brand_logo_path('background'))])) ?>" alt="" aria-hidden="true">
 <?php endif; ?>

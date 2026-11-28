@@ -366,7 +366,11 @@
                 },
                 loading: function (isLoading) { el.classList.toggle('opacity-50', isLoading); }
             });
+            el._calendar = cal;
             cal.render();
+            window.setInterval(function () {
+                if (!doc.hidden && el.isConnected) { cal.refetchEvents(); }
+            }, 15000);
         });
     };
 
@@ -608,6 +612,63 @@
         });
     };
 
+    App.initNumberPickers = function (root) {
+        (root || doc).querySelectorAll('input[type="number"]:not([data-number-picker])').forEach(function (input) {
+            if (input.hasAttribute('data-no-number-picker')) { return; }
+            input.setAttribute('data-number-picker', '');
+            var group = input.parentElement;
+            if (group.classList.contains('input-icon')) {
+                group.classList.remove('input-icon');
+                group.classList.add('input-group');
+                var addon = group.querySelector('.input-icon-addon');
+                if (addon) {
+                    addon.classList.remove('input-icon-addon');
+                    addon.classList.add('input-group-text');
+                }
+            }
+            if (!group.classList.contains('input-group')) {
+                group = doc.createElement('div');
+                group.className = 'input-group';
+                input.parentNode.insertBefore(group, input);
+                group.appendChild(input);
+            }
+            group.classList.add('app-number-picker');
+            var label = input.getAttribute('aria-label') ||
+                (input.labels && input.labels[0] ? input.labels[0].textContent.trim() : input.name || 'value');
+            input._numberButtons = [];
+            [-1, 1].forEach(function (direction) {
+                var button = doc.createElement('button');
+                button.type = 'button';
+                button.className = 'btn btn-icon btn-outline-secondary';
+                button.textContent = direction < 0 ? '−' : '+';
+                button.setAttribute('aria-label', (direction < 0 ? 'Decrease ' : 'Increase ') + label);
+                button.disabled = input.disabled || input.readOnly;
+                input._numberButtons.push(button);
+                button.addEventListener('click', function () {
+                    if (input.disabled || input.readOnly) { return; }
+                    var before = input.value;
+                    if (input.step === 'any') {
+                        var value = input.valueAsNumber;
+                        if (!Number.isFinite(value)) { value = Number(input.min || 0); }
+                        value += direction;
+                        if (input.min !== '') { value = Math.max(value, Number(input.min)); }
+                        if (input.max !== '') { value = Math.min(value, Number(input.max)); }
+                        input.value = String(value);
+                    } else {
+                        try { direction < 0 ? input.stepDown() : input.stepUp(); }
+                        catch (error) { return; }
+                    }
+                    if (before !== input.value) {
+                        input.dispatchEvent(new Event('input', { bubbles: true }));
+                        input.dispatchEvent(new Event('change', { bubbles: true }));
+                    }
+                });
+                if (direction < 0) { group.insertBefore(button, input); }
+                else { group.insertBefore(button, input.nextSibling); }
+            });
+        });
+    };
+
     /* Account › Security: register a new passkey */
     App.initPasskeyRegister = function () {
         var form = doc.querySelector('[data-passkey-register]');
@@ -657,6 +718,24 @@
         App.initCalendars();
         App.initLogin();
         App.initSearchShortcuts();
+        App.initNumberPickers();
+        var numberRefreshPending = false;
+        new MutationObserver(function (mutations) {
+            mutations.forEach(function (mutation) {
+                var input = mutation.target;
+                if (mutation.type === 'attributes' && input._numberButtons) {
+                    input._numberButtons.forEach(function (button) { button.disabled = input.disabled || input.readOnly; });
+                }
+            });
+            if (numberRefreshPending || !mutations.some(function (mutation) {
+                return mutation.type === 'childList' && mutation.addedNodes.length;
+            })) { return; }
+            numberRefreshPending = true;
+            window.requestAnimationFrame(function () {
+                numberRefreshPending = false;
+                App.initNumberPickers();
+            });
+        }).observe(doc.body, { childList: true, subtree: true, attributes: true, attributeFilter: ['disabled', 'readonly'] });
         App.initPasskeyRegister();
         // re-init selects inside modals once they open (correct width)
         doc.querySelectorAll('.modal').forEach(function (m) {

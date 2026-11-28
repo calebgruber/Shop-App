@@ -171,6 +171,7 @@ CREATE TABLE IF NOT EXISTS projects (
   name            VARCHAR(190) NOT NULL,
   parent_id       INT UNSIGNED NULL,
   client_id       INT UNSIGNED NULL,
+  contact_name    VARCHAR(190) NULL,
   location_id     INT UNSIGNED NULL,
   manager_id      INT UNSIGNED NULL,
   type_id         INT UNSIGNED NULL,

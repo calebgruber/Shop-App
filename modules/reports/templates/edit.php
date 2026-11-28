@@ -48,7 +48,7 @@ if (is_post()) {
     }
 }
 $definition = document_definition($definition);
-$sample = ['show' => 'Example show', 'client' => 'Example client', 'business' => setting('business.name', 'RMS'), 'dates' => 'Show start – show end', 'reference' => 'Preview · sample data', 'barcode' => 'SHOW-EXAMPLE', 'finance' => true, 'currency' => setting('business.currency_symbol', '£'),
+$sample = ['show' => 'Example show', 'contact' => 'Alex Example', 'client' => 'Alex Example', 'contact_label' => ProductionContact::label(), 'business' => setting('business.name', 'RMS'), 'dates' => 'Show start – show end', 'reference' => 'Preview · sample data', 'barcode' => 'SHOW-EXAMPLE', 'finance' => true, 'currency' => setting('business.currency_symbol', '£'),
     'rows' => [['category' => 'Lighting - Fixtures - LED', 'name' => 'Example wash light', 'quantity' => 6, 'unit_cost' => 25, 'details' => ['Includes 2 × Power cable']], ['category' => 'Lighting - Fixtures - LED', 'name' => 'Example spot light', 'quantity' => 3, 'unit_cost' => 30], ['category' => 'Sound - Speakers', 'name' => 'Example speaker', 'quantity' => 2, 'unit_cost' => 40]]];
 page(['title' => $id ? 'Edit template' : 'New template', 'pretitle' => 'Reports · Templates', 'back' => url('reports/templates'), 'menu' => 'templates']);
 ?>
@@ -80,7 +80,7 @@ page(['title' => $id ? 'Edit template' : 'New template', 'pretitle' => 'Reports 
         <?php endforeach; ?>
         </div>
     </fieldset>
-    <h3>Blocks</h3><p class="small text-secondary">Drag block handles to reorder, or use move buttons. Keep one equipment block. Text tokens: {{show}}, {{client}}, {{business}}, {{dates}}, {{reference}}. HTML is displayed as text.</p>
+    <h3>Blocks</h3><p class="small text-secondary">Drag block handles to reorder, or use move buttons. Keep one equipment block. Text tokens: {{show}}, {{contact}}, {{contact_label}}, {{business}}, {{dates}}, {{reference}}. Legacy {{client}} remains an alias for the contact value. HTML is displayed as text.</p>
     <div id="document-blocks"></div><div class="d-flex gap-2 mb-3"><select class="form-select" id="add-block-type" aria-label="New block type"><option value="text">Text</option><option value="heading">Heading</option><option value="details">Show details</option><option value="barcode">Show barcode</option><option value="totals">Totals</option><option value="signature">Signature</option></select><button class="btn" type="button" id="add-block">Add block</button></div>
     <button class="btn btn-primary" type="submit">Save template</button><noscript><p class="text-danger">JavaScript is required for this visual editor. Existing templates remain usable from Documents.</p></noscript>
 </div></div></div><div class="col-lg-7"><div class="document-preview-label">Live preview · example data · final documents use selected show</div><div id="document-live-preview" aria-live="polite"><?= document_render($definition, $sample) ?></div></div></div>

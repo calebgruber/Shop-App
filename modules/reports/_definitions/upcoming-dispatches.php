@@ -23,13 +23,12 @@ return [
             $where .= ' AND COALESCE(s.is_cancelled, 0) = 0';
         }
         $rows = DB::all(
-            "SELECT p.id, p.name AS project, p.deliver_at, p.return_at, p.start_at, c.name AS client, l.name AS location,
+            "SELECT p.id, p.name AS project, p.deliver_at, p.return_at, p.start_at, p.contact_name AS contact, l.name AS location,
                     s.name AS status, s.color AS status_color, CONCAT(u.first_name, ' ', u.last_name) AS manager,
                     (SELECT COUNT(*) FROM project_assets pa WHERE pa.project_id = p.id) AS assets,
                     (SELECT COALESCE(SUM(COALESCE(a.mass_kg, t.mass_kg)), 0) FROM project_assets pa JOIN assets a ON a.id = pa.asset_id
                        JOIN asset_types t ON t.id = a.asset_type_id WHERE pa.project_id = p.id) AS mass
                FROM projects p
-          LEFT JOIN clients c ON c.id = p.client_id
           LEFT JOIN locations l ON l.id = p.location_id
           LEFT JOIN project_statuses s ON s.id = p.status_id
           LEFT JOIN users u ON u.id = p.manager_id
@@ -45,7 +44,7 @@ return [
             'columns' => [
                 'deliver_at' => ['label' => 'Deliver', 'type' => 'datetime'],
                 'project'    => ['label' => 'Project', 'type' => 'link'],
-                'client'     => ['label' => 'Client'],
+                'contact'    => ['label' => ProductionContact::label()],
                 'location'   => ['label' => 'Location'],
                 'status'     => ['label' => 'Status', 'type' => 'badge'],
                 'manager'    => ['label' => 'Manager'],

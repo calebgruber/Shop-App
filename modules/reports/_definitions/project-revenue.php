@@ -9,7 +9,7 @@ return [
     'permission'  => 'projects.finance',
     'filters'     => [
         ['type' => 'daterange', 'name' => 'period', 'label' => 'Projects starting', 'default' => fn () => report_this_month()],
-        ['type' => 'select', 'name' => 'client', 'label' => 'Client', 'options' => fn () => DB::pairs('SELECT id, name FROM clients ORDER BY name')],
+        ['type' => 'text', 'name' => 'contact', 'label' => ProductionContact::label() . ' contains'],
         ['type' => 'multiselect', 'name' => 'status', 'label' => 'Statuses', 'options' => fn () => options_lookup('project_statuses')],
         ['type' => 'switch', 'name' => 'outstanding', 'label' => 'Only with balance outstanding'],
     ],
@@ -17,16 +17,16 @@ return [
         [$from, $to] = report_range_bounds($f['period']);
         $params = ['from' => $from, 'to' => $to];
         $where = 'p.deleted_at IS NULL AND p.start_at BETWEEN :from AND :to';
-        if ($f['client'] !== null) {
-            $where .= ' AND p.client_id = :client';
-            $params['client'] = (int) $f['client'];
+        if (($f['contact'] ?? '') !== '') {
+            $where .= ' AND p.contact_name LIKE :contact';
+            $params['contact'] = DB::like($f['contact']);
         }
         if ($f['status']) {
             $where .= ' AND p.status_id IN (' . report_in('st', $f['status'], $params) . ')';
         }
         $projects = DB::all(
-            "SELECT p.id, p.name, p.start_at, p.end_at, c.name AS client, s.name AS status, s.color AS status_color
-               FROM projects p LEFT JOIN clients c ON c.id = p.client_id LEFT JOIN project_statuses s ON s.id = p.status_id
+            "SELECT p.id, p.name, p.start_at, p.end_at, p.contact_name AS contact, s.name AS status, s.color AS status_color
+               FROM projects p LEFT JOIN project_statuses s ON s.id = p.status_id
               WHERE $where ORDER BY p.start_at, p.name LIMIT 2000",
             $params
         );
@@ -39,7 +39,7 @@ return [
             }
             $row = [
                 'project' => $p['name'], 'project_url' => url('projects/shows/' . $p['id']),
-                'client' => $p['client'], 'status' => $p['status'], 'status_color' => $p['status_color'],
+                'contact' => $p['contact'], 'status' => $p['status'], 'status_color' => $p['status_color'],
                 'start_at' => $p['start_at'], 'hire' => $fin['hire'], 'sales' => $fin['sales'],
                 'costs' => $fin['subhire'] + $fin['staff'], 'total' => $fin['total'],
                 'received' => $fin['received'], 'outstanding' => $fin['outstanding'],
@@ -55,7 +55,7 @@ return [
         return [
             'columns' => [
                 'project'     => ['label' => 'Project', 'type' => 'link'],
-                'client'      => ['label' => 'Client'],
+                'contact'     => ['label' => ProductionContact::label()],
                 'status'      => ['label' => 'Status', 'type' => 'badge'],
                 'start_at'    => ['label' => 'Start', 'type' => 'date'],
                 'hire'        => ['label' => 'Hire', 'type' => 'money'],

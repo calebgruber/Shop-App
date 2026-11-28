@@ -1,5 +1,6 @@
 <?php
 defined('APP_ROOT') || exit;
+require_once APP_ROOT . '/app/lib/ProductionContact.php';
 
 /* ==========================================================================
  * Reports framework

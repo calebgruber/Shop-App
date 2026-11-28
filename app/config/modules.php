@@ -21,7 +21,6 @@ return [
             ['label' => 'Overview',  'path' => '',          'icon' => 'layout-dashboard'],
             ['label' => 'Shows',     'path' => 'shows',     'icon' => 'confetti'],
             ['label' => 'Calendar',  'path' => 'calendar',  'icon' => 'calendar'],
-            ['label' => 'Clients',   'path' => 'clients',   'icon' => 'building-store'],
             ['label' => 'Locations', 'path' => 'locations', 'icon' => 'map-pin'],
             ['label' => 'Settings',  'path' => 'settings',  'icon' => 'adjustments', 'permission' => 'projects.settings'],
         ],

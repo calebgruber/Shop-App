@@ -14,7 +14,7 @@
         if (className) el.className = className;
         return el;
     };
-    const text = value => value.replace(/\{\{(show|client|business|dates|reference)\}\}/g, (_, key) => data[key] || '');
+    const text = value => value.replace(/\{\{(show|contact|contact_label|client|business|dates|reference)\}\}/g, (_, key) => data[key] || '');
     const currency = value => data.currency + Number(value).toLocaleString('en-GB', {minimumFractionDigits: 2, maximumFractionDigits: 2});
     function renderPreview() {
         document.getElementById('document-definition').value = JSON.stringify(definition);
@@ -47,10 +47,9 @@
             }
             if (b.type === 'details') {
                 const p = node('p');
-                for (const [i, value] of [data.business, data.show, data.client, data.dates, data.reference].entries()) {
-                    p.append(node(i === 0 ? 'strong' : 'span', value));
-                    if (i < 4) p.append(node('br'));
-                }
+                p.append(node('strong', data.business), node('br'), node('span', data.show), node('br'),
+                    node('strong', data.contact_label + ':'), document.createTextNode(' ' + (data.contact ?? data.client ?? '')),
+                    node('br'), node('span', data.dates), node('br'), node('span', data.reference));
                 paper.append(p);
             }
             if (b.type === 'barcode') {
@@ -165,12 +164,16 @@
     });
     const updateWidths = () => {
         const total = widthControls.reduce((sum, control) => sum + Number(control.value), 0);
-        const valid = total === 100 && widthControls.every(control => control.value && control.validity.rangeUnderflow === false && control.validity.rangeOverflow === false && control.validity.stepMismatch === false);
+        const supported = widthControls.every(control => control.value && control.validity.rangeUnderflow === false && control.validity.rangeOverflow === false && control.validity.stepMismatch === false);
+        const valid = total === 100 && supported;
         widthControls[0].setCustomValidity(valid ? '' : 'Column widths must total 100%.');
         document.getElementById('document-width-warning').textContent = valid ? '' : 'Column widths total ' + total + '%; use 100% to save.';
-        if (valid) { definition.styles.column_widths = widthControls.map(control => Number(control.value)); renderPreview(); }
+        if (supported) { definition.styles.column_widths = widthControls.map(control => Number(control.value)); renderPreview(); }
     };
-    widthControls.forEach(control => control.addEventListener('input', updateWidths));
+    widthControls.forEach(control => {
+        control.addEventListener('input', updateWidths);
+        control.addEventListener('change', updateWidths);
+    });
     document.getElementById('add-block').addEventListener('click', () => {
         if (definition.blocks.length >= 30) return;
         const type = document.getElementById('add-block-type').value;

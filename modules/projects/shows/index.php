@@ -12,7 +12,7 @@ $q = trim((string) query('q', ''));
 $archived = query('archived') === '1';
 $status = (int) query('status', 0);
 $type = (int) query('type', 0);
-$client = (int) query('client', 0);
+$contact = str_in('contact', 190, 'get');
 $manager = (int) query('manager', 0);
 $from = projects_date_query('from');
 $to = projects_date_query('to');
@@ -21,14 +21,18 @@ $when = enum_in('when', ['', 'upcoming', 'current', 'past'], '', 'get');
 $where = ['p.deleted_at IS NULL', 'p.archived = :archived'];
 $params = ['archived' => $archived ? 1 : 0];
 if ($q !== '') {
-    $where[] = '(p.name LIKE :q1 OR c.name LIKE :q2 OR l.name LIKE :q3 OR p.description LIKE :q4)';
+    $where[] = '(p.name LIKE :q1 OR p.contact_name LIKE :q2 OR l.name LIKE :q3 OR p.description LIKE :q4)';
     $params += ['q1' => DB::like($q), 'q2' => DB::like($q), 'q3' => DB::like($q), 'q4' => DB::like($q)];
 }
-foreach (['status' => [$status, 'p.status_id'], 'type' => [$type, 'p.type_id'], 'client' => [$client, 'p.client_id'], 'manager' => [$manager, 'p.manager_id']] as $k => [$val, $col]) {
+foreach (['status' => [$status, 'p.status_id'], 'type' => [$type, 'p.type_id'], 'manager' => [$manager, 'p.manager_id']] as $k => [$val, $col]) {
     if ($val > 0) {
         $where[] = "$col = :f_$k";
         $params["f_$k"] = $val;
     }
+}
+if ($contact !== '') {
+    $where[] = 'p.contact_name LIKE :contact';
+    $params['contact'] = DB::like($contact);
 }
 if ($from) {
     $where[] = 'p.end_at >= :from';
@@ -53,13 +57,12 @@ $w = 'WHERE ' . implode(' AND ', $where);
 $from_sql = 'FROM projects p
    LEFT JOIN project_statuses s ON s.id = p.status_id
    LEFT JOIN project_types t ON t.id = p.type_id
-   LEFT JOIN clients c ON c.id = p.client_id
    LEFT JOIN locations l ON l.id = p.location_id
    LEFT JOIN users m ON m.id = p.manager_id';
 $sort = sort_sql([
     'name'    => 'p.name',
     'start'   => 'p.start_at',
-    'client'  => 'c.name',
+    'contact' => 'p.contact_name',
     'status'  => 's.sort_order',
     'type'    => 't.name',
     'manager' => 'm.first_name',
@@ -68,7 +71,7 @@ $sort = sort_sql([
 $p = paginate(
     "SELECT COUNT(*) $from_sql $w",
     "SELECT p.id, p.name, p.start_at, p.end_at, p.archived, s.name AS status_name, s.color AS status_color, t.name AS type_name, t.color AS type_color,
-            c.name AS client_name, l.name AS location_name, m.id AS manager_id, m.first_name, m.last_name, m.color,
+            p.contact_name AS client_name, l.name AS location_name, m.id AS manager_id, m.first_name, m.last_name, m.color,
             (SELECT COUNT(*) FROM project_assets pa WHERE pa.project_id = p.id) AS asset_count
      $from_sql $w {$sort[0]}, p.id DESC",
     $params
@@ -76,9 +79,8 @@ $p = paginate(
 
 $statusOpts = projects_status_options();
 $typeOpts = options_lookup('project_types');
-$clientOpts = projects_client_options(true);
 $userOpts = options_users(false);
-$filtersActive = $status || $type || $client || $manager || $from || $to || $when || $q !== '';
+$filtersActive = $status || $type || $contact !== '' || $manager || $from || $to || $when || $q !== '';
 ?>
 <div class="card">
     <div class="card-header d-block">
@@ -87,12 +89,12 @@ $filtersActive = $status || $type || $client || $manager || $from || $to || $whe
                 <div class="col-12 col-lg">
                     <div class="input-icon">
                         <span class="input-icon-addon"><?= icon('search') ?></span>
-                        <input type="search" name="q" value="<?= e($q) ?>" class="form-control" placeholder="Search name, client, location…">
+                        <input type="search" name="q" value="<?= e($q) ?>" class="form-control" placeholder="<?= e('Search name, ' . ProductionContact::label() . ', location…') ?>" aria-label="Search shows">
                     </div>
                 </div>
                 <div class="col-6 col-md-3 col-lg-2"><?= projects_filter_select('status', $statusOpts, $status ?: '', 'All statuses') ?></div>
                 <div class="col-6 col-md-3 col-lg-2"><?= projects_filter_select('type', $typeOpts, $type ?: '', 'All types') ?></div>
-                <div class="col-6 col-md-3 col-lg-2"><?= projects_filter_select('client', $clientOpts, $client ?: '', 'All clients') ?></div>
+                <div class="col-6 col-md-3 col-lg-2"><input type="search" name="contact" value="<?= e($contact) ?>" class="form-control" maxlength="190" placeholder="<?= e(ProductionContact::label()) ?>" aria-label="<?= e(ProductionContact::label()) ?>"></div>
                 <div class="col-6 col-md-3 col-lg-2"><?= projects_filter_select('manager', $userOpts, $manager ?: '', 'All managers') ?></div>
             </div>
             <div class="row g-2 align-items-center mt-1">
@@ -141,7 +143,7 @@ $filtersActive = $status || $type || $client || $manager || $from || $to || $whe
                 <thead><tr>
                     <?= sort_th('Project', 'name', $sort) ?>
                     <?= sort_th('Dates', 'start', $sort) ?>
-                    <?= sort_th('Client', 'client', $sort) ?>
+                    <?= sort_th(ProductionContact::label(), 'contact', $sort) ?>
                     <?= sort_th('Type', 'type', $sort) ?>
                     <?= sort_th('Status', 'status', $sort) ?>
                     <?= sort_th('Manager', 'manager', $sort) ?>

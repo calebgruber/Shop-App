@@ -43,10 +43,14 @@ $reject = function (callable $fn,string $name) use ($assert): void {
 };
 $save = function (int $pid,string $action,int $version,array $lines,array $extra=[]) use ($user): array {
     $post = $extra + ['action'=>$action,'version'=>(string)$version,'lines'=>json_encode($lines),'_csrf'=>'regression-token'];
+    $endpoint = $action === 'live' ? APP_ROOT.'/modules/operations/_workflow.php' : __DIR__.'/_order_actions.php';
+    $request = $action === 'live'
+        ? '$_POST=[];$_GET=["show_id"=>'.$pid.',"operations_api"=>"live","after_id"=>'.(int)($extra['after_id'] ?? 0).'];$scanOperation="prep";'
+        : '$_POST='.var_export($post,true).';';
     $code = 'require '.var_export(APP_ROOT.'/app/bootstrap.php',true).';require '.var_export(__DIR__.'/../_lib.php',true).';'
         .'$u=DB::one("SELECT id,password_hash FROM users WHERE id=?",['.(int)$user['id'].']);'
         .'$_SESSION=["user_id"=>$u["id"],"pw_fingerprint"=>password_fingerprint($u["password_hash"]),"_csrf"=>"regression-token"];'
-        .'$_POST='.var_export($post,true).';$pid='.$pid.';$project=projects_load($pid);require '.var_export(__DIR__.'/_order_actions.php',true).';';
+        .$request.'$pid='.$pid.';$project=projects_load($pid);require '.var_export($endpoint,true).';';
     $process = proc_open([PHP_BINARY,'-r',$code],[0=>['pipe','r'],1=>['pipe','w'],2=>['pipe','w']],$pipes,APP_ROOT);
     if (!is_resource($process)) {
         throw new RuntimeException('Could not start draft regression worker.');
@@ -171,6 +175,35 @@ try {
         $assert(($save($winner,'order_scan',0,[],$qcPost)['level'] ?? '')==='success',$mode.' endpoint QC allowed after project type disables assets');
         $reject(fn()=>$scan($winner,$asset,'qc',1),$mode.' duplicate QC rejected');
         $assert((int)DB::value('SELECT qc_quantity FROM project_assets WHERE project_id=? AND asset_id=?',[$winner,$asset])===$quantity,$mode.' QC counter persisted');
+        $beforeLive = DB::value('SELECT COUNT(*) FROM project_asset_operations WHERE project_id=?',[$winner]);
+        $beforeVersion = projects_order_header($winner)['version'];
+        $live = $save($winner,'live',0,[]);
+        $assert(count($live['receipts'])===5 && $live['allocations'][0]['state']['qc_quantity']===$quantity,$mode.' live endpoint exposes current counters and five lifecycle receipts');
+        $assert(DB::value('SELECT COUNT(*) FROM project_asset_operations WHERE project_id=?',[$winner])===$beforeLive && projects_order_header($winner)['version']===$beforeVersion,$mode.' live polling is read-only');
+        $lastReceipt = max(array_column($live['receipts'],'operation_id'));
+        $assert($save($winner,'live',0,[],['after_id'=>$lastReceipt])['receipts']===[],$mode.' live receipts cursor prevents duplicate history');
+    }
+    if (trim((string)shell_exec('command -v node'))!=='') {
+        $pid = $draftPid;
+        $project = projects_load($pid);
+        foreach (['_tab_order.php','_tab_scan.php'] as $template) {
+            ob_start();
+            require __DIR__.'/'.$template;
+            $html = ob_get_clean();
+            preg_match_all('/<script[^>]*>(.*?)<\/script>/s',$html,$scripts);
+            foreach ($scripts[1] as $source) {
+                $process = proc_open(['node','--check'],[0=>['pipe','r'],1=>['pipe','w'],2=>['pipe','w']],$pipes,APP_ROOT);
+                if (!is_resource($process)) {
+                    throw new RuntimeException('Could not start JavaScript syntax checker.');
+                }
+                fwrite($pipes[0],$source);
+                fclose($pipes[0]);
+                $error = stream_get_contents($pipes[2]);
+                fclose($pipes[1]);
+                fclose($pipes[2]);
+                $assert(proc_close($process)===0,$template.' rendered JavaScript syntax valid: '.$error);
+            }
+        }
     }
 } finally {
     if (DB::pdo()->inTransaction()) {

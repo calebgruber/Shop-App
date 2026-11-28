@@ -81,6 +81,7 @@ if (is_post()) {
     if ($section === 'business') {
         $values = [
             'business.name'            => str_in('business_name', 120),
+            'business.production_contact_label' => str_in('business_production_contact_label', 120) ?: 'Production Electrician',
             'business.currency'        => enum_in('business_currency', array_keys($currencies), 'GBP'),
             'business.currency_symbol' => str_in('business_currency_symbol', 5),
             'business.timezone'        => enum_in('business_timezone', $timezones, 'UTC'),
@@ -191,6 +192,7 @@ $cfg = (array) config('security', []);
             <div class="row">
                 <div class="col-md-6">
                     <?= form_input('business_name', 'Business name', setting('business.name', ''), ['required' => true, 'maxlength' => 120, 'icon' => 'building-store', 'hint' => 'Shown in the navigation bar, page titles and sign-in page.']) ?>
+                    <?= form_input('business_production_contact_label', 'Production contact label', setting('business.production_contact_label', 'Production Electrician'), ['maxlength' => 120, 'hint' => 'Company-preferred label for the free-text show contact. Leave blank for Production Electrician.']) ?>
                     <div class="row">
                         <div class="col-8"><?= form_select('business_currency', 'Currency', $currencies, setting('business.currency', 'GBP')) ?></div>
                         <div class="col-4"><?= form_input('business_currency_symbol', 'Symbol', setting('business.currency_symbol', '£'), ['required' => true, 'maxlength' => 5]) ?></div>
