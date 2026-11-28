@@ -168,6 +168,32 @@ try {
     $assert($save($target,'order_save',1,$source['lines'],[],$limited)['version']===2,'confirmed imported draft can be saved');
     $assert((float)DB::value('SELECT rental_price FROM project_order_lines WHERE project_id=? AND asset_type_id=?',[$target,$draftType])===17.5,'finance-less import preserves target price');
     $assert(DB::value('SELECT snapshot_json FROM project_order_revisions WHERE id=?',[$initial['revision_id']])===$initialJson,'copy and save leave source history unchanged');
+    projects_order_header($other,true);
+    DB::insert('project_assets',['project_id'=>$other,'asset_id'=>$draftAsset]);
+    DB::pdo()->beginTransaction();
+    DB::one('SELECT id FROM projects WHERE id=? FOR UPDATE',[$other]);
+    $readerCode = 'require '.var_export(APP_ROOT.'/app/bootstrap.php',true).';'
+        .'$u=DB::one("SELECT id,password_hash FROM users WHERE id=?",['.(int)$user['id'].']);'
+        .'$_SESSION=["user_id"=>$u["id"],"pw_fingerprint"=>password_fingerprint($u["password_hash"])];'
+        .'$_GET=["order_api"=>"import","source_id"=>'.$other.'];$GLOBALS["APP_ROUTE"]=["ids"=>['.$target.']];'
+        .'require '.var_export(__DIR__.'/view.php',true).';';
+    $reader = proc_open([PHP_BINARY,'-r',$readerCode],[0=>['pipe','r'],1=>['pipe','w'],2=>['pipe','w']],$readerPipes,APP_ROOT);
+    if (!is_resource($reader)) {
+        throw new RuntimeException('Could not start concurrent import worker.');
+    }
+    $children[] = [$reader,$readerPipes];
+    fclose($readerPipes[0]);
+    usleep(300000);
+    $assert(proc_get_status($reader)['running'],'import waits while source project is locked');
+    DB::delete('project_assets',['project_id'=>$other]);
+    DB::insert('project_order_lines',['project_id'=>$other,'asset_type_id'=>$draftType,'required_quantity'=>7]);
+    DB::update('project_orders',['version'=>1],['project_id'=>$other]);
+    DB::pdo()->commit();
+    $readerOutput = stream_get_contents($readerPipes[1]); $readerError = stream_get_contents($readerPipes[2]);
+    fclose($readerPipes[1]); fclose($readerPipes[2]);
+    $assert(proc_close($reader)===0,'concurrent import worker completed: '.$readerError);
+    $readerResult = json_decode($readerOutput,true,32,JSON_THROW_ON_ERROR);
+    $assert((int)$readerResult['lines'][0]['required_quantity']===7,'import reads one consistent post-commit source state');
     DB::update('roles',['permissions'=>json_encode(['projects.view'])],['id'=>$role]);
     $assert(!empty($import($target,['order_api'=>'import','source_id'=>$draftPid],$limited)['denied']),'import requires order edit permission');
     $legacy = DB::insert('projects',['name'=>'Legacy allocations '.bin2hex(random_bytes(4))]);
@@ -176,18 +202,32 @@ try {
     $scannedAsset = DB::insert('assets',['asset_type_id'=>$draftType,'tag'=>'SCANNED-'.bin2hex(random_bytes(8)),'quantity'=>2]);
     $receiptAsset = DB::insert('assets',['asset_type_id'=>$draftType,'tag'=>'RECEIPT-'.bin2hex(random_bytes(8)),'quantity'=>1]);
     $assets[]=$legacyAsset; $assets[]=$scannedAsset; $assets[]=$receiptAsset;
-    $legacyLine = DB::insert('project_assets',['project_id'=>$legacy,'asset_id'=>$legacyAsset,'quantity'=>1,'comment'=>'Legacy pick comment','custom_price'=>23]);
-    $scannedLine = DB::insert('project_assets',['project_id'=>$legacy,'asset_id'=>$scannedAsset,'quantity'=>1,'prepared_quantity'=>1,'comment'=>'Scanned pick comment']);
-    $receiptLine = DB::insert('project_assets',['project_id'=>$legacy,'asset_id'=>$receiptAsset,'quantity'=>1,'comment'=>'Receipt pick comment']);
+    $legacyLine = DB::insert('project_assets',['project_id'=>$legacy,'asset_id'=>$legacyAsset,'quantity'=>1,'comment'=>'Legacy pick comment','custom_price'=>23,'discount_pct'=>10]);
+    $scannedLine = DB::insert('project_assets',['project_id'=>$legacy,'asset_id'=>$scannedAsset,'quantity'=>1,'prepared_quantity'=>1,'comment'=>'Scanned pick comment','custom_price'=>19,'discount_pct'=>20]);
+    $receiptLine = DB::insert('project_assets',['project_id'=>$legacy,'asset_id'=>$receiptAsset,'quantity'=>1,'comment'=>'Receipt pick comment','custom_price'=>18,'discount_pct'=>15]);
     DB::insert('project_asset_operations',['project_id'=>$legacy,'asset_id'=>$receiptAsset,'operation'=>'prep','quantity'=>1,'request_key'=>bin2hex(random_bytes(16)),'receipt_json'=>'{}']);
     $assert(isset($import($target,['order_api'=>'import','source_id'=>$legacy])['error']),'version-zero legacy allocations cannot silently import as empty draft');
     $assert((int)DB::value('SELECT required_quantity FROM project_order_lines WHERE project_id=? AND asset_type_id=?',[$target,$draftType])===2,'rejected legacy import leaves target unchanged');
-    $assert(isset($save($legacy,'order_create',0,$draftLines)['revision_id']),'legacy show can create its initial order');
+    $oldHire = project_finance(projects_load($legacy))['hire'];
+    $assert(isset($save($legacy,'order_save',0,$draftLines)['error']) && isset($save($legacy,'order_create',0,$draftLines)['error']),'legacy first save and initial order blocked');
+    $assert((int)projects_order_header($legacy)['version']===0 && project_finance(projects_load($legacy))['hire']===$oldHire,'blocked conversion preserves version and legacy hire');
+    $assert((int)DB::value('SELECT COUNT(*) FROM project_order_revisions WHERE project_id=?',[$legacy])===0,'blocked conversion creates no revision');
+    $mixed = DB::insert('projects',['name'=>'Existing order with legacy allocation '.bin2hex(random_bytes(4))]);
+    $projects[] = $mixed;
+    $assert(isset($save($mixed,'order_create',0,$draftLines)['revision_id']),'initial order created on separate show');
+    DB::insert('project_assets',['project_id'=>$mixed,'asset_id'=>$legacyAsset,'comment'=>'Mixed legacy allocation']);
+    $mixedHtml = $showRequest($mixed,['tab'=>'order']);
+    $assert(str_contains($mixedHtml,'Mixed legacy allocation'),'legacy controls remain visible after initial order');
     $html = $showRequest($legacy,['tab'=>'order']);
-    $assert(str_contains($html,'Legacy pick comment') && str_contains($html,'Legacy unprepared allocations'),'legacy controls remain visible after initial order');
+    $assert(str_contains($html,'Legacy pick comment') && str_contains($html,'duplicate it to create a new product order'),'blocked legacy order offers history-preserving guidance');
     $assert(!str_contains($html,'Scanned pick comment') && !str_contains($html,'Receipt pick comment'),'prepared or receipted allocations not exposed in legacy editing controls');
     $print = $showRequest($legacy,['pick_list'=>'1'],[],$limited);
     $assert(str_contains($print,'Legacy pick comment') && str_contains($print,'Scanned pick comment') && str_contains($print,'Receipt pick comment'),'physical pick list includes all allocation comments without reports permission');
+    $noFinanceHtml = $showRequest($legacy,['tab'=>'finance'],[],$limited);
+    $assert(!str_contains($noFinanceHtml,'Physical allocation pricing'),'allocation pricing hidden without finance permission');
+    DB::update('roles',['permissions'=>json_encode(['projects.view','projects.finance'])],['id'=>$role]);
+    $financeHtml = $showRequest($legacy,['tab'=>'finance'],[],$limited);
+    $assert(str_contains($financeHtml,'Physical allocation pricing') && str_contains($financeHtml,DB::value('SELECT tag FROM assets WHERE id=?',[$scannedAsset])) && str_contains($financeHtml,DB::value('SELECT tag FROM assets WHERE id=?',[$receiptAsset])) && str_contains($financeHtml,e(money(19))) && str_contains($financeHtml,e(money(18))) && str_contains($financeHtml,'20%') && str_contains($financeHtml,'15%'),'finance-only user can inspect scanned and receipted allocation prices and discounts');
     $showRequest($legacy,[],['action'=>'asset_update','line_id'=>$scannedLine,'comment'=>'tampered','custom_price'=>'1','discount_pct'=>'0']);
     $showRequest($legacy,[],['action'=>'asset_remove','line_id'=>$scannedLine]);
     $assert(DB::value('SELECT comment FROM project_assets WHERE id=?',[$scannedLine])==='Scanned pick comment','prepared allocation cannot be edited or removed through legacy actions');

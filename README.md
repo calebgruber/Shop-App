@@ -75,6 +75,11 @@ own sub-menu, and pages inside a module use tabs.
    order and Operations. Existing unprepared legacy allocations remain manageable on Product order; physical
    allocation pick lists (including tags and comments) are available there and from the show menu. Documents
    separately provide order-revision paperwork. Legacy-only allocations cannot be copied as an empty draft.
+   A version-zero show with physical allocations cannot save or create a product order because that would replace
+   its legacy hire calculation. Retain the original show for finance and receipts and duplicate it for a new product
+   order. Removing an unprepared legacy allocation releases its reservation and may reduce historical hire charges;
+   it is not a migration. Prices, discounts and historical receipts are not automatically converted; the Finance tab
+   shows read-only allocation pricing.
    Shows use a free-text **Production Electrician** instead of a client selector; rename this field in
    **Admin › Settings › Business** to match your company. Existing show client names are migrated into this field.
    The location field has a create button that opens a modal and selects the new location without leaving the form.

@@ -19,6 +19,7 @@ foreach ($types as $k => $t) {
     $typeOpts[$k] = ['label' => $t['label'], 'icon' => $t['icon'], 'color' => $t['color']];
 }
 $tabFinance = url('projects/shows/' . $pid, ['tab' => 'finance']);
+$physicalFinance = project_asset_lines($project);
 ?>
 <div class="card-body">
     <div class="row row-cards mb-3">
@@ -33,6 +34,21 @@ $tabFinance = url('projects/shows/' . $pid, ['tab' => 'finance']);
         <div class="col-auto"><?= icon('info-circle') ?> Total = hire + sales + sub-hire + staff; outstanding = total − received.</div>
     </div>
 </div>
+
+<?php if ($physicalFinance): ?>
+    <div class="card-body border-top">
+        <h3>Physical allocation pricing</h3>
+        <p class="text-secondary small">Read-only allocation prices, including scanned items. The equipment hire total uses these allocations only for a version-zero legacy show; otherwise it uses the product order.</p>
+        <div class="table-responsive"><table class="table table-vcenter">
+            <thead><tr><th>Asset</th><th>Quantity</th><th>Custom unit price</th><th>Discount</th><th>Allocation hire total</th></tr></thead>
+            <tbody><?php foreach ($physicalFinance as $line): ?>
+                <tr><td><?= e($line['tag']) ?> · <?= e($line['type_name']) ?></td><td><?= (int)$line['quantity'] ?></td>
+                    <td><?= $line['custom_price'] === null ? 'Calculated' : e(money($line['custom_price'])) ?></td>
+                    <td><?= e(rtrim(rtrim(number_format((float)$line['discount_pct'],2,'.',''),'0'),'.')) ?>%</td><td><?= e(money($line['line_price'])) ?></td></tr>
+            <?php endforeach; ?></tbody>
+        </table></div>
+    </div>
+<?php endif; ?>
 
 <?php if (!$payments): ?>
     <div class="card-body border-top"><?= empty_state('No payments or charges', 'Record money received, sales, sub-hire and staff costs below.', 'coin') ?></div>

@@ -46,11 +46,25 @@ if (in_array(query('order_api'),['revision','latest','version','import_options',
                 json_response(['error'=>'Source revision is invalid.'], 422);
             }
         } else {
-            $snapshot = projects_order_snapshot($source);
-            if (!$snapshot['lines'] && (int)projects_order_header($sourceId)['version'] === 0
-                && DB::value('SELECT 1 FROM project_assets WHERE project_id=? LIMIT 1', [$sourceId])) {
-                json_response(['error'=>'Legacy allocations cannot be copied; convert to a product order first.'], 422);
+            DB::run('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ');
+            $result = DB::transaction(function () use ($sourceId) {
+                DB::one('SELECT id FROM projects WHERE id=? FOR UPDATE', [$sourceId]);
+                $source = projects_load($sourceId);
+                if (!$source || !$source['uses_assets']) {
+                    return ['error'=>'Source show not found.', 'status'=>404];
+                }
+                $header = DB::one('SELECT * FROM project_orders WHERE project_id=? FOR UPDATE', [$sourceId]);
+                $snapshot = projects_order_snapshot($source);
+                if (!$snapshot['lines'] && (int)($header['version'] ?? 0) === 0
+                    && DB::value('SELECT 1 FROM project_assets WHERE project_id=? LIMIT 1', [$sourceId])) {
+                    return ['error'=>'Legacy allocations cannot be copied as an order; retain the source for history and create a product order in a new show.', 'status'=>422];
+                }
+                return ['snapshot'=>$snapshot];
+            });
+            if (isset($result['error'])) {
+                json_response(['error'=>$result['error']], $result['status']);
             }
+            $snapshot = $result['snapshot'];
         }
         json_response(projects_order_public_snapshot($snapshot));
     }

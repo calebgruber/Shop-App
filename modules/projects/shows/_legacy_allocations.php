@@ -17,7 +17,7 @@ $legacyHere = url('projects/shows/'.$pid);
 ?>
 <div class="card-body border-top" id="legacy-allocations">
     <h3>Legacy unprepared allocations</h3>
-    <p class="text-secondary">These existing allocations still reserve stock, including after an initial order is created. Edit or remove them here; add products through the order and prepare stock through Operations. Scanned allocations are retained and cannot be edited or removed here.</p>
+    <p class="text-secondary">These existing allocations still reserve stock, including after an initial order is created. Removing an allocation releases its stock reservation and can reduce historical hire charges; it is not an order migration. Scanned allocations are retained and cannot be edited or removed here.</p>
     <div class="table-responsive"><table class="table table-vcenter">
         <thead><tr><th>Asset</th><th>Quantity</th><th>Status</th><th>Comment<?= $legacyPrices ? ' / price' : '' ?></th><?php if ($canOrder): ?><th>Remove</th><?php endif; ?></tr></thead>
         <tbody>
@@ -48,7 +48,7 @@ $legacyHere = url('projects/shows/'.$pid);
                         </form>
                     <?php else: ?><?= e($legacy['comment'] ?: '—') ?><?php endif; ?>
                 </td>
-                <?php if ($canOrder): ?><td><?= post_button($legacyHere, 'Remove', 'trash', 'btn-sm btn-outline-danger', ['action'=>'asset_remove','line_id'=>$legacy['id'],'tab'=>'order'], 'Remove this unprepared legacy allocation?') ?></td><?php endif; ?>
+                <?php if ($canOrder): ?><td><?= post_button($legacyHere, 'Remove', 'trash', 'btn-sm btn-outline-danger', ['action'=>'asset_remove','line_id'=>$legacy['id'],'tab'=>'order'], 'Remove this unprepared legacy allocation? This releases its stock reservation and can reduce historical hire charges. This does not migrate it to the order.') ?></td><?php endif; ?>
             </tr>
         <?php endforeach; ?>
         </tbody>

@@ -6,12 +6,16 @@ $orderSnapshot = projects_order_public_snapshot(projects_order_snapshot($project
 $revisions = DB::all('SELECT id,revision_number,created_at FROM project_order_revisions WHERE project_id=? ORDER BY revision_number DESC LIMIT 200', [$pid]);
 $canOrder = can('projects.assets');
 $canPrice = can('projects.finance');
+$legacyBlock = (int)$orderHeader['version'] === 0 && (bool)DB::value('SELECT 1 FROM project_assets WHERE project_id=? LIMIT 1', [$pid]);
 $packages = projects_order_packages();
 $importShows = $canOrder && can('projects.view') ? DB::all(
     'SELECT p.id,p.name FROM projects p LEFT JOIN project_types t ON t.id=p.type_id WHERE p.id<>? AND p.deleted_at IS NULL AND COALESCE(t.uses_assets,1)=1 ORDER BY p.name,p.id', [$pid]
 ) : [];
 ?>
 <div class="card-body border-bottom">
+    <?php if ($legacyBlock): ?>
+    <div class="alert alert-warning" role="alert">Saving an order would replace legacy allocation hire charges. Retain this show for finance and receipts and duplicate it to create a new product order. Historical receipts and prices are not converted.</div>
+    <?php endif; ?>
     <div class="row g-2 align-items-end">
         <div class="col-md-4"><label class="form-label" for="orderSearch">Search products in this category / order</label><input class="form-control" id="orderSearch" type="search" placeholder="Product code, name or description"></div>
         <div class="col-md-3"><label class="form-label" for="orderCategory">Category</label><select id="orderCategory" class="form-select"><option value="">All categories</option><?php foreach (array_unique(array_column($catalog,'category_name')) as $category): ?><option value="<?= e($category ?? '') ?>"><?= e($category ?: 'Uncategorised') ?></option><?php endforeach; ?></select></div>
@@ -22,14 +26,14 @@ $importShows = $canOrder && can('projects.view') ? DB::all(
     <div class="d-flex flex-wrap gap-2 mt-3 align-items-center">
         <label for="orderRevision">View saved revision</label>
         <select id="orderRevision" class="form-select w-auto"><option value="">Current editable draft</option><?php foreach ($revisions as $revision): ?><option value="<?= (int)$revision['id'] ?>">Revision <?= (int)$revision['revision_number'] ?> · <?= e($revision['created_at']) ?></option><?php endforeach; ?></select>
-        <?php if ($canOrder): ?><button class="btn btn-primary btn-sm" id="orderSnapshot" type="button"><?= $orderHeader['created_at'] ? 'Create revision snapshot' : 'Create initial order' ?></button><button class="btn btn-sm" id="orderSave" type="button">Save draft now</button><?php endif; ?>
+        <?php if ($canOrder): ?><button class="btn btn-primary btn-sm" id="orderSnapshot" type="button" <?= $legacyBlock ? 'disabled' : '' ?>><?= $orderHeader['created_at'] ? 'Create revision snapshot' : 'Create initial order' ?></button><button class="btn btn-sm" id="orderSave" type="button" <?= $legacyBlock ? 'disabled' : '' ?>>Save draft now</button><?php endif; ?>
         <button class="btn btn-sm" id="orderExport" type="button">Download displayed order JSON</button>
         <a class="btn btn-sm" href="<?= e(url('projects/shows/'.$pid,['tab'=>'order'])) ?>">Reload latest</a>
         <strong class="ms-auto" id="orderRentalTotal"></strong>
     </div>
     <?php if ($canOrder && can('projects.view')): ?>
     <div class="d-flex flex-wrap gap-2 align-items-end mt-3">
-        <div><label class="form-label" for="orderImportShow">Copy from another show</label><select id="orderImportShow" class="form-select"><option value="">Choose a show…</option><?php foreach ($importShows as $show): ?><option value="<?= (int)$show['id'] ?>"><?= e($show['name']) ?> · #<?= (int)$show['id'] ?></option><?php endforeach; ?></select></div>
+        <div><label class="form-label" for="orderImportShow">Copy from another show</label><select id="orderImportShow" class="form-select" <?= $legacyBlock ? 'disabled' : '' ?>><option value="">Choose a show…</option><?php foreach ($importShows as $show): ?><option value="<?= (int)$show['id'] ?>"><?= e($show['name']) ?> · #<?= (int)$show['id'] ?></option><?php endforeach; ?></select></div>
         <div><label class="form-label" for="orderImportRevision">Source version</label><select id="orderImportRevision" class="form-select" disabled><option value="">Current draft</option></select></div>
         <button class="btn btn-sm" type="button" id="orderImport" disabled>Copy into this draft…</button>
     </div>
@@ -37,10 +41,10 @@ $importShows = $canOrder && can('projects.view') ? DB::all(
     <?php endif; ?>
     <?php if ($canOrder): ?>
     <div class="d-flex flex-wrap gap-2 align-items-center mt-2">
-        <button class="btn btn-sm" type="button" id="orderAccessories">Include linked product accessories</button>
-        <select id="orderPackage" class="form-select w-auto" aria-label="Package"><option value="">Choose package…</option><?php foreach($packages as $package): ?><option value="<?= (int)$package['id'] ?>"><?= e($package['name']) ?></option><?php endforeach; ?></select>
-        <input id="orderPackageQuantity" type="number" class="form-control w-auto" min="1" max="100000" step="1" value="1" aria-label="Number of packages">
-        <button class="btn btn-sm" type="button" id="orderAddPackage">Add package contents</button>
+        <button class="btn btn-sm" type="button" id="orderAccessories" <?= $legacyBlock ? 'disabled' : '' ?>>Include linked product accessories</button>
+        <select id="orderPackage" class="form-select w-auto" aria-label="Package" <?= $legacyBlock ? 'disabled' : '' ?>><option value="">Choose package…</option><?php foreach($packages as $package): ?><option value="<?= (int)$package['id'] ?>"><?= e($package['name']) ?></option><?php endforeach; ?></select>
+        <input id="orderPackageQuantity" type="number" class="form-control w-auto" min="1" max="100000" step="1" value="1" aria-label="Number of packages" <?= $legacyBlock ? 'disabled' : '' ?>>
+        <button class="btn btn-sm" type="button" id="orderAddPackage" <?= $legacyBlock ? 'disabled' : '' ?>>Add package contents</button>
     </div>
     <?php endif; ?>
     <p class="text-secondary small mb-0 mt-2">Edits autosave only the draft. Explicitly create the initial order before any revision or stock operation. Only the manual revision button captures a new immutable snapshot of the current draft; initial and historical snapshots never change. Availability is advisory until physical preparation. Return releases stock; QC records a post-return check. Rental is the unit price for the entire show period. Accessories multiply required/spare quantities; packages add declared contents × count.</p>
@@ -53,7 +57,7 @@ $importShows = $canOrder && can('projects.view') ? DB::all(
     const catalog = <?= json_encode($catalog, JSON_HEX_TAG|JSON_HEX_AMP|JSON_HEX_APOS|JSON_HEX_QUOT) ?>;
     const initial = <?= json_encode($orderSnapshot, JSON_HEX_TAG|JSON_HEX_AMP|JSON_HEX_APOS|JSON_HEX_QUOT) ?>;
     const packages = <?= json_encode($packages, JSON_HEX_TAG|JSON_HEX_AMP|JSON_HEX_APOS|JSON_HEX_QUOT) ?>;
-    const canEdit = <?= $canOrder ? 'true' : 'false' ?>, canPrice = <?= $canPrice ? 'true' : 'false' ?>;
+    const canEdit = <?= $canOrder && !$legacyBlock ? 'true' : 'false' ?>, canPrice = <?= $canPrice ? 'true' : 'false' ?>;
     const endpoint = <?= json_encode(url('projects/shows/'.$pid), JSON_HEX_TAG) ?>, csrf = <?= json_encode(csrf_token()) ?>;
     let displayedProject = initial.project, displayedNumber = null, created = <?= $orderHeader['created_at'] ? 'true' : 'false' ?>, version = <?= (int)$orderHeader['version'] ?>, draft = initial.lines, latest = structuredClone(draft), timer, dirty = false, busy = false, conflict = false, generation = 0, historical = false, revisionLoading = false, revisionRequest = 0, displayedRevision = '';
     const status = document.getElementById('orderSaveStatus'), body = document.querySelector('#productOrder tbody'), revision = document.getElementById('orderRevision');
@@ -150,7 +154,7 @@ $importShows = $canOrder && can('projects.view') ? DB::all(
             if(captured === generation) { dirty = false; msg(result.revision_id ? 'Immutable snapshot '+result.revision_number+' created' : 'Draft saved · No revision created'); } else { msg('Unsaved changes…'); }
             if(result.revision_id) { addRevision(result); created=true; document.getElementById('orderSnapshot').textContent='Create revision snapshot'; }
         } catch(error) { conflict = error.status === 409; msg(error.message + (conflict ? ' Download your edits before reloading.' : ' Click Save draft now to retry.'),true); }
-        finally { busy = false; document.getElementById('orderSnapshot')?.toggleAttribute('disabled',historical || revisionLoading || conflict); if(dirty && captured !== generation && !conflict) timer = setTimeout(()=>save(),800); }
+        finally { busy = false; document.getElementById('orderSnapshot')?.toggleAttribute('disabled',!canEdit || historical || revisionLoading || conflict); if(dirty && captured !== generation && !conflict) timer = setTimeout(()=>save(),800); }
     }
     body.addEventListener('input', event => {
         if(!canEdit || historical || revisionLoading) return;
@@ -218,7 +222,7 @@ $importShows = $canOrder && can('projects.view') ? DB::all(
         finally {
             busy = false; revisionLoading = false;
             body.querySelectorAll('input').forEach(el=>el.disabled=!canEdit || historical);
-            document.getElementById('orderSnapshot')?.toggleAttribute('disabled',historical);
+            document.getElementById('orderSnapshot')?.toggleAttribute('disabled',!canEdit || historical || conflict);
             if(dirty && !conflict) timer = setTimeout(()=>save(),800);
         }
     });
@@ -259,10 +263,10 @@ $importShows = $canOrder && can('projects.view') ? DB::all(
             historical = Boolean(requestedRevision); displayedRevision = requestedRevision; draft = data.lines;
             displayedProject = data.project; displayedNumber = data.revision_number ?? null;
             if(!historical) { version = data.version; latest = structuredClone(draft); conflict = false; }
-            render(draft); document.getElementById('orderSnapshot')?.toggleAttribute('disabled',historical); msg(historical ? 'Earlier revision · Read-only' : 'Tracking current draft');
+            render(draft); document.getElementById('orderSnapshot')?.toggleAttribute('disabled',!canEdit || historical || conflict); msg(historical ? 'Earlier revision · Read-only' : 'Tracking current draft');
         } catch(error) {
             if(request !== revisionRequest) return;
-            selectRevision(displayedRevision); render(draft); document.getElementById('orderSnapshot')?.toggleAttribute('disabled',historical); msg(error.message,true);
+            selectRevision(displayedRevision); render(draft); document.getElementById('orderSnapshot')?.toggleAttribute('disabled',!canEdit || historical || conflict); msg(error.message,true);
         } finally { if(request === revisionRequest) revisionLoading=false; }
     });
     document.getElementById('orderExport').addEventListener('click',() => {
