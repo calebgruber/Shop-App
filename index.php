@@ -1,122 +1,42 @@
 <?php
 /**
- * Front controller – every request (except static files in /assets) is routed
- * through here by .htaccess.
+ * Entry point. Deliberately written in old-PHP-compatible syntax so that, on a
+ * host running an unsupported PHP version or missing a required extension, we
+ * can show a clear "how to fix" page instead of a blank HTTP 500.
+ * The real front controller is app/front.php.
  */
-declare(strict_types=1);
-
 define('APP_ROOT', __DIR__);
-require APP_ROOT . '/app/bootstrap.php';
 
-send_security_headers();
-
-// Request path relative to the install folder
-$uriPath = (string) parse_url($_SERVER['REQUEST_URI'] ?? '/', PHP_URL_PATH);
-$base = base_path();
-if ($base !== '' && str_starts_with($uriPath, $base)) {
-    $uriPath = substr($uriPath, strlen($base));
+$rmsProblems = array();
+if (PHP_VERSION_ID < 80100) {
+    $rmsProblems[] = 'PHP 8.1 or newer is required, this server is running PHP ' . PHP_VERSION
+        . '. In cPanel open "MultiPHP Manager" (or "Select PHP Version") and choose PHP 8.1, 8.2 or 8.3 for this domain.';
 }
-if (str_starts_with($uriPath, '/index.php')) {
-    $uriPath = substr($uriPath, 10);
+$rmsExtensions = array('pdo_mysql', 'mbstring', 'fileinfo', 'dom', 'openssl', 'json', 'ctype', 'session');
+foreach ($rmsExtensions as $rmsExt) {
+    if (!extension_loaded($rmsExt)) {
+        $rmsProblems[] = 'The PHP extension "' . $rmsExt . '" is not enabled. In cPanel open "Select PHP Version" › Extensions'
+            . ' (or ask your host to install ea-php-' . $rmsExt . ') and tick "' . $rmsExt . '".';
+    }
 }
 
-// Force HTTPS on real hosts
-$host = strtolower((string) ($_SERVER['HTTP_HOST'] ?? ''));
-$isLocal = preg_match('/^(localhost|127\.0\.0\.1|\[::1\])(:\d+)?$/', $host) === 1;
-if (APP_INSTALLED && config('security.force_https', true) && !$isLocal && !is_https()) {
-    header('Location: https://' . $host . ($_SERVER['REQUEST_URI'] ?? '/'), true, 301);
+if ($rmsProblems) {
+    if (!headers_sent()) {
+        header('HTTP/1.1 503 Service Unavailable', true, 503);
+        header('Content-Type: text/html; charset=UTF-8');
+        header('Cache-Control: no-store');
+        header('X-Content-Type-Options: nosniff');
+    }
+    echo '<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">'
+        . '<title>Server requirements not met</title></head>'
+        . '<body style="font-family:system-ui,sans-serif;max-width:46rem;margin:3rem auto;padding:0 1rem;color:#1d273b">'
+        . '<h1 style="font-size:1.4rem">This server is not ready to run the app yet</h1>'
+        . '<p>Please fix the following, then reload this page:</p><ul>';
+    foreach ($rmsProblems as $rmsProblem) {
+        echo '<li style="margin:.5rem 0">' . htmlspecialchars($rmsProblem, ENT_QUOTES, 'UTF-8') . '</li>';
+    }
+    echo '</ul></body></html>';
     exit;
 }
 
-session_boot();
-
-$route = Router::resolve($uriPath);
-$GLOBALS['APP_ROUTE'] = $route;
-$GLOBALS['APP_PAGE'] = ['layout' => 'app'];
-$first = $route['parts'][0] ?? '';
-
-// Not installed yet: only the installer is reachable
-if (!APP_INSTALLED && $first !== 'install') {
-    redirect('install');
-}
-
-try {
-    if (is_post() && !csrf_valid()) {
-        abort(419, 'Your form expired. Please go back, refresh the page and try again.');
-    }
-
-    $public = in_array($first, ['login', 'install'], true);
-    $user = APP_INSTALLED ? auth_user() : null;
-    if (!$public && !$user) {
-        if ($first === 'sort' || str_contains((string) ($_SERVER['HTTP_ACCEPT'] ?? ''), 'application/json')) {
-            json_response(['error' => 'Not signed in'], 401);
-        }
-        $next = ($route['path'] ?? '') !== '' ? '/' . $route['path'] : '';
-        redirect('login', $next ? ['next' => $next] : []);
-    }
-
-    if ($user && (int) $user['must_change_password'] === 1 && !in_array($first, ['account', 'logout'], true)) {
-        flash('warning', 'Please set a new password before continuing.');
-        redirect('account', ['tab' => 'security']);
-    }
-
-    if ($route['status'] !== 200 || !$route['file']) {
-        abort(404);
-    }
-
-    if ($route['module']) {
-        $m = module($route['module']);
-        if (!$m || !$m['enabled']) {
-            abort(404);
-        }
-        if (!can($m['permission'])) {
-            abort(403, 'You do not have access to the ' . $m['label'] . ' module.');
-        }
-        foreach ($m['menu'] as $item) {
-            if ($item['path'] !== '' && $item['path'] === $route['page'] && !empty($item['permission']) && !can($item['permission'])) {
-                abort(403);
-            }
-        }
-    }
-
-    ob_start();
-    (static function (string $__file, array $route) {
-        $id = $route['id'];
-        $ids = $route['ids'];
-        require $__file;
-    })($route['file'], $route);
-    $content = (string) ob_get_clean();
-} catch (HttpException $ex) {
-    while (ob_get_level() > 0) {
-        ob_end_clean();
-    }
-    http_response_code($ex->status);
-    if (str_contains((string) ($_SERVER['HTTP_ACCEPT'] ?? ''), 'application/json')) {
-        json_response(['error' => $ex->getMessage() ?: 'Error'], $ex->status);
-    }
-    $GLOBALS['APP_PAGE'] = ['layout' => APP_INSTALLED && auth_user() ? 'app' : 'auth', 'title' => 'Error ' . $ex->status];
-    ob_start();
-    $status = $ex->status;
-    $message = $ex->getMessage();
-    require APP_ROOT . '/app/views/error.php';
-    $content = (string) ob_get_clean();
-} catch (Throwable $ex) {
-    while (ob_get_level() > 0) {
-        ob_end_clean();
-    }
-    error_log((string) $ex);
-    http_response_code(500);
-    $GLOBALS['APP_PAGE'] = ['layout' => APP_INSTALLED && auth_user() ? 'app' : 'auth', 'title' => 'Something went wrong'];
-    ob_start();
-    $status = 500;
-    $message = config('debug') ? $ex->getMessage() . ' in ' . $ex->getFile() . ':' . $ex->getLine() : 'An unexpected error occurred. It has been logged.';
-    require APP_ROOT . '/app/views/error.php';
-    $content = (string) ob_get_clean();
-}
-
-$layout = $GLOBALS['APP_PAGE']['layout'] ?? 'app';
-if ($layout === false) {
-    echo $content;
-    exit;
-}
-require APP_ROOT . '/app/views/' . ($layout === 'auth' ? 'auth' : 'layout') . '.php';
+require APP_ROOT . '/app/front.php';

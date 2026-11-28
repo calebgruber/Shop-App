@@ -1,7 +1,7 @@
 <?php
 defined('APP_ROOT') || exit;
 
-// Only POST (with CSRF, verified by index.php) can sign out – avoids logout CSRF via <img src>.
+// Only POST (with CSRF, verified by app/front.php) can sign out – avoids logout CSRF via <img src>.
 if (!is_post()) {
     redirect('');
 }

@@ -71,9 +71,25 @@ By default Tabler, its libraries and Tabler Icons load from the jsDelivr CDN. To
 The app detects the local copy automatically. You can force either source with `tabler.source` in
 `app/config/config.php`.
 
+### Troubleshooting: "500 Internal Server Error" on every page
+1. **Read the error.** Before installation the app shows fatal errors on screen. They are also logged to
+   `storage/logs/php-error.log`, or to cPanel's `error_log` file in the site folder if `storage/logs` isn't writable.
+   cPanel › *Metrics › Errors* shows Apache errors.
+2. **PHP version / extensions.** A page titled *"This server is not ready to run the app yet"* lists what to change
+   in *MultiPHP Manager* / *Select PHP Version*. PHP 8.1+ is required.
+3. **Permissions.** On suPHP/suEXEC hosts PHP refuses to run files or folders that are group/world-writable. Use
+   755 for folders and 644 for files (never 777). In a terminal: `find . -type d -exec chmod 755 {} +` and
+   `find . -type f -exec chmod 644 {} +`.
+4. **.htaccess.** If the Apache error log mentions *".htaccess: ... not allowed here"*, your host limits which
+   directives `.htaccess` may use. Remove the line it names (usually `Options` or a `php_value`) from `.htaccess`.
+5. **Document root.** The folder containing `index.php` and `.htaccess` must be the domain/sub-domain's document root
+   (or a sub-folder of it). Don't upload the files nested one level deeper (e.g. `public_html/Shop-App/`) unless you
+   browse to that sub-folder.
+
 ## Project layout
 ```
-index.php               Front controller (routing, auth, CSRF, layout)
+index.php               Entry point: checks PHP version + extensions, then loads app/front.php
+app/front.php           Front controller (routing, auth, CSRF, layout)
 app/bootstrap.php       Config, DB, security headers
 app/lib/                Framework: DB, Router, Auth, View (Tabler form helpers), Files, Domain (pricing)
 app/config/             modules.php (6 modules + menus), permissions.php, config.php (generated)
