@@ -94,7 +94,7 @@ $fin = $showFinance ? project_finance($project) : null;
             <?php if ($project['uses_assets']): ?>
                 <div class="card mb-3">
                     <div class="card-header"><h3 class="card-title"><?= icon('packages', 'me-2') ?>Kit progress</h3>
-                        <div class="card-actions"><a href="<?= e(url('projects/shows/' . $pid, ['tab' => 'assets'])) ?>" class="btn btn-sm">Open</a></div></div>
+                        <div class="card-actions"><a href="<?= e(url('projects/shows/' . $pid, ['tab' => 'order'])) ?>" class="btn btn-sm">Open order</a></div></div>
                     <div class="card-body">
                         <?php if (!$assetTotal): ?>
                             <div class="text-secondary">No assets assigned yet.</div>

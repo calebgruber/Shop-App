@@ -10,9 +10,10 @@ defined('APP_ROOT') || exit;
 require_once __DIR__ . '/../_lib.php';
 
 $action = (string) input('action', '');
-$backTab = enum_in('tab', ['overview', 'assets', 'finance', 'notes', 'files', 'log'], 'overview');
+$backTab = input('tab') === 'assets' ? 'order' : enum_in('tab', ['overview', 'order', 'finance', 'notes', 'files', 'log'], 'overview');
 $back = function (string $tab = '') use ($pid, $backTab): never {
     $tab = $tab ?: $backTab;
+    $tab = $tab === 'assets' ? 'order' : $tab;
     redirect('projects/shows/' . $pid, $tab === 'overview' ? [] : ['tab' => $tab]);
 };
 $defaultAssignment = fn () => DB::value('SELECT id FROM assignment_statuses ORDER BY sort_order, id LIMIT 1') ?: null;
@@ -24,6 +25,12 @@ $owned = function (string $table, string $key) use ($pid): array {
     $row = $id ? DB::one('SELECT * FROM `' . $table . '` WHERE id = ? AND project_id = ?', [$id, $pid]) : null;
     return $row ?? abort(404);
 };
+
+if ($action === 'assets_add') {
+    require_perm('projects.assets');
+    flash('warning', 'Add products to the order, then prepare stock through Operations.');
+    $back('order');
+}
 
 switch ($action) {
     /* ---------------------------------------------------------------- project */
@@ -78,7 +85,7 @@ switch ($action) {
 
     case 'duplicate':
         require_perm('projects.create');
-        $newId = DB::transaction(function () use ($pid, $defaultAssignment) {
+        $newId = DB::transaction(function () use ($pid) {
             $src = DB::one('SELECT * FROM projects WHERE id = ?', [$pid]);
             $copy = array_intersect_key($src, array_flip([
                 'parent_id', 'client_id', 'contact_name', 'location_id', 'manager_id', 'type_id', 'description',
@@ -89,13 +96,6 @@ switch ($action) {
             $copy['created_by'] = auth_id();
             $newId = DB::insert('projects', $copy);
             projects_order_header($newId,true);
-            $as = $defaultAssignment();
-            foreach (DB::all('SELECT * FROM project_assets WHERE project_id = ?', [$pid]) as $l) {
-                DB::insert('project_assets', [
-                    'project_id' => $newId, 'asset_id' => $l['asset_id'], 'assignment_status_id' => $as,
-                    'custom_price' => $l['custom_price'], 'discount_pct' => $l['discount_pct'], 'comment' => $l['comment'], 'quantity'=>$l['quantity'],
-                ]);
-            }
             $orderLines = DB::all('SELECT * FROM project_order_lines WHERE project_id=?',[$pid]);
             if ($orderLines) {
                 $header = projects_order_header($newId,true);

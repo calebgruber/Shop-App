@@ -7,6 +7,9 @@ $revisions = DB::all('SELECT id,revision_number,created_at FROM project_order_re
 $canOrder = can('projects.assets');
 $canPrice = can('projects.finance');
 $packages = projects_order_packages();
+$importShows = $canOrder && can('projects.view') ? DB::all(
+    'SELECT p.id,p.name FROM projects p LEFT JOIN project_types t ON t.id=p.type_id WHERE p.id<>? AND p.deleted_at IS NULL AND COALESCE(t.uses_assets,1)=1 ORDER BY p.name,p.id', [$pid]
+) : [];
 ?>
 <div class="card-body border-bottom">
     <div class="row g-2 align-items-end">
@@ -16,13 +19,21 @@ $packages = projects_order_packages();
         <div class="col-md-3"><span id="orderSaveStatus" role="status" aria-live="polite"><?= $orderHeader['created_at'] ? 'Order created · Draft saved' : 'Draft only · Create initial order when ready' ?></span></div>
     </div>
     <div class="d-flex flex-wrap gap-2 mt-3 align-items-center">
-        <label for="orderRevision">Revision</label>
-        <select id="orderRevision" class="form-select w-auto"><option value="">Track latest</option><?php foreach ($revisions as $revision): ?><option value="<?= (int)$revision['id'] ?>">Revision <?= (int)$revision['revision_number'] ?> · <?= e($revision['created_at']) ?></option><?php endforeach; ?></select>
-        <?php if ($canOrder): ?><button class="btn btn-primary btn-sm" id="orderSnapshot" type="button"><?= $orderHeader['created_at'] ? 'Create manual revision' : 'Create initial order' ?></button><button class="btn btn-sm" id="orderSave" type="button">Save draft now</button><?php endif; ?>
+        <label for="orderRevision">View saved revision</label>
+        <select id="orderRevision" class="form-select w-auto"><option value="">Current editable draft</option><?php foreach ($revisions as $revision): ?><option value="<?= (int)$revision['id'] ?>">Revision <?= (int)$revision['revision_number'] ?> · <?= e($revision['created_at']) ?></option><?php endforeach; ?></select>
+        <?php if ($canOrder): ?><button class="btn btn-primary btn-sm" id="orderSnapshot" type="button"><?= $orderHeader['created_at'] ? 'Create revision snapshot' : 'Create initial order' ?></button><button class="btn btn-sm" id="orderSave" type="button">Save draft now</button><?php endif; ?>
         <button class="btn btn-sm" id="orderExport" type="button">Download displayed order JSON</button>
         <a class="btn btn-sm" href="<?= e(url('projects/shows/'.$pid,['tab'=>'order'])) ?>">Reload latest</a>
         <strong class="ms-auto" id="orderRentalTotal"></strong>
     </div>
+    <?php if ($canOrder && can('projects.view')): ?>
+    <div class="d-flex flex-wrap gap-2 align-items-end mt-3">
+        <div><label class="form-label" for="orderImportShow">Copy from another show</label><select id="orderImportShow" class="form-select"><option value="">Choose a show…</option><?php foreach ($importShows as $show): ?><option value="<?= (int)$show['id'] ?>"><?= e($show['name']) ?> · #<?= (int)$show['id'] ?></option><?php endforeach; ?></select></div>
+        <div><label class="form-label" for="orderImportRevision">Source version</label><select id="orderImportRevision" class="form-select" disabled><option value="">Current draft</option></select></div>
+        <button class="btn btn-sm" type="button" id="orderImport" disabled>Copy into this draft…</button>
+    </div>
+    <p class="text-secondary small mb-0 mt-2">Copy replaces this draft only after confirmation; source and saved revisions remain unchanged. Prepared stock limits still apply. Create a snapshot separately when ready.</p>
+    <?php endif; ?>
     <?php if ($canOrder): ?>
     <div class="d-flex flex-wrap gap-2 align-items-center mt-2">
         <button class="btn btn-sm" type="button" id="orderAccessories">Include linked product accessories</button>
@@ -131,13 +142,14 @@ $packages = projects_order_packages();
     async function save(action='order_save') {
         if(!canEdit || historical || revisionLoading || conflict || busy || (!dirty && action==='order_save')) return;
         if([...body.querySelectorAll('input')].some(el => !el.checkValidity())) { msg('Not saved: fix invalid quantities or prices.',true); return; }
-        busy = true; const captured = generation, saved = collect(); msg('Saving…');
+        busy = true; document.getElementById('orderSnapshot')?.toggleAttribute('disabled',true);
+        const captured = generation, saved = collect(); msg('Saving…');
         try {
             const result = await post(action,{lines:JSON.stringify(saved)}); version = result.version; latest = structuredClone(saved);
             if(captured === generation) { dirty = false; msg(result.revision_id ? 'Immutable snapshot '+result.revision_number+' created' : 'Draft saved · No revision created'); } else { msg('Unsaved changes…'); }
-            if(result.revision_id) { addRevision(result); created=true; document.getElementById('orderSnapshot').textContent='Create manual revision'; }
+            if(result.revision_id) { addRevision(result); created=true; document.getElementById('orderSnapshot').textContent='Create revision snapshot'; }
         } catch(error) { conflict = error.status === 409; msg(error.message + (conflict ? ' Download your edits before reloading.' : ' Click Save draft now to retry.'),true); }
-        finally { busy = false; if(dirty && captured !== generation && !conflict) timer = setTimeout(()=>save(),800); }
+        finally { busy = false; document.getElementById('orderSnapshot')?.toggleAttribute('disabled',historical || revisionLoading || conflict); if(dirty && captured !== generation && !conflict) timer = setTimeout(()=>save(),800); }
     }
     body.addEventListener('input', event => {
         if(!canEdit || historical || revisionLoading) return;
@@ -152,6 +164,62 @@ $packages = projects_order_packages();
     document.getElementById('orderSnapshot')?.addEventListener('click',() => {
         clearTimeout(timer);
         save(created ? 'order_revision' : 'order_create');
+    });
+    const importShow = document.getElementById('orderImportShow'), importRevision = document.getElementById('orderImportRevision'), importButton = document.getElementById('orderImport');
+    let importOptionsRequest = 0;
+    function setImportRevisions(items, enabled) {
+        if(importRevision.tomselect) {
+            const control = importRevision.tomselect;
+            control.clear(true); control.clearOptions();
+            items.forEach(item=>control.addOption({value:item.value,text:item.text}));
+            control.setValue('',true); control.refreshOptions(false);
+            if(enabled) control.enable(); else control.disable();
+        } else {
+            importRevision.replaceChildren(...items.map(item=>new Option(item.text,item.value)));
+            importRevision.disabled = !enabled;
+        }
+    }
+    importShow?.addEventListener('change', async () => {
+        const request = ++importOptionsRequest, source = importShow.value;
+        setImportRevisions([{value:'',text:'Current draft'}],false); importButton.disabled = true;
+        if(!source) return;
+        try {
+            const response = await fetch(endpoint + (endpoint.includes('?')?'&':'?') + new URLSearchParams({order_api:'import_options',source_id:source}),{headers:{Accept:'application/json'},cache:'no-store'});
+            const data = await response.json();
+            if(request !== importOptionsRequest) return;
+            if(!response.ok) throw new Error(data.error || 'Could not load source versions.');
+            setImportRevisions([{value:'',text:'Current draft'},...data.revisions.map(item=>({value:String(item.id),text:'Revision '+item.revision_number+' · '+item.created_at}))],true);
+            importButton.disabled = false;
+        } catch(error) { if(request === importOptionsRequest) msg(error.message,true); }
+    });
+    importButton?.addEventListener('click', async () => {
+        if(historical || revisionLoading || busy || conflict) { msg('Select the current draft and resolve pending saves before copying.',true); return; }
+        const source = importShow.value, sourceRevision = importRevision.value, sourceName = importShow.selectedOptions[0].textContent;
+        if(!source) return;
+        clearTimeout(timer); revisionLoading = true; busy = true;
+        body.querySelectorAll('input').forEach(el=>el.disabled=true);
+        document.getElementById('orderSnapshot')?.toggleAttribute('disabled',true);
+        msg('Loading source order…');
+        try {
+            const response = await fetch(endpoint + (endpoint.includes('?')?'&':'?') + new URLSearchParams({order_api:'import',source_id:source,revision_id:sourceRevision}),{headers:{Accept:'application/json'},cache:'no-store'});
+            const data = await response.json();
+            if(!response.ok) throw new Error(data.error || 'Could not load source order.');
+            const ids = new Set(catalog.map(product=>Number(product.id)));
+            if(!Array.isArray(data.lines) || data.lines.length > 1000 || data.lines.some(line=>!ids.has(Number(line.asset_type_id)))) throw new Error('The source contains unavailable products. Nothing was copied.');
+            if(!confirm('Replace this show’s current draft with '+(sourceRevision ? 'the selected revision' : 'the current draft')+' from '+sourceName+'? Your current draft edits will be replaced. Saved revisions and the source will not change.')) {
+                msg(dirty ? 'Copy cancelled · Unsaved changes retained' : 'Copy cancelled');
+                return;
+            }
+            draft = data.lines; historical = false; displayedProject = initial.project; displayedNumber = null;
+            dirty = true; generation++; render(draft);
+            msg('Copied into draft · Saving; no revision created');
+        } catch(error) { msg(error.message,true); }
+        finally {
+            busy = false; revisionLoading = false;
+            body.querySelectorAll('input').forEach(el=>el.disabled=!canEdit || historical);
+            document.getElementById('orderSnapshot')?.toggleAttribute('disabled',historical);
+            if(dirty && !conflict) timer = setTimeout(()=>save(),800);
+        }
     });
     document.getElementById('orderAddPackage')?.addEventListener('click',() => {
         if(historical || revisionLoading || busy || conflict) { msg('Track latest and resolve pending saves before adding a package.',true); return; }

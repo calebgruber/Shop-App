@@ -19,6 +19,8 @@ $projects = [];
 $types = [];
 $assets = [];
 $projectTypes = [];
+$testUsers = [];
+$testRoles = [];
 $children = [];
 $checks = 0;
 $assert = function (bool $ok,string $name) use (&$checks): void {
@@ -41,14 +43,15 @@ $reject = function (callable $fn,string $name) use ($assert): void {
     }
     $assert(false,$name);
 };
-$save = function (int $pid,string $action,int $version,array $lines,array $extra=[]) use ($user): array {
+$save = function (int $pid,string $action,int $version,array $lines,array $extra=[],?array $asUser=null) use ($user): array {
+    $asUser ??= $user;
     $post = $extra + ['action'=>$action,'version'=>(string)$version,'lines'=>json_encode($lines),'_csrf'=>'regression-token'];
     $endpoint = $action === 'live' ? APP_ROOT.'/modules/operations/_workflow.php' : __DIR__.'/_order_actions.php';
     $request = $action === 'live'
         ? '$_POST=[];$_GET=["show_id"=>'.$pid.',"operations_api"=>"live","after_id"=>'.(int)($extra['after_id'] ?? 0).'];$scanOperation="prep";'
         : '$_POST='.var_export($post,true).';';
     $code = 'require '.var_export(APP_ROOT.'/app/bootstrap.php',true).';require '.var_export(__DIR__.'/../_lib.php',true).';'
-        .'$u=DB::one("SELECT id,password_hash FROM users WHERE id=?",['.(int)$user['id'].']);'
+        .'$u=DB::one("SELECT id,password_hash FROM users WHERE id=?",['.(int)$asUser['id'].']);'
         .'$_SESSION=["user_id"=>$u["id"],"pw_fingerprint"=>password_fingerprint($u["password_hash"]),"_csrf"=>"regression-token"];'
         .$request.'$pid='.$pid.';$project=projects_load($pid);require '.var_export($endpoint,true).';';
     $process = proc_open([PHP_BINARY,'-r',$code],[0=>['pipe','r'],1=>['pipe','w'],2=>['pipe','w']],$pipes,APP_ROOT);
@@ -65,6 +68,24 @@ $save = function (int $pid,string $action,int $version,array $lines,array $extra
     }
     return json_decode($output,true,32,JSON_THROW_ON_ERROR);
 };
+$import = function (int $pid,array $query,?array $asUser=null) use ($user): array {
+    $asUser ??= $user;
+    $code = 'require '.var_export(APP_ROOT.'/app/bootstrap.php',true).';'
+        .'$u=DB::one("SELECT id,password_hash FROM users WHERE id=?",['.(int)$asUser['id'].']);'
+        .'$_SESSION=["user_id"=>$u["id"],"pw_fingerprint"=>password_fingerprint($u["password_hash"])];'
+        .'$_GET='.var_export($query,true).';$GLOBALS["APP_ROUTE"]=["ids"=>['.$pid.']];'
+        .'try { require '.var_export(__DIR__.'/view.php',true).'; } catch (HttpException $e) { echo json_encode(["denied"=>true]); }';
+    $process = proc_open([PHP_BINARY,'-r',$code],[0=>['pipe','r'],1=>['pipe','w'],2=>['pipe','w']],$pipes,APP_ROOT);
+    if (!is_resource($process)) {
+        throw new RuntimeException('Could not start import regression worker.');
+    }
+    fclose($pipes[0]); $output=stream_get_contents($pipes[1]); $error=stream_get_contents($pipes[2]);
+    fclose($pipes[1]); fclose($pipes[2]);
+    if (proc_close($process)!==0) {
+        throw new RuntimeException('Import worker failed: '.$error);
+    }
+    return json_decode($output,true,32,JSON_THROW_ON_ERROR);
+};
 try {
     $draftPid = DB::insert('projects',['name'=>'Manual order regression '.bin2hex(random_bytes(4))]);
     $projects[] = $draftPid;
@@ -78,6 +99,17 @@ try {
     $assert(empty(projects_order_header($draftPid)['created_at']),'autosaved draft is not an initial order');
     $draftAsset = DB::insert('assets',['asset_type_id'=>$draftType,'tag'=>'DRAFT-REGRESSION-'.bin2hex(random_bytes(8)),'quantity'=>5]);
     $assets[] = $draftAsset;
+    $legacyCode = 'require '.var_export(APP_ROOT.'/app/bootstrap.php',true).';require '.var_export(__DIR__.'/../_lib.php',true).';require '.var_export(__DIR__.'/_order.php',true).';'
+        .'$u=DB::one("SELECT id,password_hash FROM users WHERE id=?",['.(int)$user['id'].']);'
+        .'$_SESSION=["user_id"=>$u["id"],"pw_fingerprint"=>password_fingerprint($u["password_hash"])];'
+        .'$_POST=["action"=>"assets_add","asset_ids"=>['.$draftAsset.']];$pid='.$draftPid.';$project=projects_load($pid);require '.var_export(__DIR__.'/_actions.php',true).';';
+    $worker = proc_open([PHP_BINARY,'-r',$legacyCode],[0=>['pipe','r'],1=>['pipe','w'],2=>['pipe','w']],$pipes,APP_ROOT);
+    if (!is_resource($worker)) {
+        throw new RuntimeException('Could not start legacy-add regression worker.');
+    }
+    fclose($pipes[0]); stream_get_contents($pipes[1]); $legacyError=stream_get_contents($pipes[2]); fclose($pipes[1]); fclose($pipes[2]);
+    $assert(proc_close($worker)===0,'legacy add request handled: '.$legacyError);
+    $assert((int)DB::value('SELECT COUNT(*) FROM project_assets WHERE project_id=?',[$draftPid])===0,'legacy direct asset add cannot bypass order and scans');
     $reject(fn()=>$scan($draftPid,$draftAsset,'prep',1),'fresh prep request on draft-only order rejected');
     $assert((int)DB::value('SELECT COUNT(*) FROM project_asset_operations WHERE project_id=?',[$draftPid])===0,'draft-only scan creates no receipt or stock movement');
     $assert(isset($save($draftPid,'order_revision',1,$draftLines)['error']),'manual revision before initial order rejected');
@@ -94,6 +126,31 @@ try {
     $assert(DB::value('SELECT snapshot_json FROM project_order_revisions WHERE id=?',[$initial['revision_id']])===$initialJson,'initial snapshot immutable after autosave and manual revision');
     $assert((int)projects_order_header($draftPid)['initial_revision_id']===$initial['revision_id'],'initial snapshot pointer remains fixed');
     $assert((int)json_decode(DB::value('SELECT snapshot_json FROM project_order_revisions WHERE id=?',[$manual['revision_id']]),true)['lines'][0]['required_quantity']===3,'manual snapshot contains current draft');
+    $target = DB::insert('projects',['name'=>'Import target '.bin2hex(random_bytes(4))]);
+    $projects[] = $target;
+    $other = DB::insert('projects',['name'=>'Import other '.bin2hex(random_bytes(4))]);
+    $projects[] = $other;
+    $targetLines = [['asset_type_id'=>$draftType,'required_quantity'=>1,'spare_quantity'=>0,'rental_price'=>'17.50']];
+    $assert($save($target,'order_save',0,$targetLines)['version']===1,'import target draft prepared');
+    $role = DB::insert('roles',['name'=>'Import regression '.bin2hex(random_bytes(4)),'permissions'=>json_encode(['projects.view','projects.assets'])]);
+    $testRoles[] = $role;
+    $limitedUser = DB::insert('users',['first_name'=>'Import','email'=>bin2hex(random_bytes(8)).'@example.invalid','password_hash'=>'test-hash','role_id'=>$role]);
+    $testUsers[] = $limitedUser;
+    $limited = ['id'=>$limitedUser];
+    $options = $import($target,['order_api'=>'import_options','source_id'=>$draftPid],$limited);
+    $assert(count($options['revisions'])===2,'source revisions listed for authorized editor');
+    $source = $import($target,['order_api'=>'import','source_id'=>$draftPid,'revision_id'=>$initial['revision_id']],$limited);
+    $assert((int)$source['lines'][0]['required_quantity']===2 && !isset($source['lines'][0]['rental_price']),'historical import is redacted without finance permission');
+    $assert((int)DB::value('SELECT required_quantity FROM project_order_lines WHERE project_id=? AND asset_type_id=?',[$target,$draftType])===1,'loading source does not replace target draft');
+    $assert(isset($import($target,['order_api'=>'import','source_id'=>$target])['error']),'same-show import rejected');
+    $assert(isset($import($target,['order_api'=>'import','source_id'=>$draftPid,'revision_id'=>'invalid'])['error']),'invalid revision never falls back to draft');
+    $assert(isset($import($target,['order_api'=>'import','source_id'=>$other,'revision_id'=>$initial['revision_id']])['error']),'source revision ownership enforced');
+    $assert(isset($save($target,'order_save',0,$source['lines'],[],$limited)['error']),'stale imported draft rejected');
+    $assert($save($target,'order_save',1,$source['lines'],[],$limited)['version']===2,'confirmed imported draft can be saved');
+    $assert((float)DB::value('SELECT rental_price FROM project_order_lines WHERE project_id=? AND asset_type_id=?',[$target,$draftType])===17.5,'finance-less import preserves target price');
+    $assert(DB::value('SELECT snapshot_json FROM project_order_revisions WHERE id=?',[$initial['revision_id']])===$initialJson,'copy and save leave source history unchanged');
+    DB::update('roles',['permissions'=>json_encode(['projects.view'])],['id'=>$role]);
+    $assert(!empty($import($target,['order_api'=>'import','source_id'=>$draftPid],$limited)['denied']),'import requires order edit permission');
     $noAssetType = DB::insert('project_types',['name'=>'No-assets regression '.bin2hex(random_bytes(4)),'uses_assets'=>0]);
     $projectTypes[] = $noAssetType;
     foreach (['serial'=>1,'bulk'=>5] as $mode => $quantity) {
@@ -235,6 +292,12 @@ try {
     }
     foreach ($projectTypes as $id) {
         DB::delete('project_types',['id'=>$id]);
+    }
+    foreach ($testUsers as $id) {
+        DB::delete('users',['id'=>$id]);
+    }
+    foreach ($testRoles as $id) {
+        DB::delete('roles',['id'=>$id]);
     }
 }
 echo 'All '.$checks." MySQL order concurrency tests passed\n";

@@ -22,7 +22,7 @@ $tabFinance = url('projects/shows/' . $pid, ['tab' => 'finance']);
 ?>
 <div class="card-body">
     <div class="row row-cards mb-3">
-        <div class="col-sm-6 col-xl-3"><?= stat_card('Equipment hire', money($fin['hire']), 'packages', '#066fd1', url('projects/shows/' . $pid, ['tab' => 'assets']), hire_days($project['start_at'], $project['end_at']) . ' hire day(s)') ?></div>
+        <div class="col-sm-6 col-xl-3"><?= stat_card('Equipment hire', money($fin['hire']), 'packages', '#066fd1', url('projects/shows/' . $pid, ['tab' => 'order']), hire_days($project['start_at'], $project['end_at']) . ' hire day(s)') ?></div>
         <div class="col-sm-6 col-xl-3"><?= stat_card('Sales', money($fin['sales']), 'shopping-cart', '#ae3ec9') ?></div>
         <div class="col-sm-6 col-xl-3"><?= stat_card('Total charges', money($fin['total']), 'receipt', '#4263eb', '', 'Received ' . money($fin['received'])) ?></div>
         <div class="col-sm-6 col-xl-3"><?= stat_card('Outstanding', money($fin['outstanding']), $fin['outstanding'] > 0 ? 'alert-circle' : 'circle-check', $fin['outstanding'] > 0 ? '#d63939' : '#2fb344') ?></div>

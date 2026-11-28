@@ -12,8 +12,36 @@ if (is_post()) {
     }
     require __DIR__ . '/_actions.php';
 }
-if (in_array(query('order_api'),['revision','latest','version'],true)) {
+if (in_array(query('order_api'),['revision','latest','version','import_options','import'],true)) {
     require_perm('projects.view');
+    if (in_array(query('order_api'), ['import_options', 'import'], true)) {
+        require_perm('projects.assets');
+        $sourceId = id_in('source_id', 'get');
+        $source = $sourceId && $sourceId !== $pid ? projects_load($sourceId) : null;
+        if (!$project['uses_assets'] || !$source || !$source['uses_assets']) {
+            json_response(['error'=>'Source show not found.'], 404);
+        }
+        if (query('order_api') === 'import_options') {
+            json_response(['revisions'=>DB::all('SELECT id,revision_number,created_at FROM project_order_revisions WHERE project_id=? ORDER BY revision_number DESC', [$sourceId])]);
+        }
+        $revisionId = id_in('revision_id', 'get');
+        if (isset($_GET['revision_id']) && $_GET['revision_id'] !== '' && !$revisionId) {
+            json_response(['error'=>'Source revision not found.'], 404);
+        }
+        if ($revisionId) {
+            $sourceRevision = DB::one('SELECT snapshot_json FROM project_order_revisions WHERE id=? AND project_id=?', [$revisionId, $sourceId]);
+            if (!$sourceRevision) {
+                json_response(['error'=>'Source revision not found.'], 404);
+            }
+            $snapshot = json_decode($sourceRevision['snapshot_json'], true);
+            if (!is_array($snapshot) || !isset($snapshot['lines']) || !is_array($snapshot['lines'])) {
+                json_response(['error'=>'Source revision is invalid.'], 422);
+            }
+        } else {
+            $snapshot = projects_order_snapshot($source);
+        }
+        json_response(projects_order_public_snapshot($snapshot));
+    }
     if (query('order_api') === 'version') {
         $header = projects_order_header($pid);
         json_response(['version'=>(int)$header['version'],'created'=>!empty($header['created_at'])]);
@@ -34,7 +62,6 @@ $tabs = ['overview' => ['label' => 'Overview', 'icon' => 'layout-dashboard']];
 if ($project['uses_assets']) {
     $tabs['order'] = ['label' => 'Product order', 'icon' => 'table'];
     $tabs['scan'] = ['label' => 'Operations', 'icon' => 'barcode'];
-    $tabs['assets'] = ['label' => 'Assets', 'icon' => 'packages', 'badge' => (string) (int) DB::value('SELECT COUNT(*) FROM project_assets WHERE project_id = ?', [$pid])];
 }
 if ($project['uses_finance'] && can('projects.finance')) {
     $tabs['finance'] = ['label' => 'Finance', 'icon' => 'coin'];
@@ -48,7 +75,7 @@ foreach ($tabs as $k => &$t) {
     $t['url'] = url('projects/shows/' . $pid, $k === 'overview' ? [] : ['tab' => $k]);
 }
 unset($t);
-$tab = enum_in('tab', array_keys($tabs), 'overview', 'get');
+$tab = query('tab') === 'assets' && $project['uses_assets'] ? 'order' : enum_in('tab', array_keys($tabs), 'overview', 'get');
 if ($tab === 'scan') {
     redirect('operations/prep',['show_id'=>$pid]);
 }
@@ -63,11 +90,11 @@ if (can('projects.edit')) {
     $actions .= btn('Edit', url('projects/shows/' . $pid . '/edit'), 'edit', 'btn-primary');
 }
 $menu = [];
-if ($project['uses_assets']) {
-    $menu[] = '<a class="dropdown-item" href="' . e(url('projects/shows/' . $pid, ['tab' => 'assets'])) . '">' . icon('printer', 'dropdown-item-icon') . 'Pick list</a>';
+if ($project['uses_assets'] && can('reports.view')) {
+    $menu[] = '<a class="dropdown-item" href="' . e(url('reports/documents', ['project_id' => $pid, 'template' => 'builtin:pull-sheet'])) . '">' . icon('printer', 'dropdown-item-icon') . 'Pick list</a>';
 }
 if (can('projects.create')) {
-    $menu[] = '<form method="post" action="' . e($here) . '" data-confirm="Duplicate this project with its assets?">' . csrf_field()
+    $menu[] = '<form method="post" action="' . e($here) . '" data-confirm="Duplicate this project and its order draft? Physical allocations and revisions will not be copied.">' . csrf_field()
         . '<input type="hidden" name="action" value="duplicate"><button class="dropdown-item" type="submit">' . icon('copy', 'dropdown-item-icon') . 'Duplicate</button></form>';
     $menu[] = '<a class="dropdown-item" href="' . e(url('projects/shows/new', ['parent' => $pid])) . '">' . icon('subtask', 'dropdown-item-icon') . 'New sub-project</a>';
 }

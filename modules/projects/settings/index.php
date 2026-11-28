@@ -124,7 +124,7 @@ $flag = fn ($on, string $label, string $ic) => $on
             </table>
         </div>
     <?php else: ?>
-        <div class="card-body border-bottom text-secondary small"><?= icon('info-circle') ?> Types switch project features on or off: tabs for assets, finance and files are hidden on projects whose type doesn't use them.</div>
+        <div class="card-body border-bottom text-secondary small"><?= icon('info-circle') ?> Types switch project features on or off: product order and operations, finance and files are hidden on projects whose type doesn't use them.</div>
         <div class="table-responsive">
             <table class="table table-vcenter card-table">
                 <thead><tr><th class="w-1"></th><th>Type</th><th>Features</th><th class="text-end">Projects</th><th class="w-1"></th></tr></thead>

@@ -64,11 +64,15 @@ own sub-menu, and pages inside a module use tabs.
    physical preparation enforces available stock. **Full screen** expands the grid with sticky day/product headers;
    **Filters** reveals the search controls. Exit with the button or Escape. A mobile/restricted-browser fallback
    and development-site caution markings are supported.
-4. On a show, use the **Shop order** spreadsheet to enter required/spare quantities, notes and unit rental prices.
+4. On a show, use the **Product order** spreadsheet to enter required/spare quantities, notes and unit rental prices.
    All products are shown initially, including products without stock. Draft changes autosave with version checks,
    but do not automatically create revisions. Create the initial order explicitly before creating any revision;
    each revision is a separate manual action and preserves an immutable snapshot.
-   Package and accessory controls expand product quantities.
+   Package and accessory controls expand product quantities. Copy another show's draft or a saved revision into
+   the current draft only after confirming replacement; saved revisions and the source remain unchanged. The draft
+   still uses version checks and prepared-stock limits, and requires a separate snapshot action. Without finance
+   access, prices are hidden and existing target prices are preserved. The former Assets tab is replaced by Product
+   order and Operations; the pick list is under Documents.
    Shows use a free-text **Production Electrician** instead of a client selector; rename this field in
    **Admin › Settings › Business** to match your company. Existing show client names are migrated into this field.
    The location field has a create button that opens a modal and selects the new location without leaving the form.
