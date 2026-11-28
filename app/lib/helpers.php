@@ -688,7 +688,7 @@ function clean_html(?string $html): string
                     }
                     if (in_array($name, ['href', 'src'], true)) {
                         $val = trim($attr->value);
-                        $ok = preg_match('#^(https?://|mailto:|/|\#)#i', $val) || ($name === 'src' && preg_match('#^data:image/(png|jpe?g|gif|webp);base64,#i', $val));
+                        $ok = preg_match('#^(https?://|mailto:|/(?![/\\\\])|\#)#i', $val) || ($name === 'src' && preg_match('#^data:image/(png|jpe?g|gif|webp);base64,#i', $val));
                         if (!$ok) {
                             $child->removeAttribute($attr->name);
                         }
