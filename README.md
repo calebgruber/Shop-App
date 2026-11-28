@@ -29,6 +29,11 @@ own sub-menu, and pages inside a module use tabs.
 * ApexCharts charts, FullCalendar calendar, HugeRTE rich-text editor, dark mode, and print-friendly pages.
 * Fully customisable: rename, recolour, re-icon or disable modules, set your brand colour, and build roles from
   fine-grained permissions.
+* **Branding & theme** (Admin › Settings › Appearance): upload your own logo image, pick the Tabler background
+  base (**Slate** by default; also Gray, Zinc, Neutral, Stone, Mist), and set the corner radius (0px, 3px or 6px).
+* **Passkey sign-in**: users type their username or email first. If that account has a passkey, the form animates
+  to a *Sign in with passkey* button; otherwise it slides open the password box. Passkeys are added, renamed and
+  removed under *My account › Security*.
 
 ## Security
 * All SQL goes through PDO prepared statements, with native prepares and no emulation.
@@ -36,6 +41,9 @@ own sub-menu, and pages inside a module use tabs.
 * Sessions are hardened: HttpOnly, SameSite, Secure on HTTPS, ID rotated on login, password-change fingerprint,
   idle timeout.
 * Passwords use bcrypt via `password_hash`. Logins are throttled per email/IP and timing-safe.
+* Passkeys (WebAuthn) are verified server-side with no third-party library: single-use challenges that expire after
+  5 minutes, origin and RP ID checks, user-verification required, and signature-counter clone detection. The account
+  lookup step is rate-limited and doesn't reveal whether an account exists.
 * Strict Content-Security-Policy with per-request nonces, plus `X-Frame-Options`, `nosniff`, `Referrer-Policy` and HSTS.
 * Output is escaped everywhere. Rich text goes through an allow-list HTML sanitiser.
 * Uploads are kept in `storage/` under random names, with an extension allow-list and MIME sniffing. They are served
@@ -59,7 +67,17 @@ own sub-menu, and pages inside a module use tabs.
    * loads the default lookups
    * writes `app/config/config.php`
    * creates `storage/install.lock`
-6. **Log in** and visit **Admin › Settings** to set your currency, timezone, brand colour and modules.
+6. **Log in** and visit **Admin › Settings** to set your currency, timezone, brand colour, logo and modules.
+
+### Passkeys
+Passkeys only work over **HTTPS** (or `localhost`), and are tied to the domain they were created on. If the site is
+behind a proxy or you see "origin" errors, set `'base_url' => 'https://your-domain'` in `app/config/config.php`.
+A passkey made on `dev-inventory.example.com` will not work on another domain.
+
+### Updating an existing install
+Upload the new files over the old ones. Database changes live in `database/migrations/NNNN_name.sql` and are applied
+automatically on the next page load (applied migrations are recorded in the `system.migrations` setting). This
+update, for example, removes the old crew/vacancy/training tables. It also adds usernames and passkeys.
 
 ### Tabler assets (local or CDN)
 By default Tabler, its libraries and Tabler Icons load from the jsDelivr CDN. To self-host them, copy:
