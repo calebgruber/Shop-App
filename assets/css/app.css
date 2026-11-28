@@ -200,6 +200,55 @@
     background: var(--tblr-bg-surface-secondary);
 }
 
+/* The availability grid keeps its own scrollbars while expanded. */
+#availability-panel .availability-filter-toggle { display: none; }
+#availability-panel.availability-expanded {
+    display: flex;
+    flex-direction: column;
+    width: 100%;
+    height: 100%;
+    padding: .75rem;
+    background: var(--tblr-body-bg, #f1f5f9);
+    overflow: auto;
+}
+#availability-panel.availability-fullscreen-fallback {
+    position: fixed;
+    inset: 0;
+    height: 100dvh;
+    z-index: 1090;
+}
+body.development-site #availability-panel.availability-fullscreen-fallback { padding-top: 3rem; }
+#availability-panel.availability-expanded .availability-toolbar { flex-shrink: 0; }
+#availability-panel.availability-expanded .availability-filter-toggle { display: inline-flex; }
+#availability-panel.availability-expanded .availability-filters { display: none; flex-shrink: 0; }
+#availability-panel.availability-expanded.availability-show-filters .availability-filters { display: block; }
+#availability-panel.availability-expanded .availability-explainer { display: none; }
+#availability-panel.availability-expanded .availability-grid { flex: 1; min-height: 200px; overflow: hidden; }
+#availability-panel.availability-expanded .availability-grid > .table-responsive { flex: 1; overflow: auto; }
+#availability-panel.availability-expanded .availability-grid .card-footer { flex-shrink: 0; }
+#availability-panel.availability-expanded thead th {
+    position: sticky;
+    top: 0;
+    z-index: 2;
+    background: var(--tblr-bg-surface, #fff);
+}
+#availability-panel.availability-expanded tbody td:first-child {
+    position: sticky;
+    left: 0;
+    z-index: 1;
+    min-width: 180px;
+    background: var(--tblr-bg-surface, #fff);
+}
+#availability-panel.availability-expanded thead th:first-child { left: 0; z-index: 3; }
+@media print {
+    #availability-panel.availability-expanded {
+        display: block; position: static; height: auto; overflow: visible; padding: 0;
+    }
+    #availability-panel .availability-toolbar { display: none; }
+    #availability-panel.availability-expanded .availability-grid,
+    #availability-panel.availability-expanded .availability-grid > .table-responsive { overflow: visible; }
+}
+
 /* CLI-enabled development sites only; never decorate printed/exported output. */
 body.development-site::after,
 body.development-site :fullscreen::after {

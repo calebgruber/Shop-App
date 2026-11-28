@@ -192,6 +192,75 @@ function assets_abbreviation(string $name): string
         : mb_substr($name, 0, 3)), 0, 30);
 }
 
+/** Explicit tags are strict; generated tags must also work for non-Latin names. */
+function assets_tag_input(mixed $value, string $name, string $fallback = 'TAG'): string
+{
+    if (!is_string($value)) {
+        throw new DomainException('Use 1–30 ASCII letters or digits for the tag, or leave it blank.');
+    }
+    $tag = strtoupper(trim($value, " \t\r\n"));
+    if ($tag === '') {
+        return assets_code_tag(null, $name, $fallback);
+    }
+    if (!preg_match('/^[A-Z0-9]{1,30}$/D', $tag)) {
+        throw new DomainException('Use 1–30 ASCII letters or digits for the tag, without hyphens or spaces.');
+    }
+    return $tag;
+}
+
+function assets_code_tag(?string $tag, string $name, string $fallback = 'TAG'): string
+{
+    $tag = strtoupper(trim((string) $tag));
+    if (preg_match('/^[A-Z0-9]{1,30}$/D', $tag)) {
+        return $tag;
+    }
+    $generated = preg_replace('/[^A-Z0-9]/', '', assets_abbreviation($name)) ?: '';
+    if ($generated === '') {
+        $generated = preg_replace('/[^A-Z0-9]/', '', strtoupper($name)) ?: '';
+    }
+    return substr($generated ?: $fallback, 0, 30);
+}
+
+/** One category query, or pure with supplied rows. Cycles/orphans stop safely. */
+function assets_category_path_map(?array $rows = null): array
+{
+    $categories = array_column($rows ?? DB::all('SELECT id, name, tag, parent_id FROM asset_categories'), null, 'id');
+    $paths = [];
+    foreach ($categories as $id => $category) {
+        $names = $tags = $seen = [];
+        $current = (int) $id;
+        while ($current && isset($categories[$current]) && !isset($seen[$current])) {
+            $seen[$current] = true;
+            $row = $categories[$current];
+            array_unshift($names, $row['name']);
+            array_unshift($tags, assets_code_tag($row['tag'] ?? null, $row['name'], 'CAT' . $current));
+            $current = (int) ($row['parent_id'] ?? 0);
+        }
+        $paths[$id] = ['path' => implode(' / ', $names), 'tags' => $tags, 'names' => $names];
+    }
+    return $paths;
+}
+
+/** No queries: use the path map once per page, never per product. */
+function assets_product_code(array $type, array $paths): string
+{
+    $parts = $paths[(int) ($type['category_id'] ?? 0)]['tags'] ?? [];
+    $parts[] = assets_code_tag($type['tag'] ?? null, $type['name'], 'PRODUCT' . (int) $type['id']);
+    $parts[] = (string) (int) $type['id'];
+    return implode('-', $parts);
+}
+
+/** Up to two bulk queries; supply already-loaded types/categories to avoid them. */
+function assets_product_code_map(?array $types = null, ?array $categories = null): array
+{
+    $paths = assets_category_path_map($categories);
+    $codes = [];
+    foreach ($types ?? DB::all('SELECT id, name, tag, category_id FROM asset_types') as $type) {
+        $codes[(int) $type['id']] = assets_product_code($type, $paths);
+    }
+    return $codes;
+}
+
 /** Validate a complete adjacency map, including missing parents and indirect cycles. */
 function assets_valid_hierarchy(array $parents): bool
 {
@@ -389,7 +458,7 @@ function assets_modal_input(string $name, string $label, ?string $value, string 
 {
     $id = 'm_' . field_id($name) . '_' . $uid;
     return '<div class="mb-3"><label class="form-label' . (!empty($o['required']) ? ' required' : '') . '" for="' . e($id) . '">' . e($label) . '</label>'
-        . '<input' . attrs(['type' => $o['type'] ?? 'text', 'name' => $name, 'id' => $id, 'value' => (string) $value, 'class' => 'form-control', 'required' => !empty($o['required']), 'maxlength' => $o['maxlength'] ?? 190, 'placeholder' => $o['placeholder'] ?? null]) . '></div>';
+        . '<input' . attrs(['type' => $o['type'] ?? 'text', 'name' => $name, 'id' => $id, 'value' => (string) $value, 'class' => 'form-control', 'required' => !empty($o['required']), 'maxlength' => $o['maxlength'] ?? 190, 'pattern' => $o['pattern'] ?? null, 'placeholder' => $o['placeholder'] ?? null]) . '></div>';
 }
 
 function assets_modal_textarea(string $name, string $label, ?string $value, string $uid): string

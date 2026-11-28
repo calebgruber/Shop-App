@@ -21,6 +21,10 @@ if ($q !== '') {
         }
     }
     if (($type === 'all' || $type === 'assets') && can('assets.view')) {
+        require_once APP_ROOT . '/modules/assets/_lib.php';
+        $productCodes = assets_product_code_map();
+        $codeIds = array_keys(array_filter($productCodes, fn ($code) => stripos($code, $q) !== false));
+        $codeMatch = implode(',', $codeIds ?: [0]);
         // exact barcode / tag hit jumps straight to the asset
         $hit = DB::value(
             'SELECT a.id FROM assets a LEFT JOIN asset_barcodes b ON b.asset_id = a.id
@@ -31,13 +35,21 @@ if ($q !== '') {
             redirect('assets/items/' . (int) $hit);
         }
         foreach (DB::all(
-            'SELECT a.id, a.tag, t.name, c.color, c.icon FROM assets a JOIN asset_types t ON t.id = a.asset_type_id
+            'SELECT a.id, a.tag, t.id AS type_id, t.name, c.color, c.icon FROM assets a JOIN asset_types t ON t.id = a.asset_type_id
                LEFT JOIN asset_categories c ON c.id = t.category_id
-              WHERE a.deleted_at IS NULL AND (a.tag LIKE :q1 OR a.serial LIKE :q2 OR t.name LIKE :q3)
+              WHERE a.deleted_at IS NULL AND (a.tag LIKE :q1 OR a.serial LIKE :q2 OR t.name LIKE :q3 OR t.id IN (' . $codeMatch . '))
               ORDER BY a.tag LIMIT 25',
             ['q1' => $like, 'q2' => $like, 'q3' => $like]
         ) as $r) {
-            $results['assets'][] = ['value' => (int) $r['id'], 'text' => $r['tag'] . ' – ' . $r['name'], 'sub' => $r['name'], 'color' => $r['color'], 'icon' => $r['icon'], 'url' => url('assets/items/' . (int) $r['id'])];
+            $results['assets'][] = ['value' => (int) $r['id'], 'text' => $r['tag'] . ' – ' . $r['name'], 'sub' => $productCodes[(int) $r['type_id']], 'color' => $r['color'], 'icon' => $r['icon'], 'url' => url('assets/items/' . (int) $r['id'])];
+        }
+        if ($type === 'all') {
+            foreach (DB::all(
+                'SELECT t.id,t.name,c.color,c.icon FROM asset_types t LEFT JOIN asset_categories c ON c.id=t.category_id
+                 WHERE t.name LIKE ? OR t.id IN (' . $codeMatch . ') ORDER BY t.name LIMIT 25', [$like]
+            ) as $r) {
+                $results['products'][] = ['value' => (int) $r['id'], 'text' => $r['name'], 'sub' => $productCodes[(int) $r['id']], 'color' => $r['color'], 'icon' => $r['icon'], 'url' => url('assets/types/' . (int) $r['id'])];
+            }
         }
     }
     if (($type === 'all' || $type === 'projects') && can('projects.view')) {
@@ -72,7 +84,7 @@ if (query('format') === 'json') {
 }
 
 page(['title' => 'Search', 'pretitle' => $q !== '' ? 'Results for “' . $q . '”' : 'Find anything']);
-$labels = ['assets' => ['Assets', 'packages'], 'projects' => ['Shows', 'calendar-event'], 'users' => ['Users', 'users'], 'jobs' => ['Maintenance', 'tool']];
+$labels = ['products' => ['Products / models', 'category'], 'assets' => ['Assets', 'packages'], 'projects' => ['Shows', 'calendar-event'], 'users' => ['Users', 'users'], 'jobs' => ['Maintenance', 'tool']];
 ?>
 <form method="get" action="<?= e(url('search')) ?>" class="card mb-3">
     <div class="card-body">

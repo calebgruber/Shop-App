@@ -5,7 +5,7 @@ require_once __DIR__ . '/../_lib.php';
 require __DIR__ . '/_save.php';
 
 $type = DB::one('SELECT * FROM asset_types WHERE id = ?', [route_id()]) ?? abort(404);
-page(['title' => 'Edit ' . $type['name'], 'back' => url('assets/types/' . $type['id'])]);
+page(['title' => 'Edit ' . $type['name'], 'pretitle' => assets_product_code($type, assets_category_path_map()), 'back' => url('assets/types/' . $type['id'])]);
 
 if (is_post()) {
     $errors = DB::transaction(function () use ($type) {

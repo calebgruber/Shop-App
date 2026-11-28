@@ -24,6 +24,11 @@ function asset_type_form_data(?array $existing = null): array
         'custom_fields'=> $fields ? json_encode(array_slice($fields, 0, 30), JSON_UNESCAPED_UNICODE) : null,
     ];
     $errors = [];
+    try {
+        $data['tag'] = assets_tag_input(input('tag', ''), $data['name'], 'PRODUCT' . (int) ($existing['id'] ?? 0));
+    } catch (DomainException $ex) {
+        $errors['tag'] = $ex->getMessage();
+    }
     if ($data['name'] === '') {
         $errors['name'] = 'Please enter a name.';
     }

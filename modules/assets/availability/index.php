@@ -11,8 +11,10 @@ $show = id_in('show', 'get');
 $tracking = enum_in('tracking', array_keys(assets_tracking_modes()), '', 'get');
 $params = [];
 $where = ['1 = 1'];
+$productCodes = assets_product_code_map();
 if ($q !== '') {
-    $where[] = '(t.name LIKE :q1 OR t.description LIKE :q2 OR EXISTS (SELECT 1 FROM assets sa LEFT JOIN asset_barcodes sb ON sb.asset_id = sa.id WHERE sa.asset_type_id = t.id AND sa.deleted_at IS NULL AND (sa.tag LIKE :q3 OR sa.serial LIKE :q4 OR sb.value LIKE :q5)))';
+    $codeIds = array_map('intval', array_keys(array_filter($productCodes, fn ($code) => stripos($code, $q) !== false)));
+    $where[] = '(t.name LIKE :q1 OR t.description LIKE :q2 OR t.id IN (' . implode(',', $codeIds ?: [0]) . ') OR EXISTS (SELECT 1 FROM assets sa LEFT JOIN asset_barcodes sb ON sb.asset_id = sa.id WHERE sa.asset_type_id = t.id AND sa.deleted_at IS NULL AND (sa.tag LIKE :q3 OR sa.serial LIKE :q4 OR sb.value LIKE :q5)))';
     foreach (range(1, 5) as $i) { $params['q' . $i] = DB::like($q); }
 }
 if ($category) {
@@ -75,7 +77,15 @@ $days = [];
 for ($i = 0; $i < 30; $i++) { $days[] = date('Y-m-d', strtotime($start . ' +' . $i . ' days')); }
 page(['title' => '30-day availability', 'menu' => 'availability', 'actions' => btn('Products / models', url('assets/types'), 'category', 'btn-outline-primary')]);
 ?>
-<div class="card mb-3"><div class="card-body">
+<div id="availability-panel">
+<div class="d-flex align-items-center justify-content-between gap-2 mb-3 availability-toolbar">
+    <h3 class="mb-0">Daily stock forecast</h3>
+    <div class="btn-list">
+        <button type="button" class="btn btn-outline-secondary availability-filter-toggle" id="availability-filter-toggle" aria-controls="availability-filters" aria-expanded="false"><?= icon('filter') ?> Filters</button>
+        <button type="button" class="btn btn-outline-secondary" id="availability-fullscreen" aria-controls="availability-panel" aria-pressed="false"><?= icon('arrows-maximize') ?><span>Full screen</span></button>
+    </div>
+</div>
+<div class="card mb-3 availability-filters" id="availability-filters"><div class="card-body">
     <form method="get" class="row g-2 align-items-end">
         <div class="col-md-4"><?= form_input('q', 'Search products, tags, serials or barcodes', $q, ['type' => 'search']) ?></div>
         <div class="col-md-4"><?= form_select('category', 'Category (including children)', assets_category_options(), $category, ['empty' => 'All categories']) ?></div>
@@ -84,9 +94,9 @@ page(['title' => '30-day availability', 'menu' => 'availability', 'actions' => b
         <div class="col-md-4"><?= form_select('show', 'Products used on show', array_column($shows, 'name', 'id'), $show, ['empty' => 'All shows']) ?></div>
         <div class="col-md-4 mb-3"><button class="btn btn-primary" type="submit">Filter</button> <a class="btn btn-link" href="<?= e(url('assets/availability')) ?>">Reset</a></div>
     </form>
-    <p class="text-secondary mb-0">Daily forecast from <?= e($start) ?> to <?= e($end) ?>. Each cell shows available quantity and show allocations. Maintenance-blocked stock is excluded. During show dates, demand is the greater of planned (required + spare) and outstanding allocations, never both added together. Prepared / picked stock remains occupied on all days until actually returned, even outside show dates. All shows contribute even when filtering. Untracked products are unlimited. Dates are inclusive; this is a conservative day-level forecast, not hourly scheduling.</p>
+    <p class="text-secondary mb-0 availability-explainer">Daily forecast from <?= e($start) ?> to <?= e($end) ?>. Each cell shows available quantity and show allocations. Maintenance-blocked stock is excluded. During show dates, demand is the greater of planned (required + spare) and outstanding allocations, never both added together. Prepared / picked stock remains occupied on all days until actually returned, even outside show dates. All shows contribute even when filtering. Untracked products are unlimited. Dates are inclusive; this is a conservative day-level forecast, not hourly scheduling.</p>
 </div></div>
-<div class="card">
+<div class="card availability-grid">
 <?php if (!$p['rows']): ?>
     <div class="card-body"><?= empty_state('No products found', 'Try a different search or filter.', 'calendar') ?></div>
 <?php else: ?>
@@ -102,7 +112,7 @@ page(['title' => '30-day availability', 'menu' => 'availability', 'actions' => b
                 $rows = array_filter($allocations, fn ($r) => (int) $r['asset_type_id'] === (int) $type['id']);
                 ?>
                 <tr>
-                    <td><a href="<?= e(url('assets/types/' . $type['id'])) ?>"><?= e($type['name']) ?></a><div class="small text-secondary"><?= e($type['category'] ?: 'Uncategorised') ?> · <?= e($type['tracking_mode']) ?></div></td>
+                    <td><div class="small font-monospace"><?= e($productCodes[(int) $type['id']] ?? '') ?></div><a href="<?= e(url('assets/types/' . $type['id'])) ?>"><?= e($type['name']) ?></a><div class="small text-secondary"><?= e($type['category'] ?: 'Uncategorised') ?> · <?= e($type['tracking_mode']) ?></div></td>
                     <td><?= $untracked ? 'Unlimited' : $usable ?><div class="small text-secondary"><?= $total ?> owned · <?= $blocked ?> blocked</div></td>
                     <?php foreach ($days as $day):
                         $demand = assets_day_allocations($rows, $day);
@@ -125,3 +135,56 @@ page(['title' => '30-day availability', 'menu' => 'availability', 'actions' => b
     <div class="card-footer"><?= pagination($p) ?></div>
 <?php endif; ?>
 </div>
+</div>
+    <script nonce="<?= e(csp_nonce()) ?>">
+    (function () {
+        var panel = document.getElementById('availability-panel');
+        var button = document.getElementById('availability-fullscreen');
+        var filterButton = document.getElementById('availability-filter-toggle');
+        var previousOverflow = '';
+        function active() {
+            return document.fullscreenElement === panel || panel.classList.contains('availability-fullscreen-fallback');
+        }
+        function update() {
+            var expanded = active();
+            panel.classList.toggle('availability-expanded', expanded);
+            button.setAttribute('aria-pressed', expanded ? 'true' : 'false');
+            button.querySelector('span').textContent = expanded ? 'Exit full screen' : 'Full screen';
+            button.querySelector('i').className = 'ti ti-arrows-' + (expanded ? 'minimize' : 'maximize');
+            filterButton.setAttribute('aria-expanded', expanded && panel.classList.contains('availability-show-filters') ? 'true' : 'false');
+        }
+        function fallback(enabled) {
+            if (enabled) {
+                previousOverflow = document.body.style.overflow;
+                document.body.style.overflow = 'hidden';
+            } else {
+                document.body.style.overflow = previousOverflow;
+            }
+            panel.classList.toggle('availability-fullscreen-fallback', enabled);
+            update();
+        }
+        button.addEventListener('click', async function () {
+            if (panel.classList.contains('availability-fullscreen-fallback')) {
+                fallback(false);
+            } else if (document.fullscreenElement === panel) {
+                await document.exitFullscreen();
+            } else if (panel.requestFullscreen) {
+                try { await panel.requestFullscreen(); update(); }
+                catch (error) { fallback(true); }
+            } else {
+                fallback(true);
+            }
+        });
+        filterButton.addEventListener('click', function () {
+            panel.classList.toggle('availability-show-filters');
+            update();
+        });
+        document.addEventListener('fullscreenchange', update);
+        document.addEventListener('keydown', function (event) {
+            if (event.key === 'Escape' && panel.classList.contains('availability-fullscreen-fallback')) {
+                fallback(false);
+                button.focus();
+            }
+        });
+    })();
+    </script>

@@ -20,8 +20,10 @@ $cat = (int) query('category', 0);
 $man = (int) query('manufacturer', 0);
 $where = ['1 = 1'];
 $params = [];
+$productCodes = assets_product_code_map();
 if ($q !== '') {
-    $where[] = '(t.name LIKE :q1 OR t.description LIKE :q2 OR m.name LIKE :q3)';
+    $codeIds = array_keys(array_filter($productCodes, fn ($code) => stripos($code, $q) !== false));
+    $where[] = '(t.name LIKE :q1 OR t.description LIKE :q2 OR m.name LIKE :q3 OR t.id IN (' . implode(',', $codeIds ?: [0]) . '))';
     $params += ['q1' => DB::like($q), 'q2' => DB::like($q), 'q3' => DB::like($q)];
 }
 if ($cat > 0) {
@@ -57,7 +59,7 @@ $manOptions = ['' => 'All manufacturers'] + assets_manufacturer_options();
             <div class="col-12 col-lg">
                 <div class="input-icon">
                     <span class="input-icon-addon"><?= icon('search') ?></span>
-                    <input type="search" name="q" value="<?= e($q) ?>" class="form-control" placeholder="Search name, description, manufacturer…">
+                    <input type="search" name="q" value="<?= e($q) ?>" class="form-control" placeholder="Search product code, name, description, manufacturer…">
                 </div>
             </div>
             <div class="col-sm-6 col-lg-3">
@@ -91,6 +93,7 @@ $manOptions = ['' => 'All manufacturers'] + assets_manufacturer_options();
                             </div>
                         </div>
                         <h3 class="card-title mb-1 text-truncate" title="<?= e($t['name']) ?>"><?= e($t['name']) ?></h3>
+                        <div class="text-secondary small text-break"><?= e($productCodes[(int) $t['id']]) ?></div>
                         <div class="text-secondary small mb-2"><?= e($t['man'] ?: 'No manufacturer') ?></div>
                         <?= assets_cat_badge($t['cat'], $t['color'], $t['icon']) ?>
                     </div>
@@ -122,6 +125,7 @@ $manOptions = ['' => 'All manufacturers'] + assets_manufacturer_options();
                         <td><a href="<?= e(url('assets/types/' . (int) $t['id'])) ?>" class="d-flex align-items-center text-reset">
                             <span class="me-2"><?= assets_cat_avatar($t['icon'], $t['color']) ?></span>
                             <span><span class="fw-bold"><?= e($t['name']) ?></span>
+                                <span class="d-block small text-secondary text-break"><?= e($productCodes[(int) $t['id']]) ?></span>
                                 <?php if ($t['description']): ?><span class="d-block small text-secondary"><?= e(truncate($t['description'], 70)) ?></span><?php endif; ?></span></a></td>
                         <td><?= assets_cat_badge($t['cat'], $t['color'], $t['icon']) ?></td>
                         <td class="text-secondary"><?= e($t['man'] ?? '—') ?></td>

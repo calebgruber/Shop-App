@@ -57,6 +57,7 @@ if (is_post()) {
                 $back('categories');
             }
             try {
+            $data['tag'] = assets_tag_input(input('tag', ''), $data['name'], 'CAT' . (int) $id);
             DB::transaction(function () use ($id, $data) {
                 $rows = DB::all('SELECT id, parent_id FROM asset_categories ORDER BY id FOR UPDATE');
                 $parents = array_column($rows, 'parent_id', 'id');
@@ -203,6 +204,7 @@ $modals = '';
 
 <?php if ($tab === 'categories'):
     $rows = assets_category_rows();
+    $categoryOptions = array_column($rows, 'path', 'id');
     $counts = DB::pairs('SELECT category_id, COUNT(*) FROM asset_types GROUP BY category_id');
     $form = fn (?array $r) => assets_modal(
         'categories-modal-' . ($r['id'] ?? 'new'),
@@ -210,8 +212,9 @@ $modals = '';
         $self,
         assets_modal_input('name', 'Name', $r['name'] ?? '', 'c' . ($r['id'] ?? 'new'), ['required' => true, 'maxlength' => 120])
             . assets_modal_input('short_name', 'Short name (blank = automatic abbreviation)', $r['short_name'] ?? '', 'c' . ($r['id'] ?? 'new'), ['maxlength' => 30])
+            . assets_modal_input('tag', 'Category tag (ASCII letters/digits; blank = automatic)', $r['tag'] ?? '', 'c' . ($r['id'] ?? 'new'), ['maxlength' => 30, 'pattern' => '[A-Za-z0-9]{1,30}'])
             . '<div class="mb-3"><label class="form-label">Parent category</label><select name="parent_id" class="form-select"><option value="">— Top level —</option>'
-            . implode('', array_map(fn ($id, $name) => '<option value="' . (int) $id . '"' . ((int) ($r['parent_id'] ?? 0) === (int) $id ? ' selected' : '') . '>' . e($name) . '</option>', array_keys(assets_category_options()), assets_category_options()))
+            . implode('', array_map(fn ($id, $name) => '<option value="' . (int) $id . '"' . ((int) ($r['parent_id'] ?? 0) === (int) $id ? ' selected' : '') . '>' . e($name) . '</option>', array_keys($categoryOptions), $categoryOptions))
             . '</select></div>'
             . '<div class="row"><div class="col-md-7">' . assets_modal_icon('icon', 'Icon', $r['icon'] ?? 'box', 'c' . ($r['id'] ?? 'new')) . '</div>'
             . '<div class="col-md-5">' . assets_modal_color('color', 'Colour', $r['color'] ?? '#2fb344', 'c' . ($r['id'] ?? 'new')) . '</div></div>',
@@ -231,6 +234,7 @@ $modals = '';
                 echo '<div data-category-id="' . (int) $r['id'] . '"><div class="d-flex align-items-center gap-2 p-2 border rounded bg-body">'
                     . '<span class="category-handle cursor-move">' . icon('grip-vertical') . '</span>'
                     . assets_cat_avatar($r['icon'], $r['color']) . '<strong>' . e($r['name']) . '</strong><span class="text-secondary">' . e($r['short_name'] ?: assets_abbreviation($r['name'])) . '</span>'
+                    . '<span class="badge bg-secondary-lt">Tag: ' . e(assets_code_tag($r['tag'], $r['name'], 'CAT' . (int) $r['id'])) . '</span>'
                     . '<a class="badge bg-green-lt ms-auto" href="' . e(url('assets/types', ['category' => $r['id']])) . '">' . (int) ($counts[$r['id']] ?? 0) . ' products</a>'
                     . '<a class="btn btn-sm" data-bs-toggle="modal" href="#categories-modal-' . (int) $r['id'] . '">' . icon('edit') . ' Edit</a>'
                     . post_button($self, '', 'trash', 'btn-sm btn-ghost-danger', ['action' => 'category_delete', 'id' => $r['id']], 'Delete category?') . '</div>';

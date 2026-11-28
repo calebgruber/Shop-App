@@ -69,7 +69,7 @@ if (can('assets.delete')) {
 }
 page([
     'title'    => $type['name'],
-    'pretitle' => $type['cat'] ?? 'Catalogue',
+    'pretitle' => assets_product_code($type, assets_category_path_map()),
     'back'     => url('assets/types'),
     'menu'     => 'types',
     'actions'  => '<div class="btn-list">' . $actions . '</div>',

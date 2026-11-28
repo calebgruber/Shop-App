@@ -49,12 +49,21 @@ own sub-menu, and pages inside a module use tabs.
    Serial stock generates individual items; bulk stock uses quantity-bearing records; untracked products do not
    enforce a finite stock limit. Set the universal barcode format in **Admin › Settings › Business**.
    **Assets › Barcodes** also provides a searchable advanced barcode-type selector when registering a label.
-2. Arrange categories and subcategories with drag-and-drop. Each has an editable short name, generated when blank.
+2. Arrange categories and subcategories with drag-and-drop. Each category/subcategory and each product has an editable
+   **tag**: 1–30 ASCII letters/digits, normalised to uppercase; blank generates a safe abbreviation (Unicode-only names
+   get a safe fallback). Product headers, catalogue/search and order rows show
+   `ROOT-CATEGORY-SUBCATEGORY-PRODUCT-ID`, e.g. `LX-CAT-SUB-PRODUCT-12`, including every ancestor and the stable product ID.
+   Tags are separate from category **short names**, which remain human paperwork abbreviations.
+   Migration `0008` gives legacy categories/products safe ID-based defaults. Editing tags never changes existing stock
+   tags, serials or barcodes. New order snapshots capture product codes; old snapshots and receipts are not backfilled,
+   and historical rows without a captured code do not substitute a current one.
    Paperwork uses the full category hierarchy joined by hyphens. Define packages containing products, and component
    recipes for accessories such as safety cables or adapters.
 3. Open **Assets › Availability** for a searchable, filtered 30-day forecast. It compares planned demand with physical
    allocations without counting both twice, and excludes maintenance-blocked stock. Planning can show overbooking;
-   physical preparation enforces available stock.
+   physical preparation enforces available stock. **Full screen** expands the grid with sticky day/product headers;
+   **Filters** reveals the search controls. Exit with the button or Escape. A mobile/restricted-browser fallback
+   and development-site caution markings are supported.
 4. On a show, use the **Shop order** spreadsheet to enter required/spare quantities, notes and unit rental prices.
    All products are shown initially, including products without stock. Draft changes autosave with version checks,
    but do not automatically create revisions. Create the initial order explicitly before creating any revision;
@@ -205,6 +214,7 @@ tests/                  CLI tests + PHP dev-server router
 ```bash
 php -S localhost:8000 -t . tests/dev-router.php   # local dev server (Apache uses .htaccess instead)
 php tests/run.php                                  # run the test-suite
+php tests/availability-fullscreen.php               # fullscreen interaction regressions (requires Node)
 php modules/assets/_inventory_test.php              # inventory/barcode/category checks
 php modules/projects/shows/_order_test.php           # order/scan/revision checks
 php modules/reports/_documents_test.php              # safe templates and document checks

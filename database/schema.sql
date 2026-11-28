@@ -233,6 +233,7 @@ CREATE TABLE IF NOT EXISTS asset_categories (
   name        VARCHAR(120) NOT NULL,
   parent_id   INT UNSIGNED NULL,
   short_name  VARCHAR(30) NULL,
+  tag         VARCHAR(30) NULL,
   icon        VARCHAR(60)  NOT NULL DEFAULT 'box',
   color       VARCHAR(7)   NOT NULL DEFAULT '#2fb344',
   sort_order  INT          NOT NULL DEFAULT 0,
@@ -252,6 +253,7 @@ CREATE TABLE IF NOT EXISTS manufacturers (
 CREATE TABLE IF NOT EXISTS asset_types (
   id               INT UNSIGNED NOT NULL AUTO_INCREMENT,
   name             VARCHAR(190) NOT NULL,
+  tag              VARCHAR(30) NULL,
   category_id      INT UNSIGNED NULL,
   manufacturer_id  INT UNSIGNED NULL,
   description      TEXT         NULL,

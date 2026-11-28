@@ -1,5 +1,6 @@
 <?php
 defined('APP_ROOT') || exit;
+require_once APP_ROOT . '/modules/assets/_lib.php';
 
 /** Shared PDF417 show label renderer. */
 function projects_order_barcode_svg(string $value): string
@@ -10,20 +11,7 @@ function projects_order_barcode_svg(string $value): string
 
 function projects_order_categories(): array
 {
-    $categories = array_column(DB::all('SELECT id,name,parent_id FROM asset_categories'), null, 'id');
-    $paths = [];
-    foreach ($categories as $id => $category) {
-        $parts = [];
-        $seen = [];
-        $current = $id;
-        while ($current && isset($categories[$current]) && !isset($seen[$current])) {
-            $seen[$current] = true;
-            array_unshift($parts,$categories[$current]['name']);
-            $current = $categories[$current]['parent_id'];
-        }
-        $paths[$id] = implode(' - ',$parts);
-    }
-    return $paths;
+    return array_map(fn ($path) => implode(' - ', $path['names']), assets_category_path_map());
 }
 
 function projects_order_components(): array
@@ -253,10 +241,12 @@ function projects_order_catalog(array $project): array
             $reservations[$typeId][$showId] = max($quantity,$reservations[$typeId][$showId] ?? 0);
         }
     }
-    $categories = projects_order_categories();
+    $paths = assets_category_path_map();
+    $categories = array_map(fn ($path) => implode(' - ', $path['names']), $paths);
     $components = projects_order_components();
     $linked = projects_order_linked_accessories();
     foreach ($rows as &$r) {
+        $r['product_code'] = assets_product_code($r, $paths);
         $r['category_name'] = $categories[$r['category_id']] ?? null;
         $r['components'] = $components[$r['id']] ?? [];
         $r['linked_accessories'] = $linked[$r['id']] ?? [];
@@ -273,14 +263,17 @@ function projects_order_catalog(array $project): array
 function projects_order_snapshot(array $project): array
 {
     $lines = DB::all(
-        'SELECT l.*, t.name,t.description,t.tracking_mode,t.category_id,c.name AS category_name
+        'SELECT l.*, t.tag AS product_tag,t.name,t.description,t.tracking_mode,t.category_id,c.name AS category_name
          FROM project_order_lines l JOIN asset_types t ON t.id=l.asset_type_id LEFT JOIN asset_categories c ON c.id=t.category_id
          WHERE l.project_id=? ORDER BY c.name,t.name', [$project['id']]
     );
-    $categories = projects_order_categories();
+    $paths = assets_category_path_map();
+    $categories = array_map(fn ($path) => implode(' - ', $path['names']), $paths);
     $components = projects_order_components();
     $linked = projects_order_linked_accessories();
     foreach ($lines as &$line) {
+        $line['product_code'] = assets_product_code(['id' => $line['asset_type_id'], 'tag' => $line['product_tag'], 'name' => $line['name'], 'category_id' => $line['category_id']], $paths);
+        unset($line['product_tag']);
         $line['category_name'] = $categories[$line['category_id']] ?? null;
         $line['components'] = $components[$line['asset_type_id']] ?? [];
         $line['linked_accessories'] = $linked[$line['asset_type_id']] ?? [];

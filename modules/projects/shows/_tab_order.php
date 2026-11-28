@@ -10,7 +10,7 @@ $packages = projects_order_packages();
 ?>
 <div class="card-body border-bottom">
     <div class="row g-2 align-items-end">
-        <div class="col-md-4"><label class="form-label" for="orderSearch">Search products in this category / order</label><input class="form-control" id="orderSearch" type="search" placeholder="Product name or description"></div>
+        <div class="col-md-4"><label class="form-label" for="orderSearch">Search products in this category / order</label><input class="form-control" id="orderSearch" type="search" placeholder="Product code, name or description"></div>
         <div class="col-md-3"><label class="form-label" for="orderCategory">Category</label><select id="orderCategory" class="form-select"><option value="">All categories</option><?php foreach (array_unique(array_column($catalog,'category_name')) as $category): ?><option value="<?= e($category ?? '') ?>"><?= e($category ?: 'Uncategorised') ?></option><?php endforeach; ?></select></div>
         <div class="col-md-2"><label class="form-label" for="orderScope">Context</label><select id="orderScope" class="form-select"><option value="all">All products</option><option value="order">On this order</option><option value="available">Available stock</option></select></div>
         <div class="col-md-3"><span id="orderSaveStatus" role="status" aria-live="polite"><?= $orderHeader['created_at'] ? 'Order created · Draft saved' : 'Draft only · Create initial order when ready' ?></span></div>
@@ -88,13 +88,14 @@ $packages = projects_order_packages();
         const products = historical ? lines.map(line=>({
             ...(liveProducts.get(Number(line.asset_type_id)) || {shop_total:0,available:0}),
             ...line,id:line.asset_type_id,name:line.name,description:line.description,category_name:line.category_name,
+            product_code:line.product_code || '',
             components:line.components || [],linked_accessories:line.linked_accessories || []
         })) : catalog;
         products.forEach(product => {
             const line = selected.get(Number(product.id)), row = document.createElement('tr');
             row.dataset.id = product.id; row.dataset.category = product.category_name || ''; row.dataset.available = product.available;
             row.dataset.untracked = product.tracking_mode === 'untracked' ? '1' : '0';
-            row.dataset.search = ((line?.name || product.name) + ' ' + (line?.description || product.description || '')).toLowerCase();
+            row.dataset.search = ((line?.name || product.name) + ' ' + (line?.description || product.description || '') + ' ' + product.product_code).toLowerCase();
             const cell = text => { const td = document.createElement('td'); td.textContent = text; row.append(td); return td; };
             const input = (field, value, type='number') => {
                 const td = cell(''), el = document.createElement('input'); el.type = type; el.className = type === 'checkbox' ? 'form-check-input' : 'form-control form-control-sm';
@@ -104,6 +105,7 @@ $packages = projects_order_packages();
             };
             input('include', '', 'checkbox');
             const identity = cell(line?.name || product.name), detail = document.createElement('div'); detail.className = 'text-secondary small'; detail.textContent = (line?.description || product.description || '') + ' · ' + (line?.category_name || product.category_name || 'Uncategorised'); identity.append(detail);
+            if(product.product_code) { const code = document.createElement('div'); code.className = 'text-secondary small text-break'; code.textContent = product.product_code; identity.append(code); }
             const components = line?.components || product.components || [], links = line?.linked_accessories || product.linked_accessories || [];
             row.dataset.search += ' ' + components.map(c=>c.name).join(' ').toLowerCase() + ' ' + links.map(a=>a.name+' '+a.tag).join(' ').toLowerCase();
             if(components.length || links.length) {
