@@ -158,9 +158,37 @@ $legacy['styles'] = ['font' => 'sans-serif', 'size' => 12, 'accent' => '#aabbcc'
 $normalizedLegacy = document_definition($legacy);
 doc_check('legacy defaults remain unboxed and unstriped', !$normalizedLegacy['styles']['header_box'] && !$normalizedLegacy['styles']['alternate_rows']);
 doc_check('legacy accent supplies heading and category colours', $normalizedLegacy['styles']['header_color'] === '#aabbcc' && $normalizedLegacy['styles']['category_color'] === '#aabbcc');
+doc_check('legacy cells retain original padding, inherited line height and fit height', document_cell_style($normalizedLegacy['styles'], 'item', 12 * .9) === 'padding:8px 8px;height:0px;line-height:1.45;');
 foreach (document_kinds() as $kind => $label) {
-    doc_check('modern boxed builtin ' . $kind, document_defaults($kind)['styles']['header_box'] && document_defaults($kind)['styles']['alternate_rows']);
+    doc_check('reference builtin ' . $kind, document_defaults($kind)['styles']['layout'] === 'reference' && !document_defaults($kind)['styles']['header_box'] && document_defaults($kind)['styles']['alternate_rows']);
 }
+foreach (['item', 'table_header', 'category', 'heading'] as $part) {
+    foreach ([null, [], true, -1, 601, 1.5, '1px'] as $value) {
+        $invalid = document_defaults('pull-sheet');
+        $invalid['styles'][$part . '_max_height'] = $value;
+        try { document_definition($invalid); doc_check('reject ' . $part . ' bound ' . json_encode($value), false); }
+        catch (InvalidArgumentException) { doc_check('reject ' . $part . ' bound ' . json_encode($value), true); }
+    }
+    $invalid = document_defaults('pull-sheet');
+    $invalid['styles'][$part . '_min_height'] = 30;
+    $invalid['styles'][$part . '_max_height'] = 20;
+    try { document_definition($invalid); doc_check('reject inverted ' . $part . ' bounds', false); }
+    catch (InvalidArgumentException) { doc_check('reject inverted ' . $part . ' bounds', true); }
+}
+foreach (['width' => [0, 101, true], 'min_height' => [-1, 2401], 'max_height' => [null, [], -1, 2401], 'padding' => [101], 'text_size' => [5, 49], 'spacing' => [201]] as $field => $values) {
+    foreach ($values as $value) {
+        $invalid = document_defaults('pull-sheet');
+        $invalid['blocks'][0]['sizing'][$field] = $value;
+        try { document_definition($invalid); doc_check('reject block ' . $field . ' ' . json_encode($value), false); }
+        catch (InvalidArgumentException) { doc_check('reject block ' . $field . ' ' . json_encode($value), true); }
+    }
+}
+$invalid = document_defaults('pull-sheet');
+$invalid['blocks'][0]['sizing'] = document_block_defaults() + [];
+$invalid['blocks'][0]['sizing']['min_height'] = 100;
+$invalid['blocks'][0]['sizing']['max_height'] = 20;
+try { document_definition($invalid); doc_check('reject inverted block bounds', false); }
+catch (InvalidArgumentException) { doc_check('reject inverted block bounds', true); }
 foreach (['cell_padding' => -1, 'cell_spacing' => 17, 'row_height' => 101, 'alternate_rows' => 'false', 'header_box' => 1, 'header_color' => 'red;position:fixed', 'column_widths' => [60, 20, 20, 20]] as $field => $value) {
     $invalid = document_defaults('pull-sheet');
     $invalid['styles'][$field] = $value;
@@ -226,14 +254,40 @@ DB::insert('project_order_lines', ['project_id' => 1, 'asset_type_id' => 1, 'req
 $definition = document_defaults('shop-order');
 $definition['blocks'][] = ['type' => 'text', 'text' => '<script>alert(1)</script> {{show}} <?php exit; ?>'];
 $html = document_render($definition, $data);
-doc_check('built-in heading is boxed', str_contains($html, 'border-radius:8px;padding:16px 20px'));
-doc_check('equipment columns carry exact defaults', str_contains($html, '<col style="width:50%">') && str_contains($html, '<col style="width:14%">'));
+doc_check('built-in heading has three business/show/summary columns', str_contains($html, 'document-business-header') && str_contains($html, 'Total quantity: 6') && !str_contains($html, 'border-radius:8px'));
+doc_check('equipment reference columns carry exact defaults', str_contains($html, '<col style="width:6%">') && str_contains($html, '<col style="width:39%">') && str_contains($html, '>Description</th>'));
 $styled = $definition;
-$styled['styles'] = array_replace($styled['styles'], ['column_widths' => [55, 15, 15, 15], 'cell_padding' => 11, 'cell_spacing' => 3, 'row_height' => 44, 'row_background' => '#ffeecc', 'alternate_background' => '#cceeff', 'category_color' => '#123456', 'table_header_background' => '#654321']);
+$styled['styles'] = array_replace($styled['styles'], ['layout' => 'legacy', 'header_box' => true, 'header_background' => '#edf4fc', 'column_widths' => [55, 15, 15, 15], 'cell_padding' => 11, 'cell_spacing' => 3, 'row_height' => 44, 'row_background' => '#ffeecc', 'alternate_background' => '#cceeff', 'category_color' => '#123456', 'table_header_background' => '#654321']);
 $styleData = $data;
 $styleData['rows'][] = $styleData['rows'][0];
 $styledHtml = document_render($styled, $styleData);
-doc_check('custom layout applies exact padding spacing height widths', str_contains($styledHtml, 'padding:11px;height:44px') && str_contains($styledHtml, 'border-collapse:separate;border-spacing:3px') && str_contains($styledHtml, '<col style="width:55%">'));
+doc_check('custom layout applies exact padding spacing height widths', str_contains($styledHtml, 'padding:11px 11px;height:44px') && str_contains($styledHtml, 'border-collapse:separate;border-spacing:3px') && str_contains($styledHtml, '<col style="width:55%">'));
+doc_check('legacy layout retains all four financial columns', str_contains($styledHtml, '>Line total</th>') && !str_contains($styledHtml, '>Description</th>'));
+$bounded = document_defaults('pull-sheet');
+$bounded['styles'] = array_replace($bounded['styles'], ['row_height' => 100, 'item_min_height' => 20, 'item_max_height' => 30, 'table_header_min_height' => 15, 'table_header_max_height' => 25, 'category_min_height' => 20, 'category_max_height' => 35, 'heading_min_height' => 40, 'heading_max_height' => 60]);
+$boundedData = $styleData;
+$boundedData['rows'][1]['category'] = 'Second category';
+$boundedData['rows'][1]['details'] = [str_repeat('Oversized preserved description ', 100) . 'END-OF-RECEIPT-DATA'];
+foreach ($bounded['blocks'] as &$block) {
+    $block['sizing'] = array_replace(document_block_defaults(), ['width' => 75, 'padding' => 10, 'text_size' => 10, 'spacing' => 4, 'max_height' => 80]);
+}
+unset($block);
+$boundedHtml = document_render($bounded, $boundedData);
+doc_check('category first, repeated headers and continuous numbering', substr_count($boundedHtml, '>Description</th>') === 2 && strpos($boundedHtml, 'document-category') < strpos($boundedHtml, '>Description</th>') && str_contains($boundedHtml, '>2</td>'));
+doc_check('independent row minima override legacy fallback', str_contains($boundedHtml, 'height:13px;') && str_contains($boundedHtml, 'height:9px;') && str_contains($boundedHtml, 'height:34px;') && !str_contains($boundedHtml, 'height:100px;'));
+doc_check('every editable block carries sizing', substr_count($boundedHtml, 'width:75%;min-height:0px;') === count($bounded['blocks']) && str_contains($boundedHtml, 'font-size:10pt'));
+$parsedDocument = new DOMDocument();
+@$parsedDocument->loadHTML($boundedHtml);
+$xpath = new DOMXPath($parsedDocument);
+doc_check('block wrappers are independent siblings and tables close before blocks', $xpath->query('//article/div')->length === count($bounded['blocks']) && $xpath->query('//table//div')->length === 0 && substr_count($boundedHtml, '<div') === substr_count($boundedHtml, '</div>'));
+doc_check('oversized receipt text preserved without clipping styles', str_contains($boundedHtml, 'END-OF-RECEIPT-DATA') && !str_contains($boundedHtml, 'overflow:hidden') && !str_contains($boundedHtml, 'max-height:'));
+$boundedData['finance'] = false;
+doc_check('render redacts prices even when caller provides numeric costs', !str_contains(document_render($bounded, $boundedData), '£') && str_contains(document_render($bounded, $boundedData), 'Restricted'));
+$boundedData['finance'] = true;
+if (in_array('--sample-html', $argv, true)) {
+    echo '<!doctype html><html><head><meta charset="utf-8"><style>' . file_get_contents(__DIR__ . '/documents.css') . '</style></head><body>' . $boundedHtml . '</body></html>';
+    exit;
+}
 doc_check('alternating item colours skip category rows', str_contains($styledHtml, 'background:#ffeecc') && str_contains($styledHtml, 'background:#cceeff'));
 $styled['styles']['alternate_rows'] = false;
 doc_check('stripe toggle disables alternate colour', !str_contains(document_render($styled, $styleData), 'background:#cceeff'));
@@ -333,6 +387,44 @@ if (document_pdf_available()) {
     }
     doc_check('PDF draws selected row and header colours', str_contains($drawingCommands, '1.000 0.933 0.800 rg') && str_contains($drawingCommands, '0.396 0.263 0.129 rg'));
     doc_check('PDF draws boxed heading background', str_contains($drawingCommands, '0.929 0.957 0.988 rg'));
+    $boundedPdf = document_pdf_bytes($bounded, $boundedData);
+    doc_check('oversized descriptions render as multi-page PDF continuation rows', str_starts_with($boundedPdf, '%PDF-') && preg_match('/\/Count\s+([2-9]|\d{2,})\b/', $boundedPdf) === 1);
+    $fragments = document_item_fragments($boundedData['rows'][1], $bounded['styles'], $bounded['blocks'][3]);
+    doc_check('continuations preserve every description character exactly', implode('', array_column($fragments, 'description')) === $boundedData['rows'][1]['details'][0] && count($fragments) > 1);
+    $pdfText = '';
+    preg_match_all('/stream\r?\n(.*?)\r?\nendstream/s', $boundedPdf, $streams);
+    foreach ($streams[1] as $stream) {
+        $decoded = @gzuncompress($stream);
+        if ($decoded !== false) {
+            preg_match_all('/\[\((.*?)\)\] TJ/s', str_replace("\0", '', $decoded), $textCommands);
+            $pdfText .= implode('', $textCommands[1]);
+        }
+    }
+    doc_check('final oversized receipt marker actually printed in PDF text commands', str_contains($pdfText, 'END-OF-RECEIPT-DATA'));
+    $shortDefinition = document_defaults('pull-sheet');
+    $shortDefinition['styles'] = array_replace($shortDefinition['styles'], ['row_height' => 100, 'item_max_height' => 30, 'row_background' => '#ff00aa']);
+    $shortData = $data;
+    $shortData['rows'][0]['details'] = [];
+    $shortPdf = document_pdf_bytes($shortDefinition, $shortData);
+    $shortDrawing = '';
+    preg_match_all('/stream\r?\n(.*?)\r?\nendstream/s', $shortPdf, $streams);
+    foreach ($streams[1] as $stream) {
+        $decoded = @gzuncompress($stream);
+        $shortDrawing .= $decoded === false ? '' : $decoded;
+    }
+    preg_match_all('/1\.000 0\.000 0\.667 rg\s+[-\d.]+ [-\d.]+ [-\d.]+ ([-\d.]+) re f/', $shortDrawing, $rowRectangles);
+    doc_check('PDF maximum caps normal row background height, not ignored table CSS', count($rowRectangles[1]) >= 4 && max(array_map('floatval', $rowRectangles[1])) <= 23.5);
+    $extreme = $shortDefinition;
+    $extreme['styles']['item_min_height'] = 600;
+    $extreme['styles']['item_max_height'] = 600;
+    $extremeData = $shortData;
+    $extremeData['rows'][] = $extremeData['rows'][0];
+    $extremePdf = document_pdf_bytes($extreme, $extremeData);
+    doc_check('largest allowed row minimum paginates safely in PDF', str_starts_with($extremePdf, '%PDF-') && preg_match('/\/Count\s+([2-9]|\d{2,})\b/', $extremePdf) === 1);
+    if (in_array('--render-samples', $argv, true)) {
+        file_put_contents(APP_ROOT . '/storage/documents/bounded-sample.pdf', $boundedPdf);
+        file_put_contents(APP_ROOT . '/storage/documents/short-sample.pdf', $shortPdf);
+    }
 }
 $pdo->exec('ALTER TABLE project_orders ADD COLUMN created_at TEXT; ALTER TABLE project_orders ADD COLUMN initial_revision_id INTEGER; ALTER TABLE project_orders ADD COLUMN latest_revision_id INTEGER;');
 try {
@@ -369,5 +461,34 @@ foreach (['payments-received' => ['period' => $period, 'contact' => 'Alex', 'q' 
         doc_check($slug . ' filter does not match legacy client association', ($report['run'])($filters)['rows'] === []);
     }
 }
+$pdo->exec("CREATE TABLE assignment_statuses(id INTEGER PRIMARY KEY,name TEXT,color TEXT);
+ALTER TABLE project_assets ADD COLUMN assignment_status_id INTEGER;
+ALTER TABLE project_assets ADD COLUMN comment TEXT;
+ALTER TABLE assets ADD COLUMN serial TEXT;
+ALTER TABLE assets ADD COLUMN value REAL;
+ALTER TABLE asset_types ADD COLUMN value REAL;
+ALTER TABLE asset_categories ADD COLUMN color TEXT;
+ALTER TABLE asset_categories ADD COLUMN icon TEXT;
+ALTER TABLE asset_categories ADD COLUMN sort_order INTEGER;");
+DB::update('project_assets', ['comment' => 'Physical-only comment'], ['project_id' => 1]);
+DB::update('assets', ['serial' => 'SERIAL-ORIGINAL', 'mass_kg' => 3.5], ['id' => 1]);
+require_once APP_ROOT . '/modules/projects/_lib.php';
+$project = ['id' => 1, 'name' => 'Physical show', 'start_at' => '2026-01-01', 'end_at' => '2026-01-03',
+    'location_name' => 'Physical venue', 'client_name' => 'Physical contact', 'deliver_at' => '2026-01-01', 'return_at' => '2026-01-03', 'delivery_notes' => 'Keep upright <important>'];
+$pid = 1;
+$_GET = ['pick_list' => '1'];
+ob_start();
+require APP_ROOT . '/modules/projects/shows/_physical_pick_list.php';
+$physicalHtml = ob_get_clean();
+doc_check('physical paperwork keeps stock identity and allocation quantities, not order demand', str_contains($physicalHtml, 'TEST-1') && str_contains($physicalHtml, 'Wash light × 2') && str_contains($physicalHtml, 'SERIAL-ORIGINAL') && !str_contains($physicalHtml, 'Original item'));
+doc_check('physical paperwork preserves checks comments delivery and mass without financial values', str_contains($physicalHtml, 'Physical-only comment') && str_contains($physicalHtml, '>Out</th>') && str_contains($physicalHtml, '>In</th>') && str_contains($physicalHtml, '7.0 kg') && str_contains($physicalHtml, 'Keep upright &lt;important&gt;') && str_contains($physicalHtml, 'Deliver:') && str_contains($physicalHtml, 'Return:') && !str_contains($physicalHtml, '£'));
+doc_check('physical style form stays on physical route and uses advanced selects', str_contains($physicalHtml, 'name="pick_list" value="1"') && str_contains($physicalHtml, 'action="' . e(url('projects/shows/1')) . '"') && str_contains($physicalHtml, 'class="form-select" id="physical-template"'));
+DB::insert('document_templates', ['id' => 40, 'name' => 'Physical custom style', 'kind' => 'pull-sheet', 'definition_json' => json_encode($bounded), 'version' => 1]);
+$_GET['template'] = '40';
+ob_start();
+require APP_ROOT . '/modules/projects/shows/_physical_pick_list.php';
+$physicalCustomHtml = ob_get_clean();
+doc_check('physical custom style applies block sizing without grouping away allocations', str_contains($physicalCustomHtml, 'width:75%;min-height:0px;') && str_contains($physicalCustomHtml, 'font-size:10pt') && str_contains($physicalCustomHtml, 'Wash light × 2'));
+doc_check('assets print link opens physical paperwork instead of printing live financial UI', str_contains(file_get_contents(APP_ROOT . '/modules/projects/shows/_tab_assets.php'), "['pick_list' => 1]") && !str_contains(file_get_contents(APP_ROOT . '/modules/projects/shows/_tab_assets.php'), 'data-print'));
 echo "$checks checks, $fail failures\n";
 exit($fail ? 1 : 0);

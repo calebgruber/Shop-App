@@ -23,9 +23,9 @@ function document_defaults(string $kind): array
         'prep-receipt', 'pick-receipt', 'dispatch-receipt', 'return-receipt', 'qc-receipt' => 'Recorded equipment operation receipt.',
         default => 'Equipment quantities include all planned units.',
     };
-    return ['styles' => ['font' => 'sans-serif', 'size' => 12, 'accent' => '#066fd1', 'align' => 'left'] + document_style_defaults(true),
+    return ['styles' => ['font' => 'sans-serif', 'size' => 9, 'accent' => '#066fd1', 'align' => 'left'] + document_style_defaults(true),
         'blocks' => [
-            ['type' => 'heading', 'text' => $title],
+            ['type' => 'heading', 'text' => $title, 'sizing' => document_block_defaults()],
             ['type' => 'details', 'text' => ''],
             ['type' => 'barcode', 'text' => 'Show barcode'],
             ['type' => 'items', 'text' => 'Equipment'],
@@ -39,13 +39,40 @@ function document_defaults(string $kind): array
 function document_style_defaults(bool $modern = false): array
 {
     return [
-        'column_widths' => [50, 14, 18, 18], 'cell_padding' => 8, 'cell_spacing' => 0,
+        'layout' => $modern ? 'reference' : 'legacy',
+        'reference_widths' => [6, 27, 39, 10, 18],
+        'item_min_height' => 0, 'item_max_height' => 0,
+        'table_header_min_height' => 0, 'table_header_max_height' => 0,
+        'category_min_height' => 0, 'category_max_height' => 0,
+        'heading_min_height' => 0, 'heading_max_height' => 0,
+        'column_widths' => [50, 14, 18, 18], 'cell_padding' => $modern ? 3 : 8, 'cell_spacing' => 0,
         'row_height' => 0, 'alternate_rows' => $modern, 'row_background' => '#ffffff',
-        'alternate_background' => '#f3f6fa', 'category_background' => '#f0f2f5',
-        'category_color' => '#066fd1', 'table_header_background' => $modern ? '#182433' : '#ffffff',
-        'table_header_color' => $modern ? '#ffffff' : '#182433',
-        'header_box' => $modern, 'header_background' => '#edf4fc', 'header_color' => '#066fd1',
+        'alternate_background' => $modern ? '#eeeeee' : '#f3f6fa', 'category_background' => $modern ? '#066fd1' : '#f0f2f5',
+        'category_color' => $modern ? '#ffffff' : '#066fd1', 'table_header_background' => '#ffffff',
+        'table_header_color' => '#182433',
+        'header_box' => false, 'header_background' => $modern ? '#ffffff' : '#edf4fc', 'header_color' => $modern ? '#182433' : '#066fd1',
     ];
+}
+
+function document_block_defaults(): array
+{
+    return ['width' => 100, 'min_height' => 0, 'max_height' => 0, 'padding' => 0, 'text_size' => 0, 'spacing' => 0];
+}
+
+function document_number(mixed $value, int $min, int $max): int
+{
+    if ((!is_int($value) && !is_float($value) && !is_string($value)) || !is_numeric($value)
+        || (float) $value != (int) $value || (float) $value < $min || (float) $value > $max) {
+        throw new InvalidArgumentException('Dimensions must be whole numbers within the displayed limits.');
+    }
+    return (int) $value;
+}
+
+function document_bounds(array $values, string $min, string $max): void
+{
+    if ($values[$max] && $values[$max] < $values[$min]) {
+        throw new InvalidArgumentException('Maximum height must be zero (automatic) or at least the minimum height.');
+    }
 }
 
 function document_definition(mixed $data): array
@@ -64,6 +91,16 @@ function document_definition(mixed $data): array
         throw new InvalidArgumentException('Templates need between 1 and 30 blocks.');
     }
     $extra = array_intersect_key($s, document_style_defaults()) + document_style_defaults();
+    if (!in_array($extra['layout'], ['legacy', 'reference'], true)) {
+        throw new InvalidArgumentException('Choose a supported document layout.');
+    }
+    foreach (['item', 'table_header', 'category', 'heading'] as $part) {
+        foreach (['min', 'max'] as $bound) {
+            $field = $part . '_' . $bound . '_height';
+            $extra[$field] = document_number($extra[$field], 0, 600);
+        }
+        document_bounds($extra, $part . '_min_height', $part . '_max_height');
+    }
     foreach (['cell_padding' => 24, 'cell_spacing' => 16, 'row_height' => 100] as $field => $max) {
         if (!is_numeric($extra[$field]) || (float) $extra[$field] != (int) $extra[$field] || (int) $extra[$field] < 0 || (int) $extra[$field] > $max) {
             throw new InvalidArgumentException('Cell padding, spacing and row height must be whole numbers within the displayed limits.');
@@ -81,18 +118,15 @@ function document_definition(mixed $data): array
         }
         $extra[$field] = strtolower($extra[$field]);
     }
-    $widths = $extra['column_widths'];
-    if (!is_array($widths) || !array_is_list($widths) || count($widths) !== 4) {
-        throw new InvalidArgumentException('Provide all four column widths.');
-    }
-    foreach ($widths as $width) {
-        if (!is_numeric($width) || (float) $width != (int) $width || (int) $width < 5 || (int) $width > 85) {
-            throw new InvalidArgumentException('Column widths must be whole percentages between 5 and 85.');
+    foreach (['column_widths' => 4, 'reference_widths' => 5] as $field => $count) {
+        $widths = $extra[$field];
+        if (!is_array($widths) || !array_is_list($widths) || count($widths) !== $count) {
+            throw new InvalidArgumentException('Provide every column width for the selected layout.');
         }
-    }
-    $extra['column_widths'] = array_map('intval', $widths);
-    if (array_sum($extra['column_widths']) !== 100) {
-        throw new InvalidArgumentException('Column widths must total 100%.');
+        $extra[$field] = array_map(fn ($width) => document_number($width, 5, 85), $widths);
+        if (array_sum($extra[$field]) !== 100) {
+            throw new InvalidArgumentException('Column widths must total 100%.');
+        }
     }
     if (!array_key_exists('category_color', $s)) {
         $extra['category_color'] = strtolower($s['accent']);
@@ -108,7 +142,22 @@ function document_definition(mixed $data): array
             throw new InvalidArgumentException('Invalid block; text is limited to 4,000 characters.');
         }
         $items += $block['type'] === 'items' ? 1 : 0;
-        $blocks[] = ['type' => $block['type'], 'text' => $block['text']];
+        $clean = ['type' => $block['type'], 'text' => $block['text']];
+        if (array_key_exists('sizing', $block)) {
+            if (!is_array($block['sizing'])) {
+                throw new InvalidArgumentException('Invalid block sizing.');
+            }
+            $sizing = array_intersect_key($block['sizing'], document_block_defaults()) + document_block_defaults();
+            foreach (['width' => [5, 100], 'min_height' => [0, 2400], 'max_height' => [0, 2400], 'padding' => [0, 100], 'text_size' => [0, 48], 'spacing' => [0, 200]] as $field => [$min, $max]) {
+                $sizing[$field] = document_number($sizing[$field], $min, $max);
+            }
+            if ($sizing['text_size'] > 0 && $sizing['text_size'] < 6) {
+                throw new InvalidArgumentException('Block text size must be automatic (0) or 6–48 pt.');
+            }
+            document_bounds($sizing, 'min_height', 'max_height');
+            $clean['sizing'] = $sizing;
+        }
+        $blocks[] = $clean;
     }
     if ($items !== 1) {
         throw new InvalidArgumentException('Keep exactly one equipment block so every document includes grouped quantities.');
@@ -330,7 +379,7 @@ function document_data(int $projectId, string $kind, int $revisionId = 0, int $o
     }
     $contact = (string) ($project['contact_name'] ?? '');
     return ['show' => $project['name'], 'contact' => $contact, 'client' => $contact,
-        'contact_label' => ProductionContact::label(), 'business' => setting('business.name', 'RMS'),
+        'contact_label' => ProductionContact::label(), 'business' => setting('business.name', 'RMS'), 'business_address' => setting('business.address', ''),
         'dates' => fmt_date($project['start_at'], true) . ' – ' . fmt_date($project['end_at'], true),
         'reference' => $reference, 'barcode' => $order['barcode'] ?? '', 'finance' => $finance, 'rows' => document_rows($rows, $categories, $finance),
         'currency' => setting('business.currency_symbol', '£')];
@@ -356,11 +405,78 @@ function document_barcode_uri(string $value): string
     return $svg === '' ? '' : 'data:image/svg+xml;base64,' . base64_encode($svg);
 }
 
+/** Height limits cap whitespace, never discard or overlap receipt content. */
+function document_cell_style(array $s, string $part, float $fontPt): string
+{
+    $min = $s[$part . '_min_height'];
+    $max = $s[$part . '_max_height'];
+    $height = $min ?: (($part === 'item' || $s['layout'] === 'legacy') ? $s['row_height'] : 0);
+    if ($max) {
+        $height = min($height, $max);
+    }
+    $padding = $s['cell_padding'];
+    $lineHeight = $s['layout'] === 'legacy' && $part !== 'heading' ? 1.45 : 1.2;
+    $vertical = $max ? min($padding, max(0, ($max - $fontPt * 4 / 3 * $lineHeight) / 2)) : $padding;
+    if ($min || $max) {
+        $border = $part === 'heading' ? 0 : ($part === 'table_header' && $s['layout'] === 'reference' ? 0 : 1);
+        $height = max(0, $height - 2 * $vertical - $border);
+    }
+    return 'padding:' . $vertical . 'px ' . $padding . 'px;height:' . $height . 'px;line-height:' . $lineHeight . ';';
+}
+
+function document_block_style(array $b, array $s): string
+{
+    if (!isset($b['sizing'])) {
+        return '';
+    }
+    $v = $b['sizing'];
+    $font = $v['text_size'] ?: $s['size'];
+    $padding = $v['max_height'] ? min($v['padding'], max(0, ($v['max_height'] - $font * 4 / 3 * 1.2) / 2)) : $v['padding'];
+    return 'width:' . $v['width'] . '%;min-height:' . $v['min_height'] . 'px;padding:' . $padding
+        . 'px;box-sizing:border-box;margin:0 0 ' . $v['spacing'] . 'px;font-size:' . $font . 'pt;';
+}
+
+/** Dompdf cannot split a table cell across pages; use modest continuation rows. */
+function document_item_fragments(array $row, array $s, array $block): array
+{
+    $reference = $s['layout'] === 'reference';
+    $widths = $reference ? $s['reference_widths'] : $s['column_widths'];
+    $font = ($block['sizing']['text_size'] ?? 0) ?: $s['size'];
+    $width = ($block['sizing']['width'] ?? 100) / 100;
+    $split = static function (string $text, int $column) use ($font, $width, $widths, $s): array {
+        $pixels = $font * 4 / 3 * .9;
+        $characters = max(1, (int) floor((680 * $width * $widths[$column] / 100 - 2 * $s['cell_padding']) / ($pixels * .8)));
+        $lines = max(1, (int) floor(100 / ($pixels * ($s['layout'] === 'legacy' ? 1.45 : 1.2))));
+        $limit = min(600, $characters * $lines);
+        if (mb_strlen($text) <= $limit && substr_count($text, "\n") < $lines) {
+            return [$text];
+        }
+        $parts = [];
+        // Newlines also consume a line, even in otherwise short descriptions.
+        foreach (explode("\n", $text) as $line) {
+            do {
+                $parts[] = mb_substr($line, 0, $limit);
+                $line = mb_substr($line, $limit);
+            } while ($line !== '');
+        }
+        return $parts ?: [''];
+    };
+    $details = implode("\n", $row['details'] ?? []);
+    $names = $split($reference ? (string) $row['name'] : $row['name'] . ($details !== '' ? "\n" . $details : ''), $reference ? 1 : 0);
+    $descriptions = $reference ? $split($details, 2) : [''];
+    $out = [];
+    for ($i = 0; $i < max(count($names), count($descriptions)); $i++) {
+        $out[] = ['name' => $names[$i] ?? '', 'description' => $descriptions[$i] ?? '', 'continuation' => $i > 0];
+    }
+    return $out;
+}
+
 function document_render(array $definition, array $data): string
 {
     $definition = document_definition($definition);
     $s = $definition['styles'];
-    $html = '<article class="document-paper" style="font-family:' . $s['font'] . ';font-size:' . $s['size'] . 'pt;--doc-accent:' . $s['accent'] . ';text-align:' . $s['align'] . '">';
+    $reference = $s['layout'] === 'reference';
+    $html = '<article class="document-paper document-' . $s['layout'] . '" style="font-family:' . $s['font'] . ';font-size:' . $s['size'] . 'pt;--doc-accent:' . $s['accent'] . ';text-align:' . $s['align'] . '">';
     $total = 0;
     $quantity = 0;
     foreach ($data['rows'] as $r) {
@@ -369,53 +485,80 @@ function document_render(array $definition, array $data): string
     }
     foreach ($definition['blocks'] as $b) {
         $text = e(document_text($b['text'], $data));
+        $html .= '<div class="document-content-block document-block-' . $b['type'] . '" style="' . document_block_style($b, $s) . '">';
+        $font = $b['sizing']['text_size'] ?? 0;
+        $font = $font ?: $s['size'];
         switch ($b['type']) {
             case 'heading':
+                if ($reference) {
+                    $html .= '<table class="document-business-header" style="color:' . $s['header_color'] . ';' . ($s['header_box'] ? 'background:' . $s['header_background'] . ';border:1px solid ' . $s['accent'] . ';' : '') . '"><tr><td style="' . document_cell_style($s, 'heading', $font) . '"><strong>' . e($data['business']) . '</strong>'
+                        . (empty($data['business_address']) ? '' : '<br>' . nl2br(e($data['business_address']))) . '</td><td style="text-align:center;' . document_cell_style($s, 'heading', $font)
+                        . '"><strong>' . e($data['show']) . '</strong></td><td style="text-align:right;' . document_cell_style($s, 'heading', $font) . '"><h1>' . $text
+                        . '</h1>Total quantity: ' . $quantity . ($data['finance'] ? '<br>Line total: ' . e(money($total)) : '') . '</td></tr></table>';
+                    break;
+                }
+                $headingSize = $s['heading_min_height'] || $s['heading_max_height'] ? document_cell_style($s, 'heading', $font * 2) : '';
                 $html .= '<h1 style="color:' . $s['header_color'] . ';'
                     . ($s['header_box'] ? 'background:' . $s['header_background'] . ';border:1px solid ' . $s['accent'] . ';border-radius:8px;padding:16px 20px;' : '')
-                    . '">' . $text . '</h1>';
+                    . $headingSize . '">' . $text . '</h1>';
                 break;
             case 'text': $html .= '<p class="document-text">' . nl2br($text) . '</p>'; break;
             case 'details':
-                $html .= '<p><strong>' . e($data['business']) . '</strong><br>' . e($data['show'])
-                    . '<br><strong>' . e($data['contact_label'] ?? ProductionContact::label()) . ':</strong> '
-                    . e($data['contact'] ?? $data['client'] ?? '') . '<br>' . e($data['dates']) . '<br>' . e($data['reference']) . '</p>';
+                $html .= '<p>' . ($reference ? '' : '<strong>' . e($data['business']) . '</strong><br>' . e($data['show']) . '<br>')
+                    . '<strong>' . e($data['contact_label'] ?? ProductionContact::label()) . ':</strong> '
+                    . e($data['contact'] ?? $data['client'] ?? '') . ($reference ? ' · ' : '<br>') . e($data['dates']) . ($reference ? ' · ' : '<br>') . e($data['reference']) . '</p>';
                 break;
             case 'barcode':
                 $value = (string) ($data['barcode'] ?? '');
                 $uri = document_barcode_uri($value);
+                $imageHeight = $reference ? 45 : 100;
+                if (!empty($b['sizing']['max_height'])) {
+                    $imageHeight = max(1, min($imageHeight, $b['sizing']['max_height'] - 2 * $b['sizing']['padding'] - $font * 4 / 3 * 2.4));
+                }
                 $html .= '<div class="document-barcode"><strong>' . $text . '</strong><br>'
-                    . ($uri !== '' ? '<img src="' . e($uri) . '" alt="' . e('PDF417 show barcode ' . $value) . '" style="max-width:100%;height:100px"><br><span>' . e($value) . '</span>' : ($value === '' ? 'Show barcode is not assigned.' : 'PDF417 is unavailable. Install the locked Composer dependencies.'))
+                    . ($uri !== '' ? '<img src="' . e($uri) . '" alt="' . e('PDF417 show barcode ' . $value) . '" style="max-width:100%;height:' . $imageHeight . 'px"><br><span>' . e($value) . '</span>' : ($value === '' ? 'Show barcode is not assigned.' : 'PDF417 is unavailable. Install the locked Composer dependencies.'))
                     . '</div>';
                 break;
             case 'items':
-                $cell = 'padding:' . $s['cell_padding'] . 'px;height:' . $s['row_height'] . 'px;';
+                $cell = document_cell_style($s, 'item', $font * .9);
+                $count = $reference ? 5 : 4;
                 $html .= '<h2>' . $text . '</h2><table style="table-layout:fixed;border-collapse:' . ($s['cell_spacing'] ? 'separate' : 'collapse') . ';border-spacing:' . $s['cell_spacing'] . 'px"><colgroup>';
-                foreach ($s['column_widths'] as $width) {
+                foreach ($reference ? $s['reference_widths'] : $s['column_widths'] as $width) {
                     $html .= '<col style="width:' . $width . '%">';
                 }
-                $html .= '</colgroup><thead><tr>';
-                foreach (['Equipment', 'Total qty', 'Unit cost', 'Line total'] as $label) {
-                    $html .= '<th style="' . $cell . 'background:' . $s['table_header_background'] . ';color:' . $s['table_header_color'] . '">' . $label . '</th>';
+                $header = '<tr class="document-column-header">';
+                foreach ($reference ? ['Line', 'ITEM', 'Description', 'Qty.', 'Item Cost'] : ['Equipment', 'Total qty', 'Unit cost', 'Line total'] as $label) {
+                    $header .= '<th style="' . document_cell_style($s, 'table_header', $font * .9) . 'background:' . $s['table_header_background'] . ';color:' . $s['table_header_color'] . '">' . $label . '</th>';
                 }
-                $html .= '</tr></thead><tbody>';
+                $header .= '</tr>';
+                $html .= '</colgroup>' . ($reference ? '<tbody>' : '<thead>' . $header . '</thead><tbody>');
                 $category = null;
                 $rowIndex = 0;
                 foreach ($data['rows'] as $r) {
                     if ($category !== $r['category']) {
                         $category = $r['category'];
-                        $html .= '<tr class="document-category"><th colspan="4" style="' . $cell . 'background:' . $s['category_background'] . ';color:' . $s['category_color'] . '">' . e($category) . '</th></tr>';
+                        $html .= '<tr class="document-category"><th colspan="' . $count . '" style="' . document_cell_style($s, 'category', $font * .9) . 'background:' . $s['category_background'] . ';color:' . $s['category_color'] . '">' . e($category) . '</th></tr>' . ($reference ? $header : '');
                     }
-                    $details = empty($r['details']) ? '' : '<br><small>' . implode('<br>', array_map('e', $r['details'])) . '</small>';
-                    $background = $s['alternate_rows'] && $rowIndex++ % 2 ? $s['alternate_background'] : $s['row_background'];
-                    $html .= '<tr class="document-item">';
-                    foreach ([e($r['name']) . $details, (string) $r['quantity'], $r['unit_cost'] === null ? 'Restricted' : e(money($r['unit_cost'])), $r['unit_cost'] === null ? 'Restricted' : e(money($r['unit_cost'] * $r['quantity']))] as $value) {
+                    $background = $s['alternate_rows'] && $rowIndex % 2 ? $s['alternate_background'] : $s['row_background'];
+                    $rowIndex++;
+                    $restricted = !$data['finance'] || $r['unit_cost'] === null;
+                    $fragments = document_item_fragments($r, $s, $b);
+                    foreach ($fragments as $fragment) {
+                    $continuation = $fragment['continuation'];
+                    $html .= '<tr class="document-item' . ($continuation ? ' document-continuation' : '') . '">';
+                    $values = $reference ? [$continuation ? '' : (string) $rowIndex, nl2br(e($fragment['name'])), nl2br(e($fragment['description'])), $continuation ? '' : (string) $r['quantity'], $continuation ? '' : ($restricted ? 'Restricted' : e(money($r['unit_cost'])))]
+                        : [nl2br(e($fragment['name'])), $continuation ? '' : (string) $r['quantity'], $continuation ? '' : ($restricted ? 'Restricted' : e(money($r['unit_cost']))), $continuation ? '' : ($restricted ? 'Restricted' : e(money($r['unit_cost'] * $r['quantity'])))];
+                    if (!$reference && count($fragments) === 1) {
+                        $values[0] = e($r['name']) . (empty($r['details']) ? '' : '<br><small>' . implode('<br>', array_map('e', $r['details'])) . '</small>');
+                    }
+                    foreach ($values as $value) {
                         $html .= '<td style="' . $cell . 'background:' . $background . '">' . $value . '</td>';
                     }
                     $html .= '</tr>';
+                    }
                 }
                 if (!$data['rows']) {
-                    $html .= '<tr><td colspan="4" style="' . $cell . 'background:' . $s['row_background'] . '">No equipment recorded.</td></tr>';
+                    $html .= '<tr><td colspan="' . $count . '" style="' . $cell . 'background:' . $s['row_background'] . '">No equipment recorded.</td></tr>';
                 }
                 $html .= '</tbody></table>';
                 break;
@@ -424,6 +567,7 @@ function document_render(array $definition, array $data): string
                 break;
             case 'signature': $html .= '<p class="document-signature">' . $text . ' __________________________________</p>'; break;
         }
+        $html .= '</div>';
     }
     return $html . '</article>';
 }

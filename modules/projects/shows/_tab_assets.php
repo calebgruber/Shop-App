@@ -67,7 +67,7 @@ $days = hire_days($project['start_at'], $project['end_at']);
             <?php if ($warn): ?><div><?= badge(count($warn) . ' warning' . (count($warn) === 1 ? '' : 's'), '#d63939') ?></div><?php endif; ?>
             <div class="ms-auto btn-list">
                 <input type="search" class="form-control form-control-sm d-inline-block w-auto" placeholder="Filter list…" data-filter="#assetLines tbody tr[data-line]">
-                <button type="button" class="btn btn-sm" data-print><?= icon('printer') ?> Print pick list</button>
+                <a class="btn btn-sm" href="<?= e(url('projects/shows/'.$pid, ['pick_list' => 1])) ?>"><?= icon('printer') ?> Print pick list</a>
             </div>
         </div>
         <?php if ($canAssets): ?>

@@ -48,7 +48,7 @@ if (is_post()) {
     }
 }
 $definition = document_definition($definition);
-$sample = ['show' => 'Example show', 'contact' => 'Alex Example', 'client' => 'Alex Example', 'contact_label' => ProductionContact::label(), 'business' => setting('business.name', 'RMS'), 'dates' => 'Show start – show end', 'reference' => 'Preview · sample data', 'barcode' => 'SHOW-EXAMPLE', 'finance' => true, 'currency' => setting('business.currency_symbol', '£'),
+$sample = ['show' => 'Example show', 'contact' => 'Alex Example', 'client' => 'Alex Example', 'contact_label' => ProductionContact::label(), 'business' => setting('business.name', 'RMS'), 'business_address' => setting('business.address', ''), 'dates' => 'Show start – show end', 'reference' => 'Preview · sample data', 'barcode' => 'SHOW-EXAMPLE', 'finance' => true, 'currency' => setting('business.currency_symbol', '£'),
     'rows' => [['category' => 'Lighting - Fixtures - LED', 'name' => 'Example wash light', 'quantity' => 6, 'unit_cost' => 25, 'details' => ['Includes 2 × Power cable']], ['category' => 'Lighting - Fixtures - LED', 'name' => 'Example spot light', 'quantity' => 3, 'unit_cost' => 30], ['category' => 'Sound - Speakers', 'name' => 'Example speaker', 'quantity' => 2, 'unit_cost' => 40]]];
 page(['title' => $id ? 'Edit template' : 'New template', 'pretitle' => 'Reports · Templates', 'back' => url('reports/templates'), 'menu' => 'templates']);
 ?>
@@ -61,15 +61,25 @@ page(['title' => $id ? 'Edit template' : 'New template', 'pretitle' => 'Reports 
     <label class="form-label" for="template-kind">Document type</label><select class="form-select mb-3" id="template-kind" name="kind"><?php foreach (document_kinds() as $k => $label): ?><option value="<?= e($k) ?>" <?= $kind === $k ? 'selected' : '' ?>><?= e($label) ?></option><?php endforeach; ?></select>
     <div class="row g-2 mb-3"><div class="col-6"><label class="form-label" for="style-font">Font</label><select class="form-select" id="style-font"><option value="sans-serif">Sans serif</option><option value="serif">Serif</option><option value="monospace">Monospace</option></select></div><div class="col-6"><label class="form-label" for="style-size">Size (pt)</label><input class="form-control" id="style-size" type="number" min="9" max="20"></div><div class="col-6"><label class="form-label" for="style-accent">Accent</label><input class="form-control form-control-color" id="style-accent" type="color"></div><div class="col-6"><label class="form-label" for="style-align">Alignment</label><select class="form-select" id="style-align"><option value="left">Left</option><option value="center">Center</option><option value="right">Right</option></select></div></div>
     <fieldset class="mb-3"><legend class="h3">Equipment table layout</legend>
-        <p class="small text-secondary">Column widths are percentages and must total 100%. Row height is a minimum; 0 fits content. Dimensions use pixels in preview and PDF.</p>
+        <label class="form-label" for="style-layout">Document layout</label><select class="form-select mb-3" id="style-layout"><option value="reference">Compact paperwork · three-part header, five columns</option><option value="legacy">Legacy · stacked header, four columns</option></select>
+        <p class="small text-secondary">Missing layout fields preserve saved legacy layouts. Each layout keeps its own widths; both must total 100%. Dimensions use pixels in preview, print and PDF. Maximum 0 means automatic.</p>
+        <p class="small text-secondary">Content-safe height limits cap requested row whitespace, padding and barcode image height. Text and equipment tables always expand beyond a maximum when needed: no data is clipped, overlapped or silently truncated. Maximum is a preferred fit, not a hard content limit. Space after is outside the height limit.</p>
         <div class="row g-2">
         <?php foreach (['Equipment', 'Total quantity', 'Unit cost', 'Line total'] as $i => $label): ?>
             <div class="col-6"><label class="form-label" for="style-column-<?= $i ?>"><?= e($label) ?> width (%)</label><input class="form-control" id="style-column-<?= $i ?>" type="number" min="5" max="85" step="1" required></div>
         <?php endforeach; ?>
-        <?php foreach (['cell_padding' => ['Cell padding (px)', 24], 'cell_spacing' => ['Cell spacing (px)', 16], 'row_height' => ['Minimum row height (px)', 100]] as $field => [$label, $max]): ?>
+        <?php foreach (['Line', 'ITEM', 'Description', 'Qty.', 'Item Cost'] as $i => $label): ?>
+            <div class="col-6"><label class="form-label" for="style-reference-column-<?= $i ?>"><?= e($label) ?> reference width (%)</label><input class="form-control" id="style-reference-column-<?= $i ?>" type="number" min="5" max="85" step="1" required></div>
+        <?php endforeach; ?>
+        <?php foreach (['cell_padding' => ['Cell padding (px)', 24], 'cell_spacing' => ['Cell spacing (px)', 16], 'row_height' => ['Legacy fallback row height (px)', 100]] as $field => [$label, $max]): ?>
             <div class="col-6"><label class="form-label" for="style-<?= e($field) ?>"><?= e($label) ?></label><input class="form-control" id="style-<?= e($field) ?>" type="number" min="0" max="<?= $max ?>" step="1" required></div>
         <?php endforeach; ?>
-        </div><p id="document-width-warning" class="small text-danger mt-2" role="status"></p>
+        <?php foreach (['item' => 'Equipment row', 'table_header' => 'Table header row', 'category' => 'Category row', 'heading' => 'Document heading'] as $part => $label): ?>
+            <?php foreach (['min' => 'Minimum', 'max' => 'Maximum'] as $bound => $caption): ?>
+            <div class="col-6"><label class="form-label" for="style-<?= e($part . '_' . $bound . '_height') ?>"><?= e($label . ' ' . $caption) ?> (px)</label><input class="form-control" id="style-<?= e($part . '_' . $bound . '_height') ?>" type="number" min="0" max="600" step="1" required></div>
+            <?php endforeach; ?>
+        <?php endforeach; ?>
+        </div><p id="document-column-warning" class="small text-danger mt-2" role="status"></p><p id="document-reference-column-warning" class="small text-danger" role="status"></p>
     </fieldset>
     <fieldset class="mb-3"><legend class="h3">Rows and header colours</legend>
         <label class="form-check mb-2"><input class="form-check-input" id="style-alternate_rows" type="checkbox"><span class="form-check-label">Alternate equipment row backgrounds</span></label>

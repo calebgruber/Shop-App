@@ -16,21 +16,73 @@
     };
     const text = value => value.replace(/\{\{(show|contact|contact_label|client|business|dates|reference)\}\}/g, (_, key) => data[key] || '');
     const currency = value => data.currency + Number(value).toLocaleString('en-GB', {minimumFractionDigits: 2, maximumFractionDigits: 2});
+    function fragments(row, s, block) {
+        const reference = s.layout === 'reference';
+        const widths = reference ? s.reference_widths : s.column_widths;
+        const pixels = (block.sizing?.text_size || s.size) * 4 / 3 * .9;
+        const split = (value, column) => {
+            const characters = Math.max(1, Math.floor((680 * (block.sizing?.width || 100) / 100 * widths[column] / 100 - 2 * s.cell_padding) / (pixels * .8)));
+            const lines = Math.max(1, Math.floor(100 / (pixels * (reference ? 1.2 : 1.45))));
+            const limit = Math.min(600, characters * lines);
+            const text = Array.from(value);
+            if (text.length <= limit && value.split('\n').length <= lines) return [value];
+            return value.split('\n').flatMap(line => {
+                const chars = Array.from(line), parts = [];
+                do { parts.push(chars.splice(0, limit).join('')); } while (chars.length);
+                return parts;
+            });
+        };
+        const details = (row.details || []).join('\n');
+        const names = split(reference ? row.name : row.name + (details ? '\n' + details : ''), reference ? 1 : 0);
+        const descriptions = reference ? split(details, 2) : [''];
+        return Array.from({length: Math.max(names.length, descriptions.length)}, (_, i) => ({name: names[i] || '', description: descriptions[i] || '', continuation: i > 0}));
+    }
     function renderPreview() {
         document.getElementById('document-definition').value = JSON.stringify(definition);
-        const paper = node('article', undefined, 'document-paper');
+        const paper = node('article', undefined, 'document-paper document-' + definition.styles.layout);
         paper.style.fontFamily = definition.styles.font;
         paper.style.fontSize = definition.styles.size + 'pt';
         paper.style.textAlign = definition.styles.align;
         paper.style.setProperty('--doc-accent', definition.styles.accent);
         const s = definition.styles;
-        const cellStyle = cell => {
-            cell.style.padding = s.cell_padding + 'px';
-            cell.style.height = s.row_height + 'px';
+        const reference = s.layout === 'reference';
+        let font = s.size;
+        const cellStyle = (cell, part = 'item') => {
+            const max = s[part + '_max_height'];
+            const padding = s.cell_padding;
+            const lineHeight = !reference && part !== 'heading' ? 1.45 : 1.2;
+            const vertical = max ? Math.min(padding, Math.max(0, (max - font * 4 / 3 * lineHeight) / 2)) : padding;
+            cell.style.padding = vertical + 'px ' + padding + 'px';
+            const height = s[part + '_min_height'] || (part === 'item' || !reference ? s.row_height : 0);
+            let bounded = max ? Math.min(height, max) : height;
+            if (s[part + '_min_height'] || max) bounded = Math.max(0, bounded - 2 * vertical - (part === 'heading' || part === 'table_header' && reference ? 0 : 1));
+            cell.style.height = bounded + 'px';
+            cell.style.lineHeight = String(lineHeight);
         };
         for (const b of definition.blocks) {
+            const container = node('div', undefined, 'document-content-block document-block-' + b.type);
+            font = b.sizing?.text_size || s.size;
+            if (b.sizing) {
+                const v = b.sizing;
+                const padding = v.max_height ? Math.min(v.padding, Math.max(0, (v.max_height - font * 4 / 3 * 1.2) / 2)) : v.padding;
+                container.style.cssText = `width:${v.width}%;min-height:${v.min_height}px;padding:${padding}px;box-sizing:border-box;margin:0 0 ${v.spacing}px;font-size:${font}pt`;
+            }
             if (b.type === 'heading') {
                 const heading = node('h1', text(b.text));
+                if (reference) {
+                    const table = node('table', undefined, 'document-business-header');
+                    table.style.color = s.header_color;
+                    if (s.header_box) { table.style.backgroundColor = s.header_background; table.style.border = '1px solid ' + s.accent; }
+                    const row = node('tr');
+                    const business = node('td'); cellStyle(business, 'heading');
+                    business.append(node('strong', data.business));
+                    if (data.business_address) business.append(node('br'), node('span', data.business_address));
+                    const show = node('td'); cellStyle(show, 'heading'); show.style.textAlign = 'center'; show.append(node('strong', data.show));
+                    const summary = node('td'); cellStyle(summary, 'heading'); summary.style.textAlign = 'right';
+                    summary.append(heading, document.createTextNode('Total quantity: ' + data.rows.reduce((sum, r) => sum + r.quantity, 0)));
+                    if (data.finance) summary.append(node('br'), document.createTextNode('Line total: ' + currency(data.rows.reduce((sum, r) => sum + r.quantity * (r.unit_cost ?? 0), 0))));
+                    row.append(business, show, summary); table.append(row); container.append(table);
+                } else {
                 heading.style.color = s.header_color;
                 if (s.header_box) {
                     heading.style.backgroundColor = s.header_background;
@@ -38,19 +90,21 @@
                     heading.style.borderRadius = '8px';
                     heading.style.padding = '16px 20px';
                 }
-                paper.append(heading);
+                if (s.heading_min_height || s.heading_max_height) { font *= 2; cellStyle(heading, 'heading'); font /= 2; }
+                container.append(heading);
+                }
             }
             if (b.type === 'text') {
                 const p = node('p', text(b.text), 'document-text');
                 p.style.whiteSpace = 'pre-line';
-                paper.append(p);
+                container.append(p);
             }
             if (b.type === 'details') {
                 const p = node('p');
-                p.append(node('strong', data.business), node('br'), node('span', data.show), node('br'),
-                    node('strong', data.contact_label + ':'), document.createTextNode(' ' + (data.contact ?? data.client ?? '')),
-                    node('br'), node('span', data.dates), node('br'), node('span', data.reference));
-                paper.append(p);
+                if (!reference) p.append(node('strong', data.business), node('br'), node('span', data.show), node('br'));
+                p.append(node('strong', data.contact_label + ':'), document.createTextNode(' ' + (data.contact ?? data.client ?? '')),
+                    reference ? document.createTextNode(' · ') : node('br'), node('span', data.dates), reference ? document.createTextNode(' · ') : node('br'), node('span', data.reference));
+                container.append(p);
             }
             if (b.type === 'barcode') {
                 const panel = node('div', undefined, 'document-barcode');
@@ -59,28 +113,32 @@
                 if (generatedImage) {
                     const image = generatedImage.cloneNode(true);
                     image.alt = 'PDF417 show barcode ' + data.barcode;
+                    let height = reference ? 45 : 100;
+                    if (b.sizing?.max_height) height = Math.max(1, Math.min(height, b.sizing.max_height - 2 * b.sizing.padding - font * 4 / 3 * 2.4));
+                    image.style.height = height + 'px';
                     panel.append(image, node('br'), node('span', data.barcode));
                 } else panel.append(node('span', data.barcode ? 'PDF417 is unavailable. Install the locked Composer dependencies.' : 'Show barcode is not assigned.'));
-                paper.append(panel);
+                container.append(panel);
             }
             if (b.type === 'items') {
-                paper.append(node('h2', text(b.text)));
+                container.append(node('h2', text(b.text)));
                 const table = node('table');
                 table.style.tableLayout = 'fixed';
                 table.style.borderCollapse = s.cell_spacing ? 'separate' : 'collapse';
                 table.style.borderSpacing = s.cell_spacing + 'px';
                 const columns = node('colgroup');
-                for (const width of s.column_widths) {
+                for (const width of reference ? s.reference_widths : s.column_widths) {
                     const col = node('col'); col.style.width = width + '%'; columns.append(col);
                 }
                 table.append(columns);
                 const head = node('thead');
                 const header = node('tr');
-                for (const label of ['Equipment', 'Total qty', 'Unit cost', 'Line total']) {
-                    const th = node('th', label); cellStyle(th);
+                const tableFont = font; font *= .9;
+                for (const label of reference ? ['Line', 'ITEM', 'Description', 'Qty.', 'Item Cost'] : ['Equipment', 'Total qty', 'Unit cost', 'Line total']) {
+                    const th = node('th', label); cellStyle(th, 'table_header');
                     th.style.backgroundColor = s.table_header_background; th.style.color = s.table_header_color; header.append(th);
                 }
-                head.append(header); table.append(head);
+                if (!reference) { head.append(header); table.append(head); }
                 const body = node('tbody');
                 let category;
                 let rowIndex = 0;
@@ -88,15 +146,23 @@
                     if (category !== row.category) {
                         category = row.category;
                         const tr = node('tr', undefined, 'document-category');
-                        const th = node('th', category); th.colSpan = 4; cellStyle(th);
+                        const th = node('th', category); th.colSpan = reference ? 5 : 4; cellStyle(th, 'category');
                         th.style.backgroundColor = s.category_background; th.style.color = s.category_color;
                         tr.append(th); body.append(tr);
+                        if (reference) body.append(header.cloneNode(true));
                     }
-                    const tr = node('tr', undefined, 'document-item');
-                    const background = s.alternate_rows && rowIndex++ % 2 ? s.alternate_background : s.row_background;
-                    for (const [i, value] of [row.name, row.quantity, row.unit_cost === null ? 'Restricted' : currency(row.unit_cost), row.unit_cost === null ? 'Restricted' : currency(row.quantity * row.unit_cost)].entries()) {
+                    const background = s.alternate_rows && rowIndex % 2 ? s.alternate_background : s.row_background;
+                    rowIndex++;
+                    const restricted = !data.finance || row.unit_cost === null;
+                    const parts = fragments(row, s, b);
+                    for (const part of parts) {
+                    const tr = node('tr', undefined, 'document-item' + (part.continuation ? ' document-continuation' : ''));
+                    const values = reference ? [part.continuation ? '' : rowIndex, part.name, part.description, part.continuation ? '' : row.quantity, part.continuation ? '' : restricted ? 'Restricted' : currency(row.unit_cost)]
+                        : [parts.length === 1 ? row.name : part.name, part.continuation ? '' : row.quantity, part.continuation ? '' : restricted ? 'Restricted' : currency(row.unit_cost), part.continuation ? '' : restricted ? 'Restricted' : currency(row.quantity * row.unit_cost)];
+                    for (const [i, value] of values.entries()) {
                         const td = node('td', String(value)); cellStyle(td); td.style.backgroundColor = background;
-                        if (i === 0 && row.details?.length) {
+                        if (reference && i === 2 || i === (reference ? 1 : 0)) td.style.whiteSpace = 'pre-line';
+                        if (!reference && parts.length === 1 && i === 0 && row.details?.length) {
                             td.append(node('br'));
                             const details = node('small');
                             row.details.forEach((detail, j) => { if (j) details.append(node('br')); details.append(document.createTextNode(detail)); });
@@ -105,15 +171,21 @@
                         tr.append(td);
                     }
                     body.append(tr);
+                    }
                 }
-                table.append(body); paper.append(table);
+                if (!data.rows.length) {
+                    const tr = node('tr'); const td = node('td', 'No equipment recorded.');
+                    td.colSpan = reference ? 5 : 4; cellStyle(td); td.style.backgroundColor = s.row_background; tr.append(td); body.append(tr);
+                }
+                table.append(body); container.append(table); font = tableFont;
             }
             if (b.type === 'totals') {
                 const p = node('p');
                 p.append(node('strong', 'Total quantity: ' + data.rows.reduce((sum, r) => sum + r.quantity, 0) + (data.finance ? ' · Line total: ' + currency(data.rows.reduce((sum, r) => sum + r.quantity * r.unit_cost, 0)) : '')));
-                paper.append(p);
+                container.append(p);
             }
-            if (b.type === 'signature') paper.append(node('p', text(b.text) + ' __________________________________', 'document-signature'));
+            if (b.type === 'signature') container.append(node('p', text(b.text) + ' __________________________________', 'document-signature'));
+            paper.append(container);
         }
         preview.replaceChildren(paper);
     }
@@ -142,15 +214,47 @@
                 input.addEventListener('input', () => { b.text = input.value; renderPreview(); });
                 panel.append(input);
             }
+            const sizing = b.sizing || {width: 100, min_height: 0, max_height: 0, padding: 0, text_size: 0, spacing: 0};
+            const dimensions = node('div', undefined, 'row g-2 mt-2');
+            const controls = {};
+            const limits = {width: [5, 100], min_height: [0, 2400], max_height: [0, 2400], padding: [0, 100], text_size: [0, 48], spacing: [0, 200]};
+            const captions = {width: 'Width (%)', min_height: 'Minimum height (px)', max_height: 'Maximum height (px; 0 auto)', padding: 'Padding (px)', text_size: 'Text size (pt; 0 inherit)', spacing: 'Space after (px)'};
+            for (const [key, [min, max]] of Object.entries(limits)) {
+                const column = node('div', undefined, 'col-6');
+                const id = 'block-' + index + '-' + key;
+                const label = node('label', captions[key], 'form-label'); label.htmlFor = id;
+                const input = node('input', undefined, 'form-control');
+                input.id = id; input.type = 'number'; input.min = min; input.max = max; input.step = 1; input.required = true; input.value = sizing[key];
+                controls[key] = input;
+                input.addEventListener('input', () => {
+                    controls.max_height.setCustomValidity(Number(controls.max_height.value) && Number(controls.max_height.value) < Number(controls.min_height.value) ? 'Maximum must be at least minimum.' : '');
+                    controls.text_size.setCustomValidity(Number(controls.text_size.value) > 0 && Number(controls.text_size.value) < 6 ? 'Use 0 or 6–48 pt.' : '');
+                    if (!Object.values(controls).every(control => control.value !== '' && control.checkValidity())) return;
+                    b.sizing = Object.fromEntries(Object.entries(controls).map(([field, control]) => [field, Number(control.value)]));
+                    renderPreview();
+                });
+                column.append(label, input); dimensions.append(column);
+            }
+            panel.append(dimensions);
             blocks.append(panel);
         });
     }
-    for (const field of Object.keys(definition.styles).filter(key => key !== 'column_widths')) {
+    for (const field of Object.keys(definition.styles).filter(key => !['column_widths', 'reference_widths'].includes(key))) {
         const control = document.getElementById('style-' + field);
         if (!control) continue;
         if (control.type === 'checkbox') control.checked = definition.styles[field];
         else control.value = definition.styles[field];
         const update = () => {
+            if (field.endsWith('_height') && field !== 'row_height') {
+                const part = field.replace(/_(min|max)_height$/, '');
+                const min = document.getElementById('style-' + part + '_min_height');
+                const max = document.getElementById('style-' + part + '_max_height');
+                max.setCustomValidity(Number(max.value) && Number(max.value) < Number(min.value) ? 'Maximum must be at least minimum.' : '');
+                if (!min.checkValidity() || !max.checkValidity()) return;
+                if (!min.value || !max.value) return;
+                definition.styles[part + '_min_height'] = Number(min.value);
+                definition.styles[part + '_max_height'] = Number(max.value);
+            }
             if (control.type === 'number' && (!control.checkValidity() || !control.value)) return;
             definition.styles[field] = control.type === 'checkbox' ? control.checked : control.type === 'number' ? Number(control.value) : control.value;
             renderPreview();
@@ -158,28 +262,32 @@
         control.addEventListener('input', update);
         control.addEventListener('change', update);
     }
-    const widthControls = definition.styles.column_widths.map((width, i) => {
-        const control = document.getElementById('style-column-' + i); control.value = width;
-        return control;
+    for (const [field, prefix] of [['column_widths', 'column'], ['reference_widths', 'reference-column']]) {
+    const widthControls = definition.styles[field].map((width, i) => {
+        const control = document.getElementById('style-' + prefix + '-' + i); control.value = width; return control;
     });
     const updateWidths = () => {
         const total = widthControls.reduce((sum, control) => sum + Number(control.value), 0);
         const supported = widthControls.every(control => control.value && control.validity.rangeUnderflow === false && control.validity.rangeOverflow === false && control.validity.stepMismatch === false);
         const valid = total === 100 && supported;
         widthControls[0].setCustomValidity(valid ? '' : 'Column widths must total 100%.');
-        document.getElementById('document-width-warning').textContent = valid ? '' : 'Column widths total ' + total + '%; use 100% to save.';
-        if (supported) { definition.styles.column_widths = widthControls.map(control => Number(control.value)); renderPreview(); }
+        document.getElementById('document-' + prefix + '-warning').textContent = valid ? '' : 'Column widths total ' + total + '%; use 100% to save.';
+        if (valid) { definition.styles[field] = widthControls.map(control => Number(control.value)); renderPreview(); }
     };
     widthControls.forEach(control => {
         control.addEventListener('input', updateWidths);
         control.addEventListener('change', updateWidths);
     });
+    }
     document.getElementById('add-block').addEventListener('click', () => {
         if (definition.blocks.length >= 30) return;
         const type = document.getElementById('add-block-type').value;
         definition.blocks.push({type, text: labels[type]}); renderBlocks(); renderPreview();
     });
-    form.addEventListener('submit', renderPreview);
+    form.addEventListener('submit', event => {
+        if (!form.checkValidity()) { event.preventDefault(); form.reportValidity(); return; }
+        renderPreview();
+    });
     const initSortable = () => {
         if (!window.Sortable) return;
         window.Sortable.create(blocks, {

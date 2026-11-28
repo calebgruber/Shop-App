@@ -106,6 +106,25 @@ own sub-menu, and pages inside a module use tabs.
 6. Open **Reports › Documents** to select the show, revision or operation and export paperwork. **Templates** provides
    a visual block editor, drag ordering and live preview, modern boxed headers and detailed equipment-table controls:
    column widths, cell padding, row height, alternating backgrounds and header/category colours.
+   Built-ins use compact white paperwork: business/address, centred show and title/real totals,
+   a contact/date/reference metadata line, blue category bands followed by repeated column headings,
+   continuous line numbers and striped equipment rows. Choose **Legacy** to retain stacked headings
+   and the original four columns; missing new fields in saved templates retain that appearance.
+   Reference and legacy column widths are stored separately. Item Cost is the recorded unit cost,
+   not a calculated invoice total; finance-restricted documents never show costs or financial totals.
+   Independently set minimum/maximum heights for equipment rows, column headers, categories and
+   document headings. Each editable block also supports width, minimum/maximum height, padding,
+   text size and space after (including the equipment table and barcode image).
+   Dimensions are bounded whole pixels; text sizes are points (0 inherits), and maximum 0 is automatic.
+   Row/header/category/heading heights are limited to 600 px to fit printable A4 pages.
+   Maxima are content-safe preferred fits: they cap requested row whitespace, padding and barcode
+   image height, but wrapped text and complete tables expand when needed rather than clipping,
+   overlapping or silently truncating receipt data. Space after lies outside the height budget.
+   Oversized equipment names/descriptions use continuation rows so PDF pages retain every character;
+   quantities and costs appear only on the first row. Legacy row height is a fallback, overridden
+   by each nonzero independent minimum. Physical pick-list print links use the same style templates
+   while retaining individual stock tags, serials, comments, Out/In checks and delivery/mass information.
+   Preview, HTML/browser print and PDF use the same sizing rules without flex/grid.
    Starter templates cover pull sheets, shop orders, operation receipts, invoices and rental receipts.
    Customer-facing quantities combine required and spare, grouped by category with unit prices and totals.
 7. **Projects › Calendar** supports fullscreen viewing and refreshes events while the page is visible.
@@ -244,6 +263,7 @@ php tests/availability-fullscreen.php               # fullscreen interaction reg
 php modules/assets/_inventory_test.php              # inventory/barcode/category checks
 php modules/projects/shows/_order_test.php           # order/scan/revision checks
 php modules/reports/_documents_test.php              # safe templates and document checks
+php tests/documents-editor.php                        # editor sizing/pair correction/Sortable checks (requires Node)
 ```
 
 On an installed **disposable MySQL sandbox**, `php modules/projects/shows/_order_db_test.php` additionally checks

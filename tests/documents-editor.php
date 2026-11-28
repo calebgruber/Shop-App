@@ -1,0 +1,87 @@
+<?php
+declare(strict_types=1);
+if (PHP_SAPI !== 'cli') {
+    http_response_code(404);
+    exit;
+}
+$root = dirname(__DIR__);
+$process = proc_open([PHP_BINARY, $root . '/modules/reports/_documents_test.php', '--editor-html'], [0 => ['pipe', 'r'], 1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes, $root);
+fclose($pipes[0]);
+$html = stream_get_contents($pipes[1]);
+$error = stream_get_contents($pipes[2]);
+fclose($pipes[1]);
+fclose($pipes[2]);
+if (proc_close($process) !== 0 || !preg_match('/id="document-editor-data">(.*?)<\/script>/s', $html, $match)) {
+    throw new RuntimeException('Could not render editor fixture: ' . $error);
+}
+$javascript = <<<'JS'
+const assert = require('node:assert/strict'), vm = require('node:vm');
+const initial = __INITIAL__, elements = new Map();
+class Element {
+    constructor(tag) { this.tagName = tag; this.children = []; this.events = {}; this.style = {setProperty(){}}; this.value = ''; this.custom = ''; this.validity = {rangeUnderflow:false,rangeOverflow:false,stepMismatch:false}; this.classList = {add(){}}; }
+    set id(value) { this._id = value; elements.set(value, this); }
+    get id() { return this._id; }
+    append(...children) { this.children.push(...children); }
+    replaceChildren(...children) { this.children = children; }
+    setAttribute(key, value) { this[key] = value; }
+    addEventListener(key, fn) { (this.events[key] ||= []).push(fn); }
+    setCustomValidity(value) { this.custom = value; }
+    checkValidity() { return !this.custom && (this.type !== 'number' || this.value !== '' && Number(this.value) >= Number(this.min ?? 0) && Number(this.value) <= Number(this.max ?? Infinity) && Number.isInteger(Number(this.value))); }
+    reportValidity() { return this.checkValidity(); }
+    cloneNode() { const copy = new Element(this.tagName); copy.children = this.children.map(c => c.cloneNode ? c.cloneNode(true) : c); copy.style = {...this.style}; return copy; }
+    querySelector() { return null; }
+}
+const document = {readyState:'complete', createElement:tag=>new Element(tag), createTextNode:text=>({textContent:text}), getElementById:id=>elements.get(id), addEventListener(){}};
+for (const id of ['document-editor','document-editor-data','document-definition','document-blocks','document-live-preview','add-block','add-block-type','document-column-warning','document-reference-column-warning']) { const el=new Element('div');el.id=id; }
+elements.get('document-editor-data').textContent = JSON.stringify(initial);
+elements.get('document-editor').checkValidity = () => [...elements.values()].every(el=>el.checkValidity());
+for (const [key,value] of Object.entries(initial.definition.styles)) {
+    if (Array.isArray(value)) {
+        const prefix=key==='column_widths'?'column':'reference-column';
+        value.forEach((_,i)=>{const el=new Element('input');el.id='style-'+prefix+'-'+i;el.type='number';el.min=5;el.max=85;});
+    } else {
+        const el=new Element('input');el.id='style-'+key;el.type=typeof value==='number'?'number':typeof value==='boolean'?'checkbox':'select';el.min=0;el.max=key.endsWith('_height')?600:100;
+    }
+}
+let sortable;
+vm.runInNewContext(__SCRIPT__, {document,window:{Sortable:{create(_,options){sortable=options;}}},console});
+let checks=0;
+const check=(ok,message)=>{assert.ok(ok,message);checks++;};
+const saved=()=>JSON.parse(elements.get('document-definition').value);
+const set=(id,value)=>{const el=elements.get(id);el.value=String(value);for(const fn of el.events.input||[])fn();};
+for(const part of ['item','table_header','category','heading']){
+    set('style-'+part+'_max_height',20);set('style-'+part+'_min_height',30);
+    check(!elements.get('style-'+part+'_max_height').checkValidity(),'invalid pair '+part);
+    set('style-'+part+'_max_height',40);
+    check(saved().styles[part+'_min_height']===30 && saved().styles[part+'_max_height']===40,'atomic correction '+part);
+    set('style-'+part+'_max_height',-1);check(!elements.get('style-'+part+'_max_height').checkValidity(),'negative '+part);
+    set('style-'+part+'_max_height',1201);check(!elements.get('style-'+part+'_max_height').checkValidity(),'huge '+part);
+    set('style-'+part+'_max_height',40);
+}
+initial.definition.blocks.forEach((_,i)=>{
+    set('block-'+i+'-min_height',50);set('block-'+i+'-max_height',20);
+    check(!elements.get('block-'+i+'-max_height').checkValidity(),'invalid block '+i);
+    set('block-'+i+'-max_height',60);set('block-'+i+'-width',75);set('block-'+i+'-padding',4);set('block-'+i+'-text_size',12);set('block-'+i+'-spacing',8);
+    check(saved().blocks[i].sizing.min_height===50 && saved().blocks[i].sizing.width===75 && saved().blocks[i].sizing.text_size===12,'corrected block '+i);
+});
+set('style-reference-column-0',10);check(!!elements.get('style-reference-column-0').custom,'invalid reference total');
+set('style-reference-column-0',6);check(!elements.get('style-reference-column-0').custom,'valid reference total');
+const old=saved().blocks.map(b=>b.type);
+sortable.onEnd({oldIndex:2,newIndex:0});check(saved().blocks[0].type===old[2],'sortable reorders definitions');
+check(saved().styles.column_widths.join(',')==='50,14,18,18','legacy widths retained');
+console.log('Document editor: '+checks+' checks passed');
+JS;
+$javascript = str_replace(['__INITIAL__', '__SCRIPT__'], [$match[1], json_encode(file_get_contents($root . '/modules/reports/editor.js'), JSON_THROW_ON_ERROR)], $javascript);
+$process = proc_open(['node'], [0 => ['pipe', 'r'], 1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes, $root);
+if (!is_resource($process)) {
+    throw new RuntimeException('Node is required for document editor interaction tests.');
+}
+fwrite($pipes[0], $javascript);
+fclose($pipes[0]);
+echo stream_get_contents($pipes[1]);
+$error = stream_get_contents($pipes[2]);
+fclose($pipes[1]);
+fclose($pipes[2]);
+if (proc_close($process) !== 0) {
+    throw new RuntimeException($error);
+}
