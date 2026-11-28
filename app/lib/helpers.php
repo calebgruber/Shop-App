@@ -136,7 +136,9 @@ function back(string $fallback = ''): never
 {
     $ref = $_SERVER['HTTP_REFERER'] ?? '';
     $host = $_SERVER['HTTP_HOST'] ?? '';
-    if ($ref !== '' && parse_url($ref, PHP_URL_HOST) === $host) {
+    $refHost = (string) parse_url($ref, PHP_URL_HOST);
+    $refPort = parse_url($ref, PHP_URL_PORT);
+    if ($ref !== '' && strcasecmp($refHost . ($refPort ? ':' . $refPort : ''), $host) === 0) {
         header('Location: ' . $ref, true, 303);
         exit;
     }
@@ -488,7 +490,7 @@ function fail_back(array $errors, string $fallback = ''): never
     $_SESSION['_old'] = $old;
     $_SESSION['_errors'] = $errors;
     flash('danger', 'Please correct the highlighted fields.');
-    back($fallback);
+    back($fallback !== '' ? $fallback : current_route());
 }
 
 function old(string $key, mixed $default = null): mixed

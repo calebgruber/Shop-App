@@ -16,6 +16,7 @@ require APP_ROOT . '/app/lib/Modules.php';
 require APP_ROOT . '/app/lib/Router.php';
 require APP_ROOT . '/app/lib/View.php';
 require APP_ROOT . '/app/lib/Files.php';
+require APP_ROOT . '/app/lib/Domain.php';
 
 $configFile = APP_ROOT . '/app/config/config.php';
 $GLOBALS['APP_CONFIG'] = is_file($configFile) ? require $configFile : [];
