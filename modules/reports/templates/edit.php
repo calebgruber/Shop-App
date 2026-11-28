@@ -47,7 +47,7 @@ if (is_post()) {
         $error = $ex->getMessage();
     }
 }
-$sample = ['show' => 'Example show', 'client' => 'Example client', 'business' => setting('business.name', 'RMS'), 'dates' => 'Show start – show end', 'reference' => 'Preview · sample data', 'barcode' => 'SHOW-EXAMPLE', 'barcode_uri' => document_barcode_uri('SHOW-EXAMPLE'), 'finance' => true, 'currency' => setting('business.currency_symbol', '£'),
+$sample = ['show' => 'Example show', 'client' => 'Example client', 'business' => setting('business.name', 'RMS'), 'dates' => 'Show start – show end', 'reference' => 'Preview · sample data', 'barcode' => 'SHOW-EXAMPLE', 'finance' => true, 'currency' => setting('business.currency_symbol', '£'),
     'rows' => [['category' => 'Lighting - Fixtures - LED', 'name' => 'Example wash light', 'quantity' => 6, 'unit_cost' => 25], ['category' => 'Sound - Speakers', 'name' => 'Example speaker', 'quantity' => 2, 'unit_cost' => 40]]];
 page(['title' => $id ? 'Edit template' : 'New template', 'pretitle' => 'Reports · Templates', 'back' => url('reports/templates'), 'menu' => 'templates']);
 ?>
@@ -64,5 +64,6 @@ page(['title' => $id ? 'Edit template' : 'New template', 'pretitle' => 'Reports 
     <button class="btn btn-primary" type="submit">Save template</button><noscript><p class="text-danger">JavaScript is required for this visual editor. Existing templates remain usable from Documents.</p></noscript>
 </div></div></div><div class="col-lg-7"><div class="document-preview-label">Live preview · example data · final documents use selected show</div><div id="document-live-preview" aria-live="polite"><?= document_render($definition, $sample) ?></div></div></div>
 </form>
+<template id="document-example-barcode"><img src="<?= e(document_barcode_uri('SHOW-EXAMPLE')) ?>" alt="Example show barcode" style="max-width:100%;height:100px"></template>
 <script nonce="<?= e(csp_nonce()) ?>" type="application/json" id="document-editor-data"><?= json_encode(['definition' => $definition, 'data' => $sample], JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT | JSON_THROW_ON_ERROR) ?></script>
 <script nonce="<?= e(csp_nonce()) ?>"><?= file_get_contents(__DIR__ . '/../editor.js') ?></script>

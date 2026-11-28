@@ -38,11 +38,10 @@
             if (b.type === 'barcode') {
                 const panel = node('div', undefined, 'document-barcode');
                 panel.append(node('strong', text(b.text)), node('br'));
-                if (/^data:image\/svg\+xml;base64,[A-Za-z0-9+/=]+$/.test(data.barcode_uri || '')) {
-                    const image = node('img');
-                    image.src = data.barcode_uri;
+                const generatedImage = document.getElementById('document-example-barcode')?.content.querySelector('img');
+                if (generatedImage) {
+                    const image = generatedImage.cloneNode(true);
                     image.alt = 'Show barcode ' + data.barcode;
-                    image.style.maxWidth = '100%'; image.style.height = '100px';
                     panel.append(image, node('br'), node('span', data.barcode));
                 } else panel.append(node('span', 'Show barcode is not assigned.'));
                 paper.append(panel);
