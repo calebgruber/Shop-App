@@ -1,0 +1,122 @@
+<?php
+defined('APP_ROOT') || exit;
+require_once __DIR__ . '/../_lib.php';
+
+$project = projects_load(route_id()) ?? abort(404);
+$pid = (int) $project['id'];
+
+if (is_post()) {
+    require __DIR__ . '/_actions.php';
+}
+
+// Tabs – hidden when the project type does not use the feature.
+$tabs = ['overview' => ['label' => 'Overview', 'icon' => 'layout-dashboard']];
+if ($project['uses_assets']) {
+    $tabs['assets'] = ['label' => 'Assets', 'icon' => 'packages', 'badge' => (string) (int) DB::value('SELECT COUNT(*) FROM project_assets WHERE project_id = ?', [$pid])];
+}
+if ($project['uses_crew']) {
+    $tabs['crew'] = ['label' => 'Crew', 'icon' => 'users', 'badge' => (string) (int) DB::value('SELECT COUNT(*) FROM project_crew WHERE project_id = ?', [$pid])];
+    $openVac = (int) DB::value('SELECT COUNT(*) FROM crew_vacancies WHERE project_id = ? AND is_open = 1', [$pid]);
+    $tabs['vacancies'] = ['label' => 'Vacancies', 'icon' => 'user-search', 'badge' => $openVac ? (string) $openVac : ''];
+}
+if ($project['uses_finance'] && can('projects.finance')) {
+    $tabs['finance'] = ['label' => 'Finance', 'icon' => 'coin'];
+}
+$tabs['notes'] = ['label' => 'Notes', 'icon' => 'notes', 'badge' => (string) (int) DB::value('SELECT COUNT(*) FROM project_notes WHERE project_id = ?', [$pid])];
+if ($project['uses_files']) {
+    $tabs['files'] = ['label' => 'Files', 'icon' => 'paperclip'];
+}
+$tabs['log'] = ['label' => 'Log', 'icon' => 'history'];
+foreach ($tabs as $k => &$t) {
+    $t['url'] = url('projects/shows/' . $pid, $k === 'overview' ? [] : ['tab' => $k]);
+}
+unset($t);
+$tab = enum_in('tab', array_keys($tabs), 'overview', 'get');
+
+// Header actions
+$here = url('projects/shows/' . $pid);
+$actions = '';
+if (can('projects.edit')) {
+    $actions .= btn('Edit', url('projects/shows/' . $pid . '/edit'), 'edit', 'btn-primary');
+}
+$menu = [];
+if ($project['uses_assets']) {
+    $menu[] = '<a class="dropdown-item" href="' . e(url('projects/shows/' . $pid, ['tab' => 'assets'])) . '">' . icon('printer', 'dropdown-item-icon') . 'Pick list</a>';
+}
+if (can('projects.create')) {
+    $menu[] = '<form method="post" action="' . e($here) . '" data-confirm="Duplicate this project with its assets and crew?">' . csrf_field()
+        . '<input type="hidden" name="action" value="duplicate"><button class="dropdown-item" type="submit">' . icon('copy', 'dropdown-item-icon') . 'Duplicate</button></form>';
+    $menu[] = '<a class="dropdown-item" href="' . e(url('projects/shows/new', ['parent' => $pid])) . '">' . icon('subtask', 'dropdown-item-icon') . 'New sub-project</a>';
+}
+if (can('projects.delete')) {
+    $menu[] = '<div class="dropdown-divider"></div>';
+    $menu[] = '<form method="post" action="' . e($here) . '">' . csrf_field()
+        . '<input type="hidden" name="action" value="' . ($project['archived'] ? 'unarchive' : 'archive') . '"><button class="dropdown-item" type="submit">'
+        . icon($project['archived'] ? 'archive-off' : 'archive', 'dropdown-item-icon') . ($project['archived'] ? 'Unarchive' : 'Archive') . '</button></form>';
+    $menu[] = '<form method="post" action="' . e($here) . '" data-confirm="Delete this project? It will be hidden everywhere.">' . csrf_field()
+        . '<input type="hidden" name="action" value="delete"><button class="dropdown-item text-danger" type="submit">' . icon('trash', 'dropdown-item-icon') . 'Delete</button></form>';
+}
+if ($menu) {
+    $actions .= '<div class="dropdown"><button class="btn btn-icon" data-bs-toggle="dropdown" aria-label="More actions">' . icon('dots-vertical') . '</button>'
+        . '<div class="dropdown-menu dropdown-menu-end">' . implode('', $menu) . '</div></div>';
+}
+
+$titleHtml = e($project['name']) . ' <span class="ms-2 align-middle">' . projects_status_badge($project['status_name'], $project['status_color']) . '</span>'
+    . ($project['archived'] ? ' <span class="align-middle">' . badge('Archived', '#868e96') . '</span>' : '');
+page([
+    'title'      => $project['name'],
+    'title_html' => $titleHtml,
+    'pretitle'   => ($project['type_name'] ?: 'Project') . ' · #' . $pid,
+    'back'       => url('projects/shows'),
+    'actions'    => $actions,
+    'menu'       => 'shows',
+    'libs'       => [],
+]);
+$canEdit = can('projects.edit');
+?>
+<div class="row row-cards mb-3 d-print-none">
+    <div class="col-12">
+        <div class="card card-sm">
+            <div class="card-body">
+                <div class="row g-3 align-items-center">
+                    <div class="col-sm-6 col-lg-3 d-flex align-items-center">
+                        <span class="avatar me-3" style="background:<?= e(module_color()) ?>22;color:<?= e(module_color()) ?>"><?= icon('calendar-event') ?></span>
+                        <div>
+                            <div class="fw-medium"><?= e(projects_date_range($project['start_at'], $project['end_at'], true)) ?></div>
+                            <div class="text-secondary small"><?= $project['start_at'] ? e(hire_days($project['start_at'], $project['end_at']) . ' day(s) · ' . time_ago($project['start_at'])) : 'Dates to be confirmed' ?></div>
+                        </div>
+                    </div>
+                    <div class="col-sm-6 col-lg-3 d-flex align-items-center">
+                        <span class="avatar me-3 bg-azure-lt"><?= icon('building-store') ?></span>
+                        <div class="text-truncate">
+                            <div class="fw-medium text-truncate"><?php if ($project['client_id']): ?><a href="<?= e(url('projects/clients/' . $project['client_id'])) ?>" class="text-reset"><?= e($project['client_name']) ?></a><?php else: ?>No client<?php endif; ?></div>
+                            <div class="text-secondary small">Client</div>
+                        </div>
+                    </div>
+                    <div class="col-sm-6 col-lg-3 d-flex align-items-center">
+                        <span class="avatar me-3 bg-orange-lt"><?= icon('map-pin') ?></span>
+                        <div class="text-truncate">
+                            <div class="fw-medium text-truncate"><?php if ($project['location_id']): ?><a href="<?= e(url('projects/locations/' . $project['location_id'])) ?>" class="text-reset"><?= e($project['location_name']) ?></a><?php else: ?>No location<?php endif; ?></div>
+                            <div class="text-secondary small">Location</div>
+                        </div>
+                    </div>
+                    <div class="col-sm-6 col-lg-3 d-flex align-items-center">
+                        <?php if ($project['manager_id']): ?>
+                            <span class="me-3"><?= avatar($project, 'md') ?></span>
+                            <div><div class="fw-medium"><?= e(full_name($project)) ?></div><div class="text-secondary small">Project manager</div></div>
+                        <?php else: ?>
+                            <span class="avatar me-3"><?= icon('user-question') ?></span>
+                            <div><div class="fw-medium">Unassigned</div><div class="text-secondary small">Project manager</div></div>
+                        <?php endif; ?>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+</div>
+
+<div class="card">
+    <div class="card-header d-print-none"><?= tabs($tabs, $tab) ?></div>
+    <?php require __DIR__ . '/_tab_' . $tab . '.php'; ?>
+</div>
+<?= projects_modal_fill_script() ?>

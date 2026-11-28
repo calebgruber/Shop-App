@@ -51,7 +51,7 @@ try {
         if ($first === 'sort' || str_contains((string) ($_SERVER['HTTP_ACCEPT'] ?? ''), 'application/json')) {
             json_response(['error' => 'Not signed in'], 401);
         }
-        $next = $route['path'] !== '' ? '/' . $route['path'] : '';
+        $next = ($route['path'] ?? '') !== '' ? '/' . $route['path'] : '';
         redirect('login', $next ? ['next' => $next] : []);
     }
 

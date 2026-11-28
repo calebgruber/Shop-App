@@ -1,0 +1,215 @@
+<?php
+defined('APP_ROOT') || exit;
+require_once __DIR__ . '/../_lib.php';
+
+$types = assets_barcode_types();
+
+// scan lookup: barcode -> asset / location, falling back to asset tag or serial
+$scan = trim((string) query('scan', ''));
+if ($scan !== '') {
+    $b = DB::one(
+        'SELECT b.asset_id, b.location_id FROM asset_barcodes b LEFT JOIN assets a ON a.id = b.asset_id
+          WHERE b.value = ? AND (b.asset_id IS NULL OR a.deleted_at IS NULL)',
+        [$scan]
+    );
+    if ($b && $b['asset_id']) {
+        redirect('assets/items/' . (int) $b['asset_id']);
+    }
+    if ($b && $b['location_id']) {
+        redirect('projects/locations/' . (int) $b['location_id']);
+    }
+    $hit = DB::value('SELECT id FROM assets WHERE deleted_at IS NULL AND (tag = ? OR serial = ?) ORDER BY tag = ? DESC LIMIT 1', [$scan, $scan, $scan]);
+    if ($hit) {
+        redirect('assets/items/' . (int) $hit);
+    }
+    flash('warning', $b ? 'Barcode "' . $scan . '" is registered but not attached to anything.' : 'Nothing found for "' . $scan . '".');
+    redirect('assets/barcodes', $b ? ['q' => $scan] : []);
+}
+
+if (is_post()) {
+    require_perm('assets.edit');
+    switch ((string) input('action')) {
+        case 'add':
+            $data = [
+                'value'       => str_in('value', 190),
+                'type'        => enum_in('type', array_keys($types), 'CODE_128'),
+                'asset_id'    => id_in('asset_id'),
+                'location_id' => id_in('location_id'),
+                'notes'       => str_in('notes', 255) ?: null,
+            ];
+            $errors = [];
+            if ($data['value'] === '') {
+                $errors['value'] = 'Enter or scan the barcode value.';
+            } elseif (DB::value('SELECT 1 FROM asset_barcodes WHERE value = ?', [$data['value']])) {
+                $errors['value'] = 'This barcode is already registered.';
+            }
+            if ($data['asset_id'] && !DB::value('SELECT 1 FROM assets WHERE id = ? AND deleted_at IS NULL', [$data['asset_id']])) {
+                $errors['asset_id'] = 'Choose a valid asset.';
+            }
+            if ($data['location_id'] && !DB::value('SELECT 1 FROM locations WHERE id = ?', [$data['location_id']])) {
+                $errors['location_id'] = 'Choose a valid location.';
+            }
+            if ($data['asset_id'] && $data['location_id']) {
+                $errors['location_id'] = 'A barcode can belong to an asset or a location, not both.';
+            }
+            if ($errors) {
+                fail_back($errors, 'assets/barcodes');
+            }
+            $bid = DB::insert('asset_barcodes', $data);
+            if ($data['asset_id']) {
+                audit('asset.barcode_add', 'asset', $data['asset_id'], ['barcode' => $data['value'], 'barcode_id' => $bid]);
+            } else {
+                audit('barcode.create', 'barcode', $bid, ['barcode' => $data['value'], 'location' => $data['location_id']]);
+            }
+            flash('success', 'Barcode ' . $data['value'] . ' added.');
+            redirect('assets/barcodes');
+        case 'delete':
+            $b = DB::one('SELECT * FROM asset_barcodes WHERE id = ?', [id_in('barcode_id') ?? 0]);
+            if ($b) {
+                DB::delete('asset_barcodes', ['id' => $b['id']]);
+                if ($b['asset_id']) {
+                    audit('asset.barcode_remove', 'asset', (int) $b['asset_id'], ['barcode' => $b['value']]);
+                } else {
+                    audit('barcode.delete', 'barcode', (int) $b['id'], ['barcode' => $b['value']]);
+                }
+                flash('success', 'Barcode deleted.');
+            }
+            back('assets/barcodes');
+    }
+    redirect('assets/barcodes');
+}
+
+page(['title' => 'Barcodes']);
+
+$q = trim((string) query('q', ''));
+$show = enum_in('show', ['all', 'assets', 'locations', 'unassigned'], 'all', 'get');
+$type = enum_in('kind', array_keys($types), null, 'get');
+$where = [];
+$params = [];
+if ($q !== '') {
+    $where[] = '(b.value LIKE :q1 OR b.notes LIKE :q2 OR a.tag LIKE :q3 OR t.name LIKE :q4 OR l.name LIKE :q5)';
+    $params += ['q1' => DB::like($q), 'q2' => DB::like($q), 'q3' => DB::like($q), 'q4' => DB::like($q), 'q5' => DB::like($q)];
+}
+if ($show === 'assets') {
+    $where[] = 'b.asset_id IS NOT NULL';
+} elseif ($show === 'locations') {
+    $where[] = 'b.location_id IS NOT NULL';
+} elseif ($show === 'unassigned') {
+    $where[] = 'b.asset_id IS NULL AND b.location_id IS NULL';
+}
+if ($type) {
+    $where[] = 'b.type = :type';
+    $params['type'] = $type;
+}
+$w = $where ? 'WHERE ' . implode(' AND ', $where) : '';
+$from = 'FROM asset_barcodes b LEFT JOIN assets a ON a.id = b.asset_id LEFT JOIN asset_types t ON t.id = a.asset_type_id
+         LEFT JOIN asset_categories c ON c.id = t.category_id LEFT JOIN locations l ON l.id = b.location_id';
+$sort = sort_sql(['value' => 'b.value', 'type' => 'b.type', 'asset' => 'a.tag', 'created' => 'b.created_at'], 'created', 'desc');
+$p = paginate(
+    "SELECT COUNT(*) $from $w",
+    "SELECT b.*, a.tag, a.deleted_at AS asset_deleted, t.name AS type_name, c.color, c.icon, l.name AS location $from $w {$sort[0]}, b.id DESC",
+    $params
+);
+$counts = DB::one('SELECT COUNT(*) AS total, SUM(asset_id IS NOT NULL) AS assets, SUM(location_id IS NOT NULL) AS locations, SUM(asset_id IS NULL AND location_id IS NULL) AS unassigned FROM asset_barcodes');
+$canEdit = can('assets.edit');
+$preAsset = [];
+if (old('asset_id') && ($r = DB::one('SELECT a.id, a.tag, t.name FROM assets a JOIN asset_types t ON t.id = a.asset_type_id WHERE a.id = ?', [(int) old('asset_id')]))) {
+    $preAsset[$r['id']] = $r['tag'] . ' – ' . $r['name'];
+}
+$filterLink = fn (string $key, string $label, int $n) => '<a href="' . e(url_with(['show' => $key === 'all' ? null : $key, 'page' => null])) . '" class="btn btn-sm' . ($show === $key ? ' btn-primary' : '') . '">' . e($label) . ' <span class="badge ms-1' . ($show === $key ? ' bg-white text-primary' : ' bg-secondary-lt') . '">' . $n . '</span></a>';
+?>
+<div class="row row-cards mb-3">
+    <div class="col-lg-<?= $canEdit ? '5' : '12' ?>">
+        <div class="card card-md h-100" style="background: linear-gradient(135deg, #2fb34422, transparent)">
+            <div class="card-body">
+                <h3 class="card-title"><?= icon('scan', 'me-2') ?>Scan lookup</h3>
+                <p class="text-secondary">Scan or type a barcode, tag or serial number to jump straight to it.</p>
+                <form method="get" data-no-loader>
+                    <div class="input-group input-group-lg">
+                        <span class="input-group-text"><?= icon('barcode') ?></span>
+                        <input type="search" name="scan" class="form-control" placeholder="Scan now…" autofocus autocomplete="off" aria-label="Barcode to look up">
+                        <button class="btn btn-primary" type="submit"><?= icon('arrow-right') ?> Go</button>
+                    </div>
+                </form>
+            </div>
+        </div>
+    </div>
+    <?php if ($canEdit): ?>
+        <div class="col-lg-7">
+            <form method="post" class="card h-100">
+                <?= csrf_field() ?>
+                <input type="hidden" name="action" value="add">
+                <div class="card-header"><h3 class="card-title"><?= icon('plus', 'me-2') ?>Register a barcode</h3></div>
+                <div class="card-body">
+                    <div class="row">
+                        <div class="col-md-7"><?= form_input('value', 'Value', '', ['required' => true, 'maxlength' => 190, 'icon' => 'barcode', 'placeholder' => 'Scan or type…']) ?></div>
+                        <div class="col-md-5"><?= form_select('type', 'Type', $types, 'CODE_128') ?></div>
+                        <div class="col-md-6"><?= form_select('asset_id', 'Asset', $preAsset, null, ['empty' => '— None —', 'remote' => assets_remote_url(), 'placeholder' => 'Search assets…']) ?></div>
+                        <div class="col-md-6"><?= form_select('location_id', 'or Location', assets_location_options(), null, ['empty' => '— None —']) ?></div>
+                        <div class="col-12"><?= form_input('notes', 'Notes', '', ['maxlength' => 255, 'wrap_class' => 'mb-0', 'hint' => 'Leave asset and location empty to pre-register spare labels.']) ?></div>
+                    </div>
+                </div>
+                <div class="card-footer text-end"><button type="submit" class="btn btn-primary"><?= icon('device-floppy') ?> Add barcode</button></div>
+            </form>
+        </div>
+    <?php endif; ?>
+</div>
+
+<div class="card">
+    <div class="card-header flex-wrap gap-2">
+        <div class="btn-list">
+            <?= $filterLink('all', 'All', (int) $counts['total']) ?>
+            <?= $filterLink('assets', 'On assets', (int) $counts['assets']) ?>
+            <?= $filterLink('locations', 'On locations', (int) $counts['locations']) ?>
+            <?= $filterLink('unassigned', 'Unassigned', (int) $counts['unassigned']) ?>
+        </div>
+        <form method="get" class="ms-auto d-flex gap-2" data-no-loader>
+            <?php if ($show !== 'all'): ?><input type="hidden" name="show" value="<?= e($show) ?>"><?php endif; ?>
+            <div style="min-width: 10rem"><?= form_select('kind', '', ['' => 'All types'] + $types, $type ?? '', ['autosubmit' => true, 'wrap_class' => 'mb-0']) ?></div>
+            <div class="input-icon">
+                <span class="input-icon-addon"><?= icon('search') ?></span>
+                <input type="search" name="q" value="<?= e($q) ?>" class="form-control" placeholder="Search barcodes…">
+            </div>
+        </form>
+    </div>
+    <?php if (!$p['rows']): ?>
+        <div class="card-body"><?= empty_state('No barcodes found', $q !== '' || $show !== 'all' || $type ? 'Try a different search or filter.' : 'Register barcodes and QR codes to make scanning work.', 'barcode') ?></div>
+    <?php else: ?>
+        <div class="table-responsive">
+            <table class="table table-vcenter card-table table-hover">
+                <thead><tr>
+                    <?= sort_th('Barcode', 'value', $sort) ?>
+                    <?= sort_th('Type', 'type', $sort) ?>
+                    <?= sort_th('Attached to', 'asset', $sort) ?>
+                    <th>Notes</th>
+                    <?= sort_th('Added', 'created', $sort) ?>
+                    <th class="w-1"></th>
+                </tr></thead>
+                <tbody>
+                <?php foreach ($p['rows'] as $b): ?>
+                    <tr>
+                        <td class="font-monospace fw-bold"><?= icon(in_array($b['type'], ['QR_CODE', 'DATA_MATRIX', 'AZTEC'], true) ? 'qrcode' : 'barcode', 'me-1') ?><?= e($b['value']) ?></td>
+                        <td><?= badge($types[$b['type']] ?? $b['type'], '#2fb344') ?></td>
+                        <td>
+                            <?php if ($b['asset_id']): ?>
+                                <a href="<?= e(url('assets/items/' . (int) $b['asset_id'])) ?>" class="d-flex align-items-center text-reset">
+                                    <span class="me-2"><?= assets_cat_avatar($b['icon'], $b['color']) ?></span>
+                                    <span><span class="fw-bold"><?= e($b['tag']) ?></span><span class="d-block small text-secondary"><?= e($b['type_name']) ?></span></span></a>
+                                <?= $b['asset_deleted'] ? badge('Deleted asset', '#d63939') : '' ?>
+                            <?php elseif ($b['location_id']): ?>
+                                <a href="<?= e(url('projects/locations/' . (int) $b['location_id'])) ?>" class="text-reset"><?= icon('map-pin', 'me-1') ?><?= e($b['location']) ?></a>
+                            <?php else: ?>
+                                <span class="badge bg-yellow-lt"><?= icon('unlink', 'me-1') ?>Unassigned</span>
+                            <?php endif; ?>
+                        </td>
+                        <td class="text-secondary"><?= e(truncate($b['notes'] ?? '', 60)) ?></td>
+                        <td class="text-secondary"><?= e(fmt_date($b['created_at'])) ?></td>
+                        <td><?= $canEdit ? post_button(url('assets/barcodes'), '', 'trash', 'btn-sm btn-ghost-danger btn-icon', ['action' => 'delete', 'barcode_id' => $b['id']], 'Delete barcode ' . $b['value'] . '?') : '' ?></td>
+                    </tr>
+                <?php endforeach; ?>
+                </tbody>
+            </table>
+        </div>
+        <?= pagination($p) ?>
+    <?php endif; ?>
+</div>

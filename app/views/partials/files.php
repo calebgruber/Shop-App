@@ -18,6 +18,7 @@ $exts = implode(', ', array_map(fn ($x) => '.' . $x, (array) config('uploads.ext
                 <input type="hidden" name="entity_type" value="<?= e($entityType) ?>">
                 <input type="hidden" name="entity_id" value="<?= (int) $entityId ?>">
                 <input type="hidden" name="return" value="<?= e(current_route()) ?>">
+                <input type="hidden" name="return_tab" value="<?= e(str_in('tab', 40, 'get')) ?>">
                 <div class="col">
                     <input type="file" name="files[]" class="form-control" multiple required accept="<?= e($exts) ?>">
                     <small class="form-hint">Max <?= e(human_bytes((int) config('uploads.max_bytes', 10485760))) ?> each.</small>
@@ -40,7 +41,7 @@ $exts = implode(', ', array_map(fn ($x) => '.' . $x, (array) config('uploads.ext
                         </div>
                         <?php if ($canUpload): ?>
                             <div class="col-auto">
-                                <?= post_button(url('files'), '', 'trash', 'btn-ghost-danger btn-icon btn-sm', ['action' => 'delete', 'id' => (int) $f['id'], 'return' => current_route()], 'Delete this file?') ?>
+                                <?= post_button(url('files'), '', 'trash', 'btn-ghost-danger btn-icon btn-sm', ['action' => 'delete', 'id' => (int) $f['id'], 'return' => current_route(), 'return_tab' => str_in('tab', 40, 'get')], 'Delete this file?') ?>
                             </div>
                         <?php endif; ?>
                     </div>

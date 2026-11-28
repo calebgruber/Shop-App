@@ -50,7 +50,7 @@ $myJobs = isset($mods['maintenance']) ? DB::all(
     'SELECT j.id, j.title, j.priority, j.due_at, s.name AS status, s.color AS status_color
        FROM maintenance_jobs j LEFT JOIN maintenance_statuses s ON s.id = j.status_id
       WHERE j.deleted_at IS NULL AND COALESCE(s.is_closed, 0) = 0 AND j.assigned_to = :u
-      ORDER BY j.priority DESC, j.due_at LIMIT 6',
+      ORDER BY j.priority, j.due_at IS NULL, j.due_at LIMIT 6',
     ['u' => (int) $user['id']]
 ) : [];
 

@@ -1,0 +1,149 @@
+<?php
+defined('APP_ROOT') || exit;
+require_once __DIR__ . '/../_lib.php';
+
+$view = enum_in('view', ['list', 'grid'], 'list', 'get');
+page([
+    'title'   => 'Catalogue',
+    'actions' => '<div class="btn-list">'
+        . '<div class="btn-group" role="group">'
+        . '<a href="' . e(url_with(['view' => 'list', 'page' => null])) . '" class="btn btn-icon' . ($view === 'list' ? ' active' : '') . '" title="List view" aria-label="List view">' . icon('list') . '</a>'
+        . '<a href="' . e(url_with(['view' => 'grid', 'page' => null])) . '" class="btn btn-icon' . ($view === 'grid' ? ' active' : '') . '" title="Grid view" aria-label="Grid view">' . icon('layout-grid') . '</a>'
+        . '</div>'
+        . (can('assets.create') ? btn('New asset type', url('assets/types/new'), 'plus') : '')
+        . '</div>',
+]);
+
+$q = trim((string) query('q', ''));
+$cat = (int) query('category', 0);
+$man = (int) query('manufacturer', 0);
+$where = ['1 = 1'];
+$params = [];
+if ($q !== '') {
+    $where[] = '(t.name LIKE :q1 OR t.description LIKE :q2 OR m.name LIKE :q3)';
+    $params += ['q1' => DB::like($q), 'q2' => DB::like($q), 'q3' => DB::like($q)];
+}
+if ($cat > 0) {
+    $where[] = 't.category_id = :cat';
+    $params['cat'] = $cat;
+} elseif (query('category') === 'none') {
+    $where[] = 't.category_id IS NULL';
+}
+if ($man > 0) {
+    $where[] = 't.manufacturer_id = :man';
+    $params['man'] = $man;
+}
+$w = 'WHERE ' . implode(' AND ', $where);
+$from = 'FROM asset_types t LEFT JOIN asset_categories c ON c.id = t.category_id LEFT JOIN manufacturers m ON m.id = t.manufacturer_id';
+$sort = sort_sql([
+    'name' => 't.name', 'category' => 'c.sort_order', 'manufacturer' => 'm.name', 'assets' => 'asset_count',
+    'day_rate' => 't.day_rate', 'value' => 't.value', 'created' => 't.created_at',
+], 'name');
+$p = paginate(
+    "SELECT COUNT(*) $from $w",
+    "SELECT t.*, c.name AS cat, c.color, c.icon, m.name AS man,
+            (SELECT COUNT(*) FROM assets a WHERE a.asset_type_id = t.id AND a.deleted_at IS NULL AND a.archived = 0) AS asset_count
+       $from $w {$sort[0]}, t.name",
+    $params,
+    $view === 'grid' ? 24 : 25
+);
+$catOptions = ['' => 'All categories', 'none' => 'Uncategorised'] + options_lookup('asset_categories');
+$manOptions = ['' => 'All manufacturers'] + assets_manufacturer_options();
+?>
+<div class="card mb-3">
+    <div class="card-body">
+        <form method="get" class="row g-2 align-items-center" data-no-loader>
+            <input type="hidden" name="view" value="<?= e($view) ?>">
+            <div class="col-12 col-lg">
+                <div class="input-icon">
+                    <span class="input-icon-addon"><?= icon('search') ?></span>
+                    <input type="search" name="q" value="<?= e($q) ?>" class="form-control" placeholder="Search name, description, manufacturer…">
+                </div>
+            </div>
+            <div class="col-sm-6 col-lg-3">
+                <?= form_select('category', '', $catOptions, query('category', ''), ['autosubmit' => true, 'wrap_class' => 'mb-0']) ?>
+            </div>
+            <div class="col-sm-6 col-lg-3">
+                <?= form_select('manufacturer', '', $manOptions, $man ?: '', ['autosubmit' => true, 'wrap_class' => 'mb-0']) ?>
+            </div>
+            <div class="col-auto"><button class="btn" type="submit"><?= icon('filter') ?> Filter</button></div>
+            <?php if ($q !== '' || $cat || $man || query('category') === 'none'): ?>
+                <div class="col-auto"><a href="<?= e(url('assets/types', ['view' => $view])) ?>" class="btn btn-link">Reset</a></div>
+            <?php endif; ?>
+        </form>
+    </div>
+</div>
+
+<?php if (!$p['rows']): ?>
+    <div class="card"><div class="card-body"><?= empty_state('No asset types found', $q || $cat || $man ? 'Try a different search or filter.' : 'The catalogue lists every kind of equipment you own. Add your first type to get started.', 'category', can('assets.create') ? btn('New asset type', url('assets/types/new'), 'plus') : '') ?></div></div>
+<?php elseif ($view === 'grid'): ?>
+    <div class="row row-cards">
+        <?php foreach ($p['rows'] as $t): $c = hex_color($t['color'], '#868e96'); ?>
+            <div class="col-sm-6 col-lg-4 col-xl-3">
+                <a href="<?= e(url('assets/types/' . (int) $t['id'])) ?>" class="card card-link card-link-pop text-reset text-decoration-none h-100">
+                    <div class="card-status-top" style="background: <?= e($c) ?>"></div>
+                    <div class="card-body">
+                        <div class="d-flex align-items-center mb-3">
+                            <?= assets_cat_avatar($t['icon'], $t['color'], 'lg') ?>
+                            <div class="ms-auto text-end">
+                                <div class="h2 m-0"><?= (int) $t['asset_count'] ?></div>
+                                <div class="small text-secondary">asset<?= (int) $t['asset_count'] === 1 ? '' : 's' ?></div>
+                            </div>
+                        </div>
+                        <h3 class="card-title mb-1 text-truncate" title="<?= e($t['name']) ?>"><?= e($t['name']) ?></h3>
+                        <div class="text-secondary small mb-2"><?= e($t['man'] ?: 'No manufacturer') ?></div>
+                        <?= assets_cat_badge($t['cat'], $t['color'], $t['icon']) ?>
+                    </div>
+                    <div class="card-footer d-flex small text-secondary">
+                        <span><?= icon('calendar-dollar', 'me-1') ?><?= e(money($t['day_rate'])) ?>/day</span>
+                        <span class="ms-auto"><?= icon('shield-dollar', 'me-1') ?><?= e(money($t['value'])) ?></span>
+                    </div>
+                </a>
+            </div>
+        <?php endforeach; ?>
+    </div>
+    <div class="card mt-3"><?= pagination($p) ?></div>
+<?php else: ?>
+    <div class="card">
+        <div class="table-responsive">
+            <table class="table table-vcenter card-table table-hover">
+                <thead><tr>
+                    <?= sort_th('Name', 'name', $sort) ?>
+                    <?= sort_th('Category', 'category', $sort) ?>
+                    <?= sort_th('Manufacturer', 'manufacturer', $sort) ?>
+                    <?= sort_th('Day rate', 'day_rate', $sort, 'text-end') ?>
+                    <?= sort_th('Value', 'value', $sort, 'text-end') ?>
+                    <?= sort_th('Assets', 'assets', $sort, 'text-end') ?>
+                    <th class="w-1"></th>
+                </tr></thead>
+                <tbody>
+                <?php foreach ($p['rows'] as $t): ?>
+                    <tr>
+                        <td><a href="<?= e(url('assets/types/' . (int) $t['id'])) ?>" class="d-flex align-items-center text-reset">
+                            <span class="me-2"><?= assets_cat_avatar($t['icon'], $t['color']) ?></span>
+                            <span><span class="fw-bold"><?= e($t['name']) ?></span>
+                                <?php if ($t['description']): ?><span class="d-block small text-secondary"><?= e(truncate($t['description'], 70)) ?></span><?php endif; ?></span></a></td>
+                        <td><?= assets_cat_badge($t['cat'], $t['color'], $t['icon']) ?></td>
+                        <td class="text-secondary"><?= e($t['man'] ?? '—') ?></td>
+                        <td class="text-end"><?= e(money($t['day_rate'])) ?></td>
+                        <td class="text-end"><?= e(money($t['value'])) ?></td>
+                        <td class="text-end"><span class="badge bg-green-lt"><?= (int) $t['asset_count'] ?></span></td>
+                        <td>
+                            <div class="dropdown">
+                                <button class="btn btn-sm btn-icon" data-bs-toggle="dropdown" aria-label="Actions"><?= icon('dots-vertical') ?></button>
+                                <div class="dropdown-menu dropdown-menu-end">
+                                    <a class="dropdown-item" href="<?= e(url('assets/types/' . (int) $t['id'])) ?>"><?= icon('eye', 'dropdown-item-icon') ?>Open</a>
+                                    <?php if (can('assets.edit')): ?><a class="dropdown-item" href="<?= e(url('assets/types/' . (int) $t['id'] . '/edit')) ?>"><?= icon('edit', 'dropdown-item-icon') ?>Edit</a><?php endif; ?>
+                                    <?php if (can('assets.create')): ?><a class="dropdown-item" href="<?= e(url('assets/items/new', ['type' => (int) $t['id']])) ?>"><?= icon('plus', 'dropdown-item-icon') ?>Add asset</a><?php endif; ?>
+                                    <a class="dropdown-item" href="<?= e(url('assets/items', ['type' => (int) $t['id']])) ?>"><?= icon('box', 'dropdown-item-icon') ?>List assets</a>
+                                </div>
+                            </div>
+                        </td>
+                    </tr>
+                <?php endforeach; ?>
+                </tbody>
+            </table>
+        </div>
+        <?= pagination($p) ?>
+    </div>
+<?php endif; ?>

@@ -6,6 +6,12 @@ Options -Indexes -MultiViews
 DirectoryIndex index.php
 ServerSignature Off
 
+# /assets is both a static folder and the Assets module – don't let mod_dir
+# redirect "/assets" to "/assets/"; the front controller handles it.
+<IfModule mod_dir.c>
+    DirectorySlash Off
+</IfModule>
+
 <IfModule mod_rewrite.c>
     RewriteEngine On
 

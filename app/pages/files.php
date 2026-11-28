@@ -6,9 +6,13 @@
 defined('APP_ROOT') || exit;
 
 $perms = file_entity_permissions();
-$safeReturn = function (): string {
+$safeReturn = function (): array {
     $r = str_in('return', 255);
-    return preg_match('#^[a-z0-9][a-z0-9/\-]*$#', $r) ? $r : '';
+    if (!preg_match('#^[a-z0-9][a-z0-9/\-]*$#', $r)) {
+        return [''];
+    }
+    $tab = str_in('return_tab', 40);
+    return [$r, preg_match('#^[a-z0-9_\-]+$#', $tab) ? ['tab' => $tab] : []];
 };
 
 if (is_post()) {
@@ -26,7 +30,7 @@ if (is_post()) {
         foreach ($errors as $err) {
             flash('danger', $err);
         }
-        redirect($safeReturn());
+        redirect(...$safeReturn());
     }
     if ($action === 'delete') {
         $file = DB::one('SELECT * FROM files WHERE id = :id', ['id' => (int) id_in('id')]);
@@ -43,7 +47,7 @@ if (is_post()) {
         DB::delete('files', ['id' => (int) $file['id']]);
         audit('file.delete', $file['entity_type'], (int) $file['entity_id'], ['name' => $file['original_name']]);
         flash('success', 'File deleted.');
-        redirect($safeReturn());
+        redirect(...$safeReturn());
     }
     abort(400);
 }
