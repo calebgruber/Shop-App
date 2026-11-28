@@ -1,0 +1,118 @@
+/* RMS tweaks on top of Tabler. Keep this small – Tabler does the heavy lifting. */
+
+/* ---------- Page loader ---------- */
+.app-loader {
+    position: fixed;
+    inset: 0;
+    z-index: 2000;
+    background: rgba(var(--tblr-body-bg-rgb, 255, 255, 255), .65);
+    backdrop-filter: blur(2px);
+    transition: opacity .2s ease, visibility .2s ease;
+    opacity: 1;
+    visibility: visible;
+}
+.app-loader.is-hidden {
+    opacity: 0;
+    visibility: hidden;
+    pointer-events: none;
+}
+.app-loader-bar {
+    position: absolute;
+    top: 0;
+    left: 0;
+    right: 0;
+    border-radius: 0;
+}
+.app-loader-center {
+    position: absolute;
+    top: 50%;
+    left: 50%;
+    transform: translate(-50%, -50%);
+}
+
+/* ---------- Brand & module colour coding ---------- */
+.app-brand-mark {
+    background: var(--tblr-primary);
+    color: #fff;
+}
+.app-modules .nav-item {
+    --mc: var(--tblr-primary);
+}
+.app-modules .app-module-icon {
+    width: 1.75rem;
+    height: 1.75rem;
+    border-radius: var(--tblr-border-radius);
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    color: var(--mc);
+    background: color-mix(in srgb, var(--mc) 14%, transparent);
+    margin-right: .5rem;
+}
+.app-modules .app-module-icon .icon {
+    margin: 0;
+}
+.app-modules .nav-item.active .app-module-icon {
+    color: #fff;
+    background: var(--mc);
+}
+.app-modules .nav-item.active .nav-link {
+    color: var(--mc);
+}
+.app-modules .nav-item.active .nav-link::after {
+    border-color: var(--mc) !important;
+}
+.app-submenu .navbar {
+    min-height: 3rem;
+    border-top: 3px solid var(--module-color, var(--tblr-primary));
+}
+.app-submenu .nav-item.active .nav-link {
+    color: var(--tblr-primary);
+    font-weight: var(--tblr-font-weight-bold);
+}
+.app-pretitle {
+    color: var(--tblr-primary) !important;
+}
+
+/* ---------- Sortable ---------- */
+.sortable-handle {
+    cursor: grab;
+    color: var(--tblr-secondary);
+}
+.sortable-chosen {
+    background: var(--tblr-primary-lt, rgba(var(--tblr-primary-rgb), .08));
+}
+.sortable-ghost {
+    opacity: .4;
+}
+
+/* ---------- Misc ---------- */
+.color-swatch {
+    display: inline-block;
+    width: .75rem;
+    height: .75rem;
+    border-radius: 50%;
+    vertical-align: middle;
+}
+.ts-dropdown {
+    z-index: 1060;
+}
+.clr-picker {
+    z-index: 1070;
+}
+.table td.text-nowrap-actions {
+    white-space: nowrap;
+    width: 1%;
+}
+.card-gradient .avatar {
+    backdrop-filter: blur(4px);
+}
+.wiki-content img {
+    max-width: 100%;
+    height: auto;
+}
+@media print {
+    .app-loader, .app-topbar, .app-submenu, .footer {
+        display: none !important;
+    }
+}

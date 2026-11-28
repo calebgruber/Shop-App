@@ -1,0 +1,50 @@
+# ---------------------------------------------------------------------------
+# Apache / cPanel front controller. Upload the whole project to public_html
+# (or a sub-folder) and everything is routed through index.php.
+# ---------------------------------------------------------------------------
+Options -Indexes -MultiViews
+DirectoryIndex index.php
+ServerSignature Off
+
+<IfModule mod_rewrite.c>
+    RewriteEngine On
+
+    # Never serve application code, config, database dumps or storage directly
+    RewriteRule ^(app|modules|database|storage|tests|\.git)(/|$) - [F,L]
+    RewriteRule (^|/)\. - [F,L]
+
+    # Static files under /assets are served as-is
+    RewriteCond %{REQUEST_FILENAME} -f
+    RewriteRule ^assets/ - [L]
+
+    # Everything else goes to the front controller
+    RewriteRule ^index\.php$ - [L]
+    RewriteRule ^ index.php [QSA,L]
+</IfModule>
+
+# Block direct access to sensitive file types anywhere
+<FilesMatch "\.(sql|md|lock|ini|log|sh|dist|bak|env|json|yml|yaml)$">
+    Require all denied
+</FilesMatch>
+<FilesMatch "^(composer\.(json|lock)|package(-lock)?\.json)$">
+    Require all denied
+</FilesMatch>
+
+# PHP hardening (ignored if your host uses php-fpm; set these in cPanel > MultiPHP INI Editor instead)
+<IfModule mod_php.c>
+    php_flag expose_php Off
+    php_flag display_errors Off
+    php_value upload_max_filesize 20M
+    php_value post_max_size 24M
+</IfModule>
+
+<IfModule mod_headers.c>
+    Header always unset X-Powered-By
+</IfModule>
+
+<IfModule mod_expires.c>
+    ExpiresActive On
+    ExpiresByType text/css "access plus 1 month"
+    ExpiresByType application/javascript "access plus 1 month"
+    ExpiresByType image/svg+xml "access plus 1 month"
+</IfModule>

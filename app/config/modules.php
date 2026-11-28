@@ -1,0 +1,90 @@
+<?php
+/**
+ * The six colour-coded core modules shown in the top navigation.
+ *
+ * Every module maps to a folder in /modules/<key>/ and every menu entry maps to
+ * /modules/<key>/<path>/index.php (see app/lib/Router.php). Labels, colours,
+ * icons and the enabled flag can be overridden at runtime from
+ * Admin › Settings › Appearance, so this file is just the defaults.
+ *
+ * Icons are Tabler Icons names (https://tabler.io/icons) without the "ti-" prefix.
+ */
+defined('APP_ROOT') || exit;
+
+return [
+    'projects' => [
+        'label'      => 'Projects',
+        'icon'       => 'calendar-event',
+        'color'      => '#066fd1',
+        'permission' => 'projects.view',
+        'menu'       => [
+            ['label' => 'Overview',  'path' => '',          'icon' => 'layout-dashboard'],
+            ['label' => 'Shows',     'path' => 'shows',     'icon' => 'confetti'],
+            ['label' => 'Calendar',  'path' => 'calendar',  'icon' => 'calendar'],
+            ['label' => 'Vacancies', 'path' => 'vacancies', 'icon' => 'user-search'],
+            ['label' => 'Clients',   'path' => 'clients',   'icon' => 'building-store'],
+            ['label' => 'Locations', 'path' => 'locations', 'icon' => 'map-pin'],
+            ['label' => 'Settings',  'path' => 'settings',  'icon' => 'adjustments', 'permission' => 'projects.settings'],
+        ],
+    ],
+    'assets' => [
+        'label'      => 'Assets',
+        'icon'       => 'packages',
+        'color'      => '#2fb344',
+        'permission' => 'assets.view',
+        'menu'       => [
+            ['label' => 'Overview',  'path' => '',         'icon' => 'layout-dashboard'],
+            ['label' => 'Catalogue', 'path' => 'types',    'icon' => 'category'],
+            ['label' => 'Assets',    'path' => 'items',    'icon' => 'box'],
+            ['label' => 'Groups',    'path' => 'groups',   'icon' => 'stack-2'],
+            ['label' => 'Barcodes',  'path' => 'barcodes', 'icon' => 'barcode'],
+            ['label' => 'Settings',  'path' => 'settings', 'icon' => 'adjustments', 'permission' => 'assets.settings'],
+        ],
+    ],
+    'maintenance' => [
+        'label'      => 'Maintenance',
+        'icon'       => 'tool',
+        'color'      => '#f76707',
+        'permission' => 'maintenance.view',
+        'menu'       => [
+            ['label' => 'Overview', 'path' => '',         'icon' => 'layout-dashboard'],
+            ['label' => 'Jobs',     'path' => 'jobs',     'icon' => 'clipboard-list'],
+            ['label' => 'Settings', 'path' => 'settings', 'icon' => 'adjustments', 'permission' => 'maintenance.settings'],
+        ],
+    ],
+    'people' => [
+        'label'      => 'People',
+        'icon'       => 'users',
+        'color'      => '#d6336c',
+        'permission' => 'people.view',
+        'menu'       => [
+            ['label' => 'Directory', 'path' => 'directory', 'icon' => 'address-book'],
+            ['label' => 'Training',  'path' => 'training',  'icon' => 'school'],
+            ['label' => 'Wiki',      'path' => 'wiki',      'icon' => 'book', 'permission' => 'cms.view'],
+            ['label' => 'Positions', 'path' => 'positions', 'icon' => 'id-badge-2', 'permission' => 'training.manage'],
+        ],
+    ],
+    'reports' => [
+        'label'      => 'Reports',
+        'icon'       => 'chart-bar',
+        'color'      => '#ae3ec9',
+        'permission' => 'reports.view',
+        'menu'       => [
+            ['label' => 'Overview', 'path' => '',        'icon' => 'layout-dashboard'],
+            ['label' => 'Library',  'path' => 'library', 'icon' => 'books'],
+        ],
+    ],
+    'admin' => [
+        'label'      => 'Admin',
+        'icon'       => 'settings',
+        'color'      => '#182433',
+        'permission' => 'admin.access',
+        'menu'       => [
+            ['label' => 'Users',     'path' => 'users',    'icon' => 'users',          'permission' => 'admin.users'],
+            ['label' => 'Roles',     'path' => 'roles',    'icon' => 'shield-lock',    'permission' => 'admin.roles'],
+            ['label' => 'Settings',  'path' => 'settings', 'icon' => 'adjustments',    'permission' => 'admin.settings'],
+            ['label' => 'Audit log', 'path' => 'audit',    'icon' => 'history',        'permission' => 'admin.audit'],
+            ['label' => 'System',    'path' => 'system',   'icon' => 'server-cog',     'permission' => 'admin.settings'],
+        ],
+    ],
+];

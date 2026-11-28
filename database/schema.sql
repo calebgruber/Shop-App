@@ -1,0 +1,494 @@
+-- ---------------------------------------------------------------------------
+-- RMS schema (MySQL 5.7+/8.0, MariaDB 10.3+). Run by the web installer, or
+-- import manually through phpMyAdmin on cPanel.
+-- ---------------------------------------------------------------------------
+SET NAMES utf8mb4;
+SET FOREIGN_KEY_CHECKS = 0;
+
+-- ===== Core / Admin ========================================================
+
+CREATE TABLE IF NOT EXISTS roles (
+  id            INT UNSIGNED NOT NULL AUTO_INCREMENT,
+  name          VARCHAR(100) NOT NULL,
+  description   VARCHAR(255) NULL,
+  color         VARCHAR(7)   NOT NULL DEFAULT '#066fd1',
+  permissions   TEXT         NULL COMMENT 'JSON array of permission keys, "*" = everything',
+  is_system     TINYINT(1)   NOT NULL DEFAULT 0,
+  sort_order    INT          NOT NULL DEFAULT 0,
+  created_at    DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  PRIMARY KEY (id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS users (
+  id                   INT UNSIGNED NOT NULL AUTO_INCREMENT,
+  first_name           VARCHAR(100) NOT NULL,
+  last_name            VARCHAR(100) NOT NULL DEFAULT '',
+  email                VARCHAR(190) NOT NULL,
+  password_hash        VARCHAR(255) NOT NULL,
+  role_id              INT UNSIGNED NULL,
+  phone                VARCHAR(50)  NULL,
+  job_title            VARCHAR(120) NULL,
+  color                VARCHAR(7)   NULL,
+  bio                  TEXT         NULL,
+  emergency_contact    VARCHAR(255) NULL,
+  theme                VARCHAR(10)  NOT NULL DEFAULT 'auto',
+  is_active            TINYINT(1)   NOT NULL DEFAULT 1,
+  must_change_password TINYINT(1)   NOT NULL DEFAULT 0,
+  last_login_at        DATETIME     NULL,
+  created_at           DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  updated_at           DATETIME     NULL ON UPDATE CURRENT_TIMESTAMP,
+  deleted_at           DATETIME     NULL,
+  PRIMARY KEY (id),
+  UNIQUE KEY uq_users_email (email),
+  KEY idx_users_role (role_id),
+  CONSTRAINT fk_users_role FOREIGN KEY (role_id) REFERENCES roles (id) ON DELETE SET NULL
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS login_attempts (
+  id          BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+  ip          VARCHAR(45)  NOT NULL,
+  email       VARCHAR(190) NULL,
+  success     TINYINT(1)   NOT NULL DEFAULT 0,
+  created_at  DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  PRIMARY KEY (id),
+  KEY idx_login_ip (ip, created_at),
+  KEY idx_login_email (email, created_at)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS settings (
+  `key`       VARCHAR(100) NOT NULL,
+  `value`     MEDIUMTEXT   NULL,
+  updated_at  DATETIME     NULL ON UPDATE CURRENT_TIMESTAMP,
+  PRIMARY KEY (`key`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS audit_log (
+  id           BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+  user_id      INT UNSIGNED NULL,
+  action       VARCHAR(60)  NOT NULL,
+  entity_type  VARCHAR(60)  NULL,
+  entity_id    INT UNSIGNED NULL,
+  details      TEXT         NULL,
+  ip           VARCHAR(45)  NULL,
+  created_at   DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  PRIMARY KEY (id),
+  KEY idx_audit_entity (entity_type, entity_id),
+  KEY idx_audit_user (user_id),
+  KEY idx_audit_created (created_at)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS files (
+  id             INT UNSIGNED NOT NULL AUTO_INCREMENT,
+  entity_type    VARCHAR(60)  NOT NULL,
+  entity_id      INT UNSIGNED NOT NULL,
+  original_name  VARCHAR(255) NOT NULL,
+  stored_name    VARCHAR(100) NOT NULL,
+  mime           VARCHAR(120) NOT NULL,
+  size           INT UNSIGNED NOT NULL,
+  uploaded_by    INT UNSIGNED NULL,
+  created_at     DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  PRIMARY KEY (id),
+  UNIQUE KEY uq_files_stored (stored_name),
+  KEY idx_files_entity (entity_type, entity_id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- ===== Projects module =====================================================
+
+CREATE TABLE IF NOT EXISTS clients (
+  id          INT UNSIGNED NOT NULL AUTO_INCREMENT,
+  name        VARCHAR(190) NOT NULL,
+  contact     VARCHAR(190) NULL,
+  email       VARCHAR(190) NULL,
+  phone       VARCHAR(50)  NULL,
+  website     VARCHAR(255) NULL,
+  address     TEXT         NULL,
+  notes       TEXT         NULL,
+  archived    TINYINT(1)   NOT NULL DEFAULT 0,
+  created_at  DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  PRIMARY KEY (id),
+  KEY idx_clients_name (name)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS locations (
+  id          INT UNSIGNED NOT NULL AUTO_INCREMENT,
+  name        VARCHAR(190) NOT NULL,
+  parent_id   INT UNSIGNED NULL,
+  client_id   INT UNSIGNED NULL,
+  address     TEXT         NULL,
+  phone       VARCHAR(50)  NULL,
+  notes       TEXT         NULL,
+  archived    TINYINT(1)   NOT NULL DEFAULT 0,
+  created_at  DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  PRIMARY KEY (id),
+  KEY idx_locations_parent (parent_id),
+  CONSTRAINT fk_locations_parent FOREIGN KEY (parent_id) REFERENCES locations (id) ON DELETE SET NULL,
+  CONSTRAINT fk_locations_client FOREIGN KEY (client_id) REFERENCES clients (id) ON DELETE SET NULL
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS project_types (
+  id            INT UNSIGNED NOT NULL AUTO_INCREMENT,
+  name          VARCHAR(120) NOT NULL,
+  color         VARCHAR(7)   NOT NULL DEFAULT '#066fd1',
+  uses_assets   TINYINT(1)   NOT NULL DEFAULT 1,
+  uses_crew     TINYINT(1)   NOT NULL DEFAULT 1,
+  uses_finance  TINYINT(1)   NOT NULL DEFAULT 1,
+  uses_files    TINYINT(1)   NOT NULL DEFAULT 1,
+  sort_order    INT          NOT NULL DEFAULT 0,
+  PRIMARY KEY (id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS project_statuses (
+  id               INT UNSIGNED NOT NULL AUTO_INCREMENT,
+  name             VARCHAR(120) NOT NULL,
+  description      VARCHAR(255) NULL,
+  color            VARCHAR(7)   NOT NULL DEFAULT '#066fd1',
+  assets_released  TINYINT(1)   NOT NULL DEFAULT 0 COMMENT 'Assets on projects in this status are free for other projects',
+  is_cancelled     TINYINT(1)   NOT NULL DEFAULT 0,
+  sort_order       INT          NOT NULL DEFAULT 0,
+  PRIMARY KEY (id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS projects (
+  id              INT UNSIGNED NOT NULL AUTO_INCREMENT,
+  name            VARCHAR(190) NOT NULL,
+  parent_id       INT UNSIGNED NULL,
+  client_id       INT UNSIGNED NULL,
+  location_id     INT UNSIGNED NULL,
+  manager_id      INT UNSIGNED NULL,
+  type_id         INT UNSIGNED NULL,
+  status_id       INT UNSIGNED NULL,
+  description     TEXT         NULL,
+  start_at        DATETIME     NULL,
+  end_at          DATETIME     NULL,
+  deliver_at      DATETIME     NULL,
+  return_at       DATETIME     NULL,
+  invoice_notes   TEXT         NULL,
+  delivery_notes  TEXT         NULL,
+  archived        TINYINT(1)   NOT NULL DEFAULT 0,
+  created_by      INT UNSIGNED NULL,
+  created_at      DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  updated_at      DATETIME     NULL ON UPDATE CURRENT_TIMESTAMP,
+  deleted_at      DATETIME     NULL,
+  PRIMARY KEY (id),
+  KEY idx_projects_dates (start_at, end_at),
+  KEY idx_projects_status (status_id),
+  CONSTRAINT fk_projects_parent   FOREIGN KEY (parent_id)   REFERENCES projects (id)         ON DELETE SET NULL,
+  CONSTRAINT fk_projects_client   FOREIGN KEY (client_id)   REFERENCES clients (id)          ON DELETE SET NULL,
+  CONSTRAINT fk_projects_location FOREIGN KEY (location_id) REFERENCES locations (id)        ON DELETE SET NULL,
+  CONSTRAINT fk_projects_manager  FOREIGN KEY (manager_id)  REFERENCES users (id)            ON DELETE SET NULL,
+  CONSTRAINT fk_projects_type     FOREIGN KEY (type_id)     REFERENCES project_types (id)    ON DELETE SET NULL,
+  CONSTRAINT fk_projects_status   FOREIGN KEY (status_id)   REFERENCES project_statuses (id) ON DELETE SET NULL
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS project_notes (
+  id          INT UNSIGNED NOT NULL AUTO_INCREMENT,
+  project_id  INT UNSIGNED NOT NULL,
+  user_id     INT UNSIGNED NULL,
+  title       VARCHAR(190) NOT NULL,
+  body        TEXT         NULL,
+  created_at  DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  PRIMARY KEY (id),
+  CONSTRAINT fk_pnotes_project FOREIGN KEY (project_id) REFERENCES projects (id) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS project_payments (
+  id           INT UNSIGNED NOT NULL AUTO_INCREMENT,
+  project_id   INT UNSIGNED NOT NULL,
+  type         ENUM('received','sale','subhire','staff') NOT NULL,
+  description  VARCHAR(255) NOT NULL,
+  supplier     VARCHAR(190) NULL,
+  quantity     INT          NOT NULL DEFAULT 1,
+  amount       DECIMAL(12,2) NOT NULL DEFAULT 0,
+  paid_on      DATE         NULL,
+  comment      VARCHAR(255) NULL,
+  created_by   INT UNSIGNED NULL,
+  created_at   DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  PRIMARY KEY (id),
+  CONSTRAINT fk_ppay_project FOREIGN KEY (project_id) REFERENCES projects (id) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS project_crew (
+  id             INT UNSIGNED NOT NULL AUTO_INCREMENT,
+  project_id     INT UNSIGNED NOT NULL,
+  user_id        INT UNSIGNED NULL,
+  external_name  VARCHAR(190) NULL,
+  role_name      VARCHAR(120) NOT NULL,
+  comment        VARCHAR(255) NULL,
+  sort_order     INT          NOT NULL DEFAULT 0,
+  PRIMARY KEY (id),
+  CONSTRAINT fk_pcrew_project FOREIGN KEY (project_id) REFERENCES projects (id) ON DELETE CASCADE,
+  CONSTRAINT fk_pcrew_user    FOREIGN KEY (user_id)    REFERENCES users (id)    ON DELETE SET NULL
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS crew_vacancies (
+  id           INT UNSIGNED NOT NULL AUTO_INCREMENT,
+  project_id   INT UNSIGNED NOT NULL,
+  role_name    VARCHAR(120) NOT NULL,
+  description  TEXT         NULL,
+  slots        INT          NOT NULL DEFAULT 1,
+  deadline     DATETIME     NULL,
+  is_open      TINYINT(1)   NOT NULL DEFAULT 1,
+  sort_order   INT          NOT NULL DEFAULT 0,
+  created_at   DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  PRIMARY KEY (id),
+  CONSTRAINT fk_vac_project FOREIGN KEY (project_id) REFERENCES projects (id) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS crew_applications (
+  id          INT UNSIGNED NOT NULL AUTO_INCREMENT,
+  vacancy_id  INT UNSIGNED NOT NULL,
+  user_id     INT UNSIGNED NOT NULL,
+  message     TEXT         NULL,
+  status      ENUM('pending','accepted','declined') NOT NULL DEFAULT 'pending',
+  created_at  DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  PRIMARY KEY (id),
+  UNIQUE KEY uq_app (vacancy_id, user_id),
+  CONSTRAINT fk_app_vacancy FOREIGN KEY (vacancy_id) REFERENCES crew_vacancies (id) ON DELETE CASCADE,
+  CONSTRAINT fk_app_user    FOREIGN KEY (user_id)    REFERENCES users (id)          ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- ===== Assets module =======================================================
+
+CREATE TABLE IF NOT EXISTS asset_categories (
+  id          INT UNSIGNED NOT NULL AUTO_INCREMENT,
+  name        VARCHAR(120) NOT NULL,
+  icon        VARCHAR(60)  NOT NULL DEFAULT 'box',
+  color       VARCHAR(7)   NOT NULL DEFAULT '#2fb344',
+  sort_order  INT          NOT NULL DEFAULT 0,
+  PRIMARY KEY (id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS manufacturers (
+  id        INT UNSIGNED NOT NULL AUTO_INCREMENT,
+  name      VARCHAR(190) NOT NULL,
+  website   VARCHAR(255) NULL,
+  notes     TEXT         NULL,
+  PRIMARY KEY (id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS asset_types (
+  id               INT UNSIGNED NOT NULL AUTO_INCREMENT,
+  name             VARCHAR(190) NOT NULL,
+  category_id      INT UNSIGNED NULL,
+  manufacturer_id  INT UNSIGNED NULL,
+  description      TEXT         NULL,
+  product_link     VARCHAR(255) NULL,
+  day_rate         DECIMAL(12,2) NOT NULL DEFAULT 0,
+  week_rate        DECIMAL(12,2) NOT NULL DEFAULT 0,
+  value            DECIMAL(12,2) NOT NULL DEFAULT 0,
+  mass_kg          DECIMAL(10,3) NOT NULL DEFAULT 0,
+  custom_fields    TEXT         NULL COMMENT 'JSON array of field labels each asset can fill in',
+  created_at       DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  PRIMARY KEY (id),
+  CONSTRAINT fk_atypes_cat FOREIGN KEY (category_id)     REFERENCES asset_categories (id) ON DELETE SET NULL,
+  CONSTRAINT fk_atypes_man FOREIGN KEY (manufacturer_id) REFERENCES manufacturers (id)    ON DELETE SET NULL
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS assets (
+  id                   INT UNSIGNED NOT NULL AUTO_INCREMENT,
+  asset_type_id        INT UNSIGNED NOT NULL,
+  tag                  VARCHAR(60)  NOT NULL,
+  serial               VARCHAR(120) NULL,
+  notes                TEXT         NULL,
+  storage_location_id  INT UNSIGNED NULL,
+  day_rate             DECIMAL(12,2) NULL COMMENT 'NULL = use asset type value',
+  week_rate            DECIMAL(12,2) NULL,
+  value                DECIMAL(12,2) NULL,
+  mass_kg              DECIMAL(10,3) NULL,
+  custom_values        TEXT         NULL COMMENT 'JSON object label => value',
+  linked_asset_id      INT UNSIGNED NULL,
+  archived             TINYINT(1)   NOT NULL DEFAULT 0,
+  created_at           DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  updated_at           DATETIME     NULL ON UPDATE CURRENT_TIMESTAMP,
+  deleted_at           DATETIME     NULL,
+  PRIMARY KEY (id),
+  UNIQUE KEY uq_assets_tag (tag),
+  KEY idx_assets_type (asset_type_id),
+  CONSTRAINT fk_assets_type     FOREIGN KEY (asset_type_id)       REFERENCES asset_types (id) ON DELETE RESTRICT,
+  CONSTRAINT fk_assets_location FOREIGN KEY (storage_location_id) REFERENCES locations (id)   ON DELETE SET NULL,
+  CONSTRAINT fk_assets_linked   FOREIGN KEY (linked_asset_id)     REFERENCES assets (id)      ON DELETE SET NULL
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS asset_groups (
+  id           INT UNSIGNED NOT NULL AUTO_INCREMENT,
+  name         VARCHAR(120) NOT NULL,
+  description  VARCHAR(255) NULL,
+  color        VARCHAR(7)   NOT NULL DEFAULT '#2fb344',
+  created_by   INT UNSIGNED NULL,
+  PRIMARY KEY (id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS asset_group_items (
+  group_id  INT UNSIGNED NOT NULL,
+  asset_id  INT UNSIGNED NOT NULL,
+  PRIMARY KEY (group_id, asset_id),
+  CONSTRAINT fk_agi_group FOREIGN KEY (group_id) REFERENCES asset_groups (id) ON DELETE CASCADE,
+  CONSTRAINT fk_agi_asset FOREIGN KEY (asset_id) REFERENCES assets (id)       ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS asset_barcodes (
+  id          INT UNSIGNED NOT NULL AUTO_INCREMENT,
+  value       VARCHAR(190) NOT NULL,
+  type        VARCHAR(30)  NOT NULL DEFAULT 'CODE_128',
+  asset_id    INT UNSIGNED NULL,
+  location_id INT UNSIGNED NULL,
+  notes       VARCHAR(255) NULL,
+  created_at  DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  PRIMARY KEY (id),
+  UNIQUE KEY uq_barcode_value (value),
+  CONSTRAINT fk_bc_asset    FOREIGN KEY (asset_id)    REFERENCES assets (id)    ON DELETE CASCADE,
+  CONSTRAINT fk_bc_location FOREIGN KEY (location_id) REFERENCES locations (id) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS assignment_statuses (
+  id          INT UNSIGNED NOT NULL AUTO_INCREMENT,
+  name        VARCHAR(120) NOT NULL,
+  color       VARCHAR(7)   NOT NULL DEFAULT '#2fb344',
+  sort_order  INT          NOT NULL DEFAULT 0,
+  PRIMARY KEY (id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS project_assets (
+  id                    INT UNSIGNED NOT NULL AUTO_INCREMENT,
+  project_id            INT UNSIGNED NOT NULL,
+  asset_id              INT UNSIGNED NOT NULL,
+  assignment_status_id  INT UNSIGNED NULL,
+  custom_price          DECIMAL(12,2) NULL,
+  discount_pct          DECIMAL(5,2) NOT NULL DEFAULT 0,
+  comment               VARCHAR(255) NULL,
+  created_at            DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  PRIMARY KEY (id),
+  UNIQUE KEY uq_pa (project_id, asset_id),
+  KEY idx_pa_asset (asset_id),
+  CONSTRAINT fk_pa_project FOREIGN KEY (project_id)           REFERENCES projects (id)            ON DELETE CASCADE,
+  CONSTRAINT fk_pa_asset   FOREIGN KEY (asset_id)             REFERENCES assets (id)              ON DELETE CASCADE,
+  CONSTRAINT fk_pa_status  FOREIGN KEY (assignment_status_id) REFERENCES assignment_statuses (id) ON DELETE SET NULL
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- ===== Maintenance module ==================================================
+
+CREATE TABLE IF NOT EXISTS maintenance_statuses (
+  id          INT UNSIGNED NOT NULL AUTO_INCREMENT,
+  name        VARCHAR(120) NOT NULL,
+  color       VARCHAR(7)   NOT NULL DEFAULT '#f76707',
+  is_closed   TINYINT(1)   NOT NULL DEFAULT 0,
+  sort_order  INT          NOT NULL DEFAULT 0,
+  PRIMARY KEY (id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS maintenance_jobs (
+  id            INT UNSIGNED NOT NULL AUTO_INCREMENT,
+  title         VARCHAR(190) NOT NULL,
+  description   TEXT         NULL,
+  status_id     INT UNSIGNED NULL,
+  priority      TINYINT      NOT NULL DEFAULT 5,
+  assigned_to   INT UNSIGNED NULL,
+  created_by    INT UNSIGNED NULL,
+  due_at        DATETIME     NULL,
+  block_assets  TINYINT(1)   NOT NULL DEFAULT 0 COMMENT 'Prevent assets being added to projects',
+  flag_assets   TINYINT(1)   NOT NULL DEFAULT 1 COMMENT 'Show a warning on assets',
+  created_at    DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  updated_at    DATETIME     NULL ON UPDATE CURRENT_TIMESTAMP,
+  deleted_at    DATETIME     NULL,
+  PRIMARY KEY (id),
+  CONSTRAINT fk_mj_status   FOREIGN KEY (status_id)   REFERENCES maintenance_statuses (id) ON DELETE SET NULL,
+  CONSTRAINT fk_mj_assigned FOREIGN KEY (assigned_to) REFERENCES users (id)                ON DELETE SET NULL
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS maintenance_job_assets (
+  job_id    INT UNSIGNED NOT NULL,
+  asset_id  INT UNSIGNED NOT NULL,
+  PRIMARY KEY (job_id, asset_id),
+  CONSTRAINT fk_mja_job   FOREIGN KEY (job_id)   REFERENCES maintenance_jobs (id) ON DELETE CASCADE,
+  CONSTRAINT fk_mja_asset FOREIGN KEY (asset_id) REFERENCES assets (id)           ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS maintenance_messages (
+  id          INT UNSIGNED NOT NULL AUTO_INCREMENT,
+  job_id      INT UNSIGNED NOT NULL,
+  user_id     INT UNSIGNED NULL,
+  body        TEXT         NOT NULL,
+  created_at  DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  PRIMARY KEY (id),
+  CONSTRAINT fk_mm_job FOREIGN KEY (job_id) REFERENCES maintenance_jobs (id) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- ===== People module =======================================================
+
+CREATE TABLE IF NOT EXISTS positions (
+  id          INT UNSIGNED NOT NULL AUTO_INCREMENT,
+  name        VARCHAR(120) NOT NULL,
+  description VARCHAR(255) NULL,
+  color       VARCHAR(7)   NOT NULL DEFAULT '#d6336c',
+  sort_order  INT          NOT NULL DEFAULT 0,
+  PRIMARY KEY (id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS user_positions (
+  user_id      INT UNSIGNED NOT NULL,
+  position_id  INT UNSIGNED NOT NULL,
+  PRIMARY KEY (user_id, position_id),
+  CONSTRAINT fk_up_user FOREIGN KEY (user_id)     REFERENCES users (id)     ON DELETE CASCADE,
+  CONSTRAINT fk_up_pos  FOREIGN KEY (position_id) REFERENCES positions (id) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS training_modules (
+  id           INT UNSIGNED NOT NULL AUTO_INCREMENT,
+  name         VARCHAR(190) NOT NULL,
+  description  TEXT         NULL,
+  color        VARCHAR(7)   NOT NULL DEFAULT '#d6336c',
+  icon         VARCHAR(60)  NOT NULL DEFAULT 'school',
+  is_visible   TINYINT(1)   NOT NULL DEFAULT 1,
+  sort_order   INT          NOT NULL DEFAULT 0,
+  created_at   DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  PRIMARY KEY (id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS training_steps (
+  id          INT UNSIGNED NOT NULL AUTO_INCREMENT,
+  module_id   INT UNSIGNED NOT NULL,
+  title       VARCHAR(190) NOT NULL,
+  body        MEDIUMTEXT   NULL,
+  sort_order  INT          NOT NULL DEFAULT 0,
+  PRIMARY KEY (id),
+  CONSTRAINT fk_ts_module FOREIGN KEY (module_id) REFERENCES training_modules (id) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS training_progress (
+  user_id       INT UNSIGNED NOT NULL,
+  step_id       INT UNSIGNED NOT NULL,
+  completed_at  DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  PRIMARY KEY (user_id, step_id),
+  CONSTRAINT fk_tp_user FOREIGN KEY (user_id) REFERENCES users (id)          ON DELETE CASCADE,
+  CONSTRAINT fk_tp_step FOREIGN KEY (step_id) REFERENCES training_steps (id) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS training_certifications (
+  id            INT UNSIGNED NOT NULL AUTO_INCREMENT,
+  module_id     INT UNSIGNED NOT NULL,
+  user_id       INT UNSIGNED NOT NULL,
+  certified_by  INT UNSIGNED NULL,
+  notes         VARCHAR(255) NULL,
+  created_at    DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  PRIMARY KEY (id),
+  UNIQUE KEY uq_cert (module_id, user_id),
+  CONSTRAINT fk_tc_module FOREIGN KEY (module_id) REFERENCES training_modules (id) ON DELETE CASCADE,
+  CONSTRAINT fk_tc_user   FOREIGN KEY (user_id)   REFERENCES users (id)            ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS cms_pages (
+  id                 INT UNSIGNED NOT NULL AUTO_INCREMENT,
+  title              VARCHAR(190) NOT NULL,
+  icon               VARCHAR(60)  NOT NULL DEFAULT 'file-text',
+  body               MEDIUMTEXT   NULL,
+  is_visible         TINYINT(1)   NOT NULL DEFAULT 1,
+  show_on_dashboard  TINYINT(1)   NOT NULL DEFAULT 0,
+  sort_order         INT          NOT NULL DEFAULT 0,
+  views              INT UNSIGNED NOT NULL DEFAULT 0,
+  created_by         INT UNSIGNED NULL,
+  created_at         DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  updated_at         DATETIME     NULL ON UPDATE CURRENT_TIMESTAMP,
+  PRIMARY KEY (id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+SET FOREIGN_KEY_CHECKS = 1;

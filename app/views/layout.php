@@ -1,0 +1,217 @@
+<?php
+/** @var string $content */
+defined('APP_ROOT') || exit;
+
+$PAGE = $GLOBALS['APP_PAGE'];
+$route = $GLOBALS['APP_ROUTE'] ?? [];
+$user = auth_user();
+$currentModule = $route['module'] ?? null;
+$mod = $currentModule ? module($currentModule) : null;
+$color = $mod ? $mod['color'] : hex_color((string) setting('appearance.primary', '#066fd1'));
+$title = $PAGE['title'] ?? ($mod['label'] ?? 'Dashboard');
+$business = (string) setting('business.name', 'RMS');
+$theme = in_array($user['theme'] ?? 'auto', ['light', 'dark', 'auto'], true) ? ($user['theme'] ?? 'auto') : 'auto';
+$libs = array_unique(array_merge(['tom-select', 'vanilla-calendar-pro', 'sortablejs', 'coloris'], $PAGE['libs'] ?? []));
+$activeMenu = $PAGE['menu'] ?? ($route['page'] ?? '');
+$nonce = csp_nonce();
+$fonts = (string) setting('appearance.font', 'sans-serif');
+$navStyle = (string) setting('appearance.navbar', 'light');
+?><!doctype html>
+<html lang="en" data-bs-theme="<?= e($theme === 'dark' ? 'dark' : 'light') ?>" data-theme-pref="<?= e($theme) ?>" data-bs-theme-font="<?= e($fonts) ?>" style="--tblr-primary: <?= e($color) ?>; --tblr-primary-rgb: <?= e(hex_rgb($color)) ?>; --module-color: <?= e($color) ?>;">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+    <meta name="csrf-token" content="<?= e(csrf_token()) ?>">
+    <meta name="base-url" content="<?= e(base_path()) ?>">
+    <title><?= e($title) ?> · <?= e($business) ?></title>
+    <script nonce="<?= e($nonce) ?>">
+        (function () {
+            var pref = document.documentElement.getAttribute('data-theme-pref');
+            if (pref === 'auto' && window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches) {
+                document.documentElement.setAttribute('data-bs-theme', 'dark');
+            }
+        })();
+    </script>
+    <link rel="stylesheet" href="<?= e(tabler_url('css/tabler.min.css')) ?>">
+    <link rel="stylesheet" href="<?= e(tabler_url('css/tabler-themes.min.css')) ?>">
+    <link rel="stylesheet" href="<?= e(tabler_url('css/tabler-vendors.min.css')) ?>">
+    <link rel="stylesheet" href="<?= e(tabler_icons_url()) ?>">
+    <link rel="stylesheet" href="<?= e(tabler_url('libs/@melloware/coloris/dist/coloris.min.css')) ?>">
+    <?php if (in_array('dropzone', $libs, true)): ?>
+        <link rel="stylesheet" href="<?= e(tabler_url('libs/dropzone/dist/dropzone.css')) ?>">
+    <?php endif; ?>
+    <link rel="stylesheet" href="<?= e(asset('css/app.css')) ?>">
+</head>
+<body class="<?= $currentModule ? 'module-' . e($currentModule) : 'module-home' ?>">
+
+<!-- Page loader: shown until everything has loaded, and again while navigating -->
+<div class="app-loader" id="app-loader" role="status" aria-live="polite">
+    <div class="app-loader-bar progress progress-sm"><div class="progress-bar progress-bar-indeterminate"></div></div>
+    <div class="app-loader-center text-center">
+        <div class="spinner-border text-primary" role="status"></div>
+        <div class="text-secondary mt-2 small">Loading…</div>
+    </div>
+</div>
+
+<div class="page">
+    <!-- Top bar: brand + the colour-coded core modules -->
+    <header class="navbar navbar-expand-md d-print-none app-topbar" <?= $navStyle === 'dark' ? 'data-bs-theme="dark"' : '' ?>>
+        <div class="container-xl">
+            <button class="navbar-toggler" type="button" data-bs-toggle="collapse" data-bs-target="#navbar-modules" aria-controls="navbar-modules" aria-expanded="false" aria-label="Toggle navigation">
+                <span class="navbar-toggler-icon"></span>
+            </button>
+            <div class="navbar-brand navbar-brand-autodark d-none-navbar-horizontal pe-0 pe-md-3">
+                <a href="<?= e(url()) ?>" class="d-flex align-items-center text-reset text-decoration-none">
+                    <span class="avatar avatar-sm me-2 app-brand-mark"><?= icon((string) setting('appearance.logo_icon', 'box-seam')) ?></span>
+                    <span class="fw-bold"><?= e($business) ?></span>
+                </a>
+            </div>
+            <div class="navbar-nav flex-row order-md-last align-items-center">
+                <form action="<?= e(url('search')) ?>" method="get" class="d-none d-lg-block me-3" role="search">
+                    <div class="input-icon">
+                        <span class="input-icon-addon"><?= icon('search') ?></span>
+                        <input type="search" name="q" class="form-control form-control-sm" placeholder="Search or scan barcode…" aria-label="Search" value="<?= e(query('q', '')) ?>">
+                    </div>
+                </form>
+                <div class="nav-item d-none d-md-flex me-2">
+                    <a href="#" class="nav-link px-0" data-theme-toggle title="Toggle dark mode"><?= icon('moon', 'icon') ?></a>
+                </div>
+                <div class="nav-item dropdown">
+                    <a href="#" class="nav-link d-flex lh-1 text-reset p-0" data-bs-toggle="dropdown" aria-label="Open user menu">
+                        <?= avatar($user) ?>
+                        <div class="d-none d-xl-block ps-2">
+                            <div><?= e(full_name($user)) ?></div>
+                            <div class="mt-1 small text-secondary"><?= e($user['role_name'] ?? 'No role') ?></div>
+                        </div>
+                    </a>
+                    <div class="dropdown-menu dropdown-menu-end dropdown-menu-arrow">
+                        <a href="<?= e(url('account')) ?>" class="dropdown-item"><?= icon('user-circle', 'dropdown-item-icon') ?> My account</a>
+                        <a href="<?= e(url('people/directory/' . (int) $user['id'])) ?>" class="dropdown-item"><?= icon('id', 'dropdown-item-icon') ?> My profile</a>
+                        <div class="dropdown-divider"></div>
+                        <form method="post" action="<?= e(url('logout')) ?>" class="m-0">
+                            <?= csrf_field() ?>
+                            <button type="submit" class="dropdown-item"><?= icon('logout', 'dropdown-item-icon') ?> Sign out</button>
+                        </form>
+                    </div>
+                </div>
+            </div>
+            <div class="collapse navbar-collapse" id="navbar-modules">
+                <ul class="navbar-nav app-modules">
+                    <li class="nav-item <?= $currentModule === null && ($route['parts'][0] ?? 'home') === 'home' ? 'active' : '' ?>">
+                        <a class="nav-link" href="<?= e(url()) ?>">
+                            <span class="nav-link-icon"><?= icon('home', 'icon') ?></span>
+                            <span class="nav-link-title">Home</span>
+                        </a>
+                    </li>
+                    <?php foreach (visible_modules() as $m): ?>
+                        <li class="nav-item <?= $currentModule === $m['key'] ? 'active' : '' ?>" style="--mc: <?= e($m['color']) ?>">
+                            <a class="nav-link app-module-link" href="<?= e(url($m['key'])) ?>">
+                                <span class="nav-link-icon app-module-icon"><?= icon($m['icon'], 'icon') ?></span>
+                                <span class="nav-link-title"><?= e($m['label']) ?></span>
+                            </a>
+                        </li>
+                    <?php endforeach; ?>
+                </ul>
+            </div>
+        </div>
+    </header>
+
+    <?php if ($mod): $menu = module_menu($mod['key']); ?>
+        <!-- Module sub-menu -->
+        <header class="navbar-expand-md d-print-none app-submenu">
+            <div class="navbar">
+                <div class="container-xl">
+                    <ul class="navbar-nav flex-row flex-wrap">
+                        <?php foreach ($menu as $item):
+                            $isActive = $item['path'] === $activeMenu; ?>
+                            <li class="nav-item <?= $isActive ? 'active' : '' ?>">
+                                <a class="nav-link" href="<?= e(url($mod['key'] . ($item['path'] !== '' ? '/' . $item['path'] : ''))) ?>">
+                                    <span class="nav-link-icon"><?= icon($item['icon'] ?? 'point', 'icon') ?></span>
+                                    <span class="nav-link-title"><?= e($item['label']) ?></span>
+                                </a>
+                            </li>
+                        <?php endforeach; ?>
+                    </ul>
+                </div>
+            </div>
+        </header>
+    <?php endif; ?>
+
+    <div class="page-wrapper">
+        <?php if (($PAGE['header'] ?? true) !== false): ?>
+            <div class="page-header d-print-none">
+                <div class="container-xl">
+                    <div class="row g-2 align-items-center">
+                        <div class="col">
+                            <div class="page-pretitle app-pretitle">
+                                <?php if (!empty($PAGE['back'])): ?>
+                                    <a href="<?= e($PAGE['back']) ?>" class="text-reset me-1"><?= icon('arrow-left') ?></a>
+                                <?php endif; ?>
+                                <?= e($PAGE['pretitle'] ?? ($mod['label'] ?? $business)) ?>
+                            </div>
+                            <h2 class="page-title"><?= $PAGE['title_html'] ?? e($title) ?></h2>
+                            <?php if (!empty($PAGE['subtitle'])): ?>
+                                <div class="text-secondary mt-1"><?= e($PAGE['subtitle']) ?></div>
+                            <?php endif; ?>
+                        </div>
+                        <?php if (!empty($PAGE['actions'])): ?>
+                            <div class="col-auto ms-auto d-print-none">
+                                <div class="btn-list"><?= $PAGE['actions'] ?></div>
+                            </div>
+                        <?php endif; ?>
+                    </div>
+                </div>
+            </div>
+        <?php endif; ?>
+
+        <div class="page-body">
+            <div class="container-xl">
+                <?php foreach (flashes() as $f): $type = in_array($f['type'], ['success', 'danger', 'warning', 'info'], true) ? $f['type'] : 'info'; ?>
+                    <div class="alert alert-<?= $type ?> alert-dismissible" role="alert">
+                        <div class="alert-icon"><?= icon(['success' => 'circle-check', 'danger' => 'alert-circle', 'warning' => 'alert-triangle', 'info' => 'info-circle'][$type], 'icon alert-icon') ?></div>
+                        <div><?= e($f['message']) ?></div>
+                        <a class="btn-close" data-bs-dismiss="alert" aria-label="close"></a>
+                    </div>
+                <?php endforeach; ?>
+                <?= $content ?>
+            </div>
+        </div>
+
+        <footer class="footer footer-transparent d-print-none">
+            <div class="container-xl">
+                <div class="row text-center align-items-center flex-row-reverse">
+                    <div class="col-lg-auto ms-lg-auto small text-secondary">
+                        Built with <a href="https://tabler.io" target="_blank" rel="noopener" class="link-secondary">Tabler</a> · v<?= e(APP_VERSION) ?>
+                    </div>
+                    <div class="col-12 col-lg-auto mt-3 mt-lg-0 small text-secondary">
+                        &copy; <?= date('Y') ?> <?= e($business) ?>
+                    </div>
+                </div>
+            </div>
+        </footer>
+    </div>
+</div>
+
+<script src="<?= e(tabler_url('js/tabler.min.js')) ?>" nonce="<?= e($nonce) ?>"></script>
+<script src="<?= e(tabler_url('libs/tom-select/dist/js/tom-select.base.min.js')) ?>" nonce="<?= e($nonce) ?>"></script>
+<script src="<?= e(tabler_url('libs/vanilla-calendar-pro/index.js')) ?>" nonce="<?= e($nonce) ?>"></script>
+<script src="<?= e(tabler_url('libs/sortablejs/Sortable.min.js')) ?>" nonce="<?= e($nonce) ?>"></script>
+<script src="<?= e(tabler_url('libs/@melloware/coloris/dist/umd/coloris.min.js')) ?>" nonce="<?= e($nonce) ?>"></script>
+<?php if (in_array('apexcharts', $libs, true)): ?>
+    <script src="<?= e(tabler_url('libs/apexcharts/dist/apexcharts.min.js')) ?>" nonce="<?= e($nonce) ?>"></script>
+<?php endif; ?>
+<?php if (in_array('fullcalendar', $libs, true)): ?>
+    <script src="<?= e(tabler_url('libs/fullcalendar/index.global.min.js')) ?>" nonce="<?= e($nonce) ?>"></script>
+<?php endif; ?>
+<?php if (in_array('hugerte', $libs, true)): ?>
+    <script src="<?= e(tabler_url('libs/hugerte/hugerte.min.js')) ?>" nonce="<?= e($nonce) ?>"></script>
+<?php endif; ?>
+<?php if (in_array('dropzone', $libs, true)): ?>
+    <script src="<?= e(tabler_url('libs/dropzone/dist/dropzone-min.js')) ?>" nonce="<?= e($nonce) ?>"></script>
+<?php endif; ?>
+<script src="<?= e(asset('js/app.js')) ?>" nonce="<?= e($nonce) ?>"></script>
+<?php foreach ($PAGE['scripts'] ?? [] as $script): ?>
+    <script nonce="<?= e($nonce) ?>"><?= $script ?></script>
+<?php endforeach; ?>
+</body>
+</html>

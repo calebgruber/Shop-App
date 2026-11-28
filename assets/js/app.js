@@ -1,0 +1,393 @@
+/*
+ * RMS front-end glue. Everything here progressively enhances standard
+ * Tabler markup produced by the PHP view helpers (app/lib/View.php):
+ *
+ *   page loader          #app-loader (shown on navigation / form submit)
+ *   advanced selects     every select.form-select   -> Tom Select
+ *   date pickers         [data-bs-toggle=datepicker] (Tabler native)
+ *   colour pickers       [data-coloris]              -> Coloris
+ *   drag & drop order    [data-sortable][data-sort-url] -> SortableJS
+ *   rich text            textarea[data-editor]      -> HugeRTE
+ *   charts               [data-chart]  (JSON ApexCharts options)
+ *   calendars            [data-calendar][data-events-url] -> FullCalendar
+ *   confirmations        form[data-confirm] / a[data-confirm] -> Tabler modal
+ *
+ * No inline event handlers are used so the strict CSP stays intact.
+ */
+(function () {
+    'use strict';
+
+    var doc = document;
+    var html = doc.documentElement;
+    var meta = function (name) {
+        var m = doc.querySelector('meta[name="' + name + '"]');
+        return m ? m.getAttribute('content') : '';
+    };
+    var CSRF = meta('csrf-token');
+    var BASE = meta('base-url') || '';
+    var PALETTE = ['#066fd1', '#4299e1', '#4263eb', '#ae3ec9', '#d6336c', '#d63939', '#f76707',
+        '#f59f00', '#74b816', '#2fb344', '#0ca678', '#17a2b8', '#868e96', '#182433'];
+
+    var App = window.App = {
+        url: function (path) { return BASE + '/' + String(path || '').replace(/^\//, ''); },
+        csrf: CSRF,
+        isDark: function () { return html.getAttribute('data-bs-theme') === 'dark'; },
+        esc: function (s) {
+            return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) {
+                return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c];
+            });
+        }
+    };
+
+    /* ------------------------------------------------------------------
+     * Page loader
+     * ---------------------------------------------------------------- */
+    var loader = doc.getElementById('app-loader');
+    App.loader = {
+        show: function () { if (loader) { loader.classList.remove('is-hidden'); } },
+        hide: function () { if (loader) { loader.classList.add('is-hidden'); } }
+    };
+    window.addEventListener('load', App.loader.hide);
+    window.addEventListener('pageshow', function (e) { if (e.persisted) { App.loader.hide(); } });
+    setTimeout(App.loader.hide, 6000); // never block the UI if a CDN asset stalls
+
+    doc.addEventListener('click', function (e) {
+        var a = e.target.closest('a[href]');
+        if (!a || e.defaultPrevented || e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) { return; }
+        var href = a.getAttribute('href');
+        if (!href || href.charAt(0) === '#' || a.target === '_blank' || a.hasAttribute('download') ||
+            a.hasAttribute('data-no-loader') || a.hasAttribute('data-bs-toggle') || /^(mailto|tel|javascript):/i.test(href)) { return; }
+        if (a.origin && a.origin !== window.location.origin) { return; }
+        App.loader.show();
+    });
+
+    /* ------------------------------------------------------------------
+     * Toasts (Tabler toast component)
+     * ---------------------------------------------------------------- */
+    App.toast = function (message, type) {
+        var wrap = doc.getElementById('app-toasts');
+        if (!wrap) {
+            wrap = doc.createElement('div');
+            wrap.id = 'app-toasts';
+            wrap.className = 'toast-container position-fixed bottom-0 end-0 p-3';
+            doc.body.appendChild(wrap);
+        }
+        var t = doc.createElement('div');
+        t.className = 'toast align-items-center border-0 show text-bg-' + (type || 'success');
+        t.setAttribute('role', 'status');
+        t.innerHTML = '<div class="d-flex"><div class="toast-body">' + App.esc(message) +
+            '</div><button type="button" class="btn-close btn-close-white me-2 m-auto" data-bs-dismiss="toast" aria-label="Close"></button></div>';
+        wrap.appendChild(t);
+        setTimeout(function () { t.remove(); }, 3500);
+    };
+
+    /* ------------------------------------------------------------------
+     * Confirm dialogs (Tabler modal-status) for [data-confirm]
+     * ---------------------------------------------------------------- */
+    var confirmModal = null;
+    App.confirm = function (message, onYes) {
+        if (!window.tabler || !window.tabler.Modal) {
+            if (window.confirm(message)) { onYes(); }
+            return;
+        }
+        if (!confirmModal) {
+            var el = doc.createElement('div');
+            el.className = 'modal modal-blur fade';
+            el.tabIndex = -1;
+            el.innerHTML = '<div class="modal-dialog modal-sm modal-dialog-centered"><div class="modal-content">' +
+                '<button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>' +
+                '<div class="modal-status bg-danger"></div>' +
+                '<div class="modal-body text-center py-4"><i class="ti ti-alert-triangle icon mb-2 text-danger icon-lg"></i>' +
+                '<h3>Are you sure?</h3><div class="text-secondary" data-confirm-message></div></div>' +
+                '<div class="modal-footer"><div class="w-100"><div class="row">' +
+                '<div class="col"><button type="button" class="btn w-100" data-bs-dismiss="modal">Cancel</button></div>' +
+                '<div class="col"><button type="button" class="btn btn-danger w-100" data-confirm-yes>Yes, continue</button></div>' +
+                '</div></div></div></div></div>';
+            doc.body.appendChild(el);
+            confirmModal = { el: el, modal: new window.tabler.Modal(el), cb: null };
+            el.querySelector('[data-confirm-yes]').addEventListener('click', function () {
+                var cb = confirmModal.cb;
+                confirmModal.cb = null;
+                confirmModal.modal.hide();
+                if (cb) { cb(); }
+            });
+        }
+        confirmModal.el.querySelector('[data-confirm-message]').textContent = message;
+        confirmModal.cb = onYes;
+        confirmModal.modal.show();
+    };
+
+    doc.addEventListener('submit', function (e) {
+        var form = e.target;
+        if (form.hasAttribute('data-confirm') && !form.dataset.confirmed) {
+            e.preventDefault();
+            App.confirm(form.getAttribute('data-confirm'), function () {
+                form.dataset.confirmed = '1';
+                App.loader.show();
+                form.submit();
+            });
+            return;
+        }
+        if (!e.defaultPrevented && !form.hasAttribute('data-no-loader') && form.target !== '_blank') {
+            App.loader.show();
+            var btn = form.querySelector('[type="submit"]');
+            if (btn) { setTimeout(function () { btn.disabled = true; }, 0); }
+        }
+    });
+
+    doc.addEventListener('click', function (e) {
+        var a = e.target.closest('a[data-confirm]');
+        if (!a) { return; }
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        App.confirm(a.getAttribute('data-confirm'), function () { App.loader.show(); window.location.href = a.href; });
+    }, true);
+
+    /* ------------------------------------------------------------------
+     * Advanced selects (Tom Select) – every .form-select
+     * ---------------------------------------------------------------- */
+    function renderOption(data, escape) {
+        var dot = data.color ? '<span class="badge me-2" style="background:' + escape(data.color) + ';width:.6rem;height:.6rem;padding:0"></span>' : '';
+        var ico = data.icon ? '<i class="ti ti-' + escape(data.icon) + ' me-2"></i>' : '';
+        var sub = data.sub ? '<div class="text-secondary small">' + escape(data.sub) + '</div>' : '';
+        return '<div><div class="d-flex align-items-center">' + dot + ico + '<span>' + escape(data.text) + '</span></div>' + sub + '</div>';
+    }
+    function renderItem(data, escape) {
+        var dot = data.color ? '<span class="badge me-2" style="background:' + escape(data.color) + ';width:.6rem;height:.6rem;padding:0"></span>' : '';
+        var ico = data.icon ? '<i class="ti ti-' + escape(data.icon) + ' me-2"></i>' : '';
+        return '<div class="d-flex align-items-center">' + dot + ico + escape(data.text) + '</div>';
+    }
+
+    App.initSelects = function (root) {
+        if (!window.TomSelect) { return; }
+        (root || doc).querySelectorAll('select.form-select:not([data-no-ts]):not(.tomselected)').forEach(function (el) {
+            var opts = {
+                copyClassesToDropdown: false,
+                dropdownParent: 'body',
+                controlInput: '<input>',
+                maxOptions: 500,
+                allowEmptyOption: !el.multiple,
+                placeholder: el.getAttribute('data-placeholder') || undefined,
+                plugins: el.multiple ? ['remove_button'] : [],
+                render: {
+                    option: renderOption,
+                    item: renderItem,
+                    no_results: function () { return '<div class="no-results text-secondary p-2">No matches</div>'; }
+                },
+                onInitialize: function () {
+                    var self = this;
+                    Array.prototype.forEach.call(el.options, function (o) {
+                        if (self.options[o.value]) {
+                            self.options[o.value].color = o.getAttribute('data-color') || '';
+                            self.options[o.value].icon = o.getAttribute('data-icon') || '';
+                            self.options[o.value].sub = o.getAttribute('data-sub') || '';
+                        }
+                    });
+                    self.refreshOptions(false);
+                    self.refreshItems();
+                    if (!el.multiple) { self.close(); }
+                }
+            };
+            if (el.closest('.modal')) { opts.dropdownParent = null; }
+            if (el.hasAttribute('data-create')) { opts.create = true; opts.createOnBlur = true; }
+            var remote = el.getAttribute('data-remote');
+            if (remote) {
+                opts.valueField = 'value';
+                opts.labelField = 'text';
+                opts.searchField = ['text', 'sub'];
+                opts.load = function (q, cb) {
+                    fetch(remote + (remote.indexOf('?') > -1 ? '&' : '?') + 'q=' + encodeURIComponent(q), {
+                        headers: { 'Accept': 'application/json' }, credentials: 'same-origin'
+                    }).then(function (r) { return r.json(); }).then(function (j) { cb(j.results || j); }).catch(function () { cb(); });
+                };
+            }
+            var ts = new window.TomSelect(el, opts);
+            if (el.hasAttribute('data-submit-on-change')) {
+                ts.on('change', function () { if (el.form) { App.loader.show(); el.form.requestSubmit ? el.form.requestSubmit() : el.form.submit(); } });
+            }
+        });
+    };
+
+    /* ------------------------------------------------------------------
+     * Colour pickers (Coloris) with the Tabler palette as swatches
+     * ---------------------------------------------------------------- */
+    App.initColors = function () {
+        if (!window.Coloris || !doc.querySelector('[data-coloris]')) { return; }
+        window.Coloris({
+            el: '[data-coloris]',
+            alpha: false,
+            format: 'hex',
+            swatches: PALETTE,
+            themeMode: App.isDark() ? 'dark' : 'light',
+            theme: 'polaroid',
+            clearButton: false
+        });
+        doc.addEventListener('input', function (e) {
+            if (!e.target.matches('[data-coloris]')) { return; }
+            var p = e.target.closest('.input-group');
+            var prev = p && p.querySelector('[data-color-preview]');
+            if (prev && /^#[0-9a-f]{6}$/i.test(e.target.value)) { prev.style.background = e.target.value; }
+        });
+    };
+
+    /* ------------------------------------------------------------------
+     * Drag & drop ordering (SortableJS)
+     *   <tbody data-sortable data-sort-url="/sort" data-sort-table="project_statuses">
+     *     <tr data-id="3"><td><span class="sortable-handle">…
+     * ---------------------------------------------------------------- */
+    App.initSortables = function (root) {
+        if (!window.Sortable) { return; }
+        (root || doc).querySelectorAll('[data-sortable]').forEach(function (list) {
+            if (list._sortable) { return; }
+            var hasHandle = !!list.querySelector('.sortable-handle');
+            list._sortable = window.Sortable.create(list, {
+                animation: 150,
+                handle: hasHandle ? '.sortable-handle' : undefined,
+                draggable: '[data-id]',
+                ghostClass: 'sortable-ghost',
+                chosenClass: 'sortable-chosen',
+                group: list.getAttribute('data-sort-group') || undefined,
+                onEnd: function () {
+                    var url = list.getAttribute('data-sort-url');
+                    if (!url) { return; }
+                    var ids = Array.prototype.map.call(list.querySelectorAll(':scope > [data-id]'), function (n) { return parseInt(n.getAttribute('data-id'), 10); });
+                    var payload = { ids: ids, table: list.getAttribute('data-sort-table') || '', scope: list.getAttribute('data-sort-scope') || '' };
+                    fetch(url, {
+                        method: 'POST',
+                        credentials: 'same-origin',
+                        headers: { 'Content-Type': 'application/json', 'Accept': 'application/json', 'X-CSRF-Token': CSRF },
+                        body: JSON.stringify(payload)
+                    }).then(function (r) {
+                        if (!r.ok) { throw new Error('HTTP ' + r.status); }
+                        App.toast('Order saved', 'success');
+                        list.querySelectorAll(':scope > [data-id] [data-sort-index]').forEach(function (n, i) { n.textContent = i + 1; });
+                    }).catch(function () { App.toast('Could not save the new order', 'danger'); });
+                }
+            });
+        });
+    };
+
+    /* ------------------------------------------------------------------
+     * Rich text editor (HugeRTE – the TinyMCE fork bundled with Tabler)
+     * ---------------------------------------------------------------- */
+    App.initEditors = function () {
+        if (!window.hugerte || !doc.querySelector('textarea[data-editor]')) { return; }
+        window.hugerte.init({
+            selector: 'textarea[data-editor]',
+            height: 420,
+            menubar: false,
+            statusbar: false,
+            promotion: false,
+            license_key: 'gpl',
+            plugins: 'advlist autolink lists link image charmap preview anchor searchreplace visualblocks code fullscreen table wordcount',
+            toolbar: 'undo redo | blocks | bold italic underline forecolor | alignleft aligncenter alignright | bullist numlist outdent indent | link table | removeformat code',
+            skin: App.isDark() ? 'oxide-dark' : 'oxide',
+            content_css: App.isDark() ? 'dark' : 'default',
+            setup: function (ed) { ed.on('change', function () { ed.save(); }); }
+        });
+    };
+
+    /* ------------------------------------------------------------------
+     * Charts: <div data-chart='{"chart":{"type":"bar"},...}'></div>
+     * ---------------------------------------------------------------- */
+    App.initCharts = function () {
+        if (!window.ApexCharts) { return; }
+        doc.querySelectorAll('[data-chart]').forEach(function (el) {
+            var opts;
+            try { opts = JSON.parse(el.getAttribute('data-chart')); } catch (err) { return; }
+            var primary = getComputedStyle(html).getPropertyValue('--tblr-primary').trim() || '#066fd1';
+            opts.chart = Object.assign({ height: 300, fontFamily: 'inherit', parentHeightOffset: 0, toolbar: { show: false }, animations: { enabled: true } }, opts.chart || {});
+            opts.colors = opts.colors || [primary].concat(PALETTE);
+            opts.grid = opts.grid || { strokeDashArray: 4, padding: { top: -10 } };
+            opts.dataLabels = opts.dataLabels || { enabled: false };
+            opts.theme = { mode: App.isDark() ? 'dark' : 'light' };
+            opts.tooltip = Object.assign({ theme: App.isDark() ? 'dark' : 'light' }, opts.tooltip || {});
+            new window.ApexCharts(el, opts).render();
+        });
+    };
+
+    /* ------------------------------------------------------------------
+     * Calendars: <div data-calendar data-events-url="/projects/calendar?feed=1">
+     * ---------------------------------------------------------------- */
+    App.initCalendars = function () {
+        if (!window.FullCalendar) { return; }
+        doc.querySelectorAll('[data-calendar]').forEach(function (el) {
+            var cal = new window.FullCalendar.Calendar(el, {
+                initialView: el.getAttribute('data-view') || 'dayGridMonth',
+                headerToolbar: { left: 'prev,next today', center: 'title', right: 'dayGridMonth,timeGridWeek,listMonth' },
+                firstDay: 1,
+                height: 'auto',
+                nowIndicator: true,
+                dayMaxEvents: 4,
+                events: el.getAttribute('data-events-url'),
+                eventClick: function (info) {
+                    if (info.event.url) { info.jsEvent.preventDefault(); App.loader.show(); window.location.href = info.event.url; }
+                },
+                loading: function (isLoading) { el.classList.toggle('opacity-50', isLoading); }
+            });
+            cal.render();
+        });
+    };
+
+    /* ------------------------------------------------------------------
+     * Small helpers: range outputs, icon previews, theme toggle,
+     * client-side list filter, tabs remembering, auto-dismiss alerts
+     * ---------------------------------------------------------------- */
+    doc.addEventListener('input', function (e) {
+        var t = e.target;
+        if (t.matches('[data-range-output]')) {
+            var out = doc.querySelector(t.getAttribute('data-range-output'));
+            if (out) { out.textContent = t.value; }
+        }
+        if (t.matches('[data-icon-input]')) {
+            var prev = t.closest('.input-group').querySelector('[data-icon-preview] i');
+            var name = t.value.replace(/^ti-/, '').replace(/[^a-z0-9-]/g, '');
+            if (prev) { prev.className = 'ti ti-' + (name || 'point'); }
+        }
+        if (t.matches('[data-filter]')) {
+            var q = t.value.toLowerCase();
+            doc.querySelectorAll(t.getAttribute('data-filter')).forEach(function (row) {
+                row.classList.toggle('d-none', q !== '' && row.textContent.toLowerCase().indexOf(q) === -1);
+            });
+        }
+    });
+
+    doc.addEventListener('click', function (e) {
+        var tg = e.target.closest('[data-theme-toggle]');
+        if (!tg) { return; }
+        e.preventDefault();
+        var next = App.isDark() ? 'light' : 'dark';
+        html.setAttribute('data-bs-theme', next);
+        var fd = new FormData();
+        fd.append('_csrf', CSRF);
+        fd.append('action', 'theme');
+        fd.append('theme', next);
+        fetch(App.url('account'), { method: 'POST', body: fd, credentials: 'same-origin', headers: { 'Accept': 'application/json' } });
+    });
+
+    doc.addEventListener('click', function (e) {
+        var el = e.target.closest('[data-print]');
+        if (el) { e.preventDefault(); window.print(); }
+    });
+
+    /* ------------------------------------------------------------------
+     * Boot
+     * ---------------------------------------------------------------- */
+    function boot() {
+        App.initSelects();
+        App.initColors();
+        App.initSortables();
+        App.initEditors();
+        App.initCharts();
+        App.initCalendars();
+        // re-init selects inside modals once they open (correct width)
+        doc.querySelectorAll('.modal').forEach(function (m) {
+            m.addEventListener('shown.bs.modal', function () { App.initSelects(m); });
+        });
+        var firstInvalid = doc.querySelector('.is-invalid');
+        if (firstInvalid && firstInvalid.closest('.modal') && window.tabler && window.tabler.Modal) {
+            window.tabler.Modal.getOrCreateInstance(firstInvalid.closest('.modal')).show();
+        }
+    }
+    if (doc.readyState === 'loading') { doc.addEventListener('DOMContentLoaded', boot); } else { boot(); }
+})();
