@@ -86,6 +86,25 @@ $import = function (int $pid,array $query,?array $asUser=null) use ($user): arra
     }
     return json_decode($output,true,32,JSON_THROW_ON_ERROR);
 };
+$showRequest = function (int $pid,array $get,array $post=[],?array $asUser=null) use ($user): string {
+    $asUser ??= $user;
+    $code = 'require '.var_export(APP_ROOT.'/app/bootstrap.php',true).';'
+        .'$u=DB::one("SELECT id,password_hash FROM users WHERE id=?",['.(int)$asUser['id'].']);'
+        .'$_SESSION=["user_id"=>$u["id"],"pw_fingerprint"=>password_fingerprint($u["password_hash"]),"_csrf"=>"regression-token"];'
+        .'$_GET='.var_export($get,true).';$_POST='.var_export($post,true).';'
+        .'$_SERVER["REQUEST_METHOD"]='.var_export($post ? 'POST' : 'GET',true).';'
+        .'$GLOBALS["APP_ROUTE"]=["ids"=>['.$pid.']];require '.var_export(__DIR__.'/view.php',true).';';
+    $process = proc_open([PHP_BINARY,'-r',$code],[0=>['pipe','r'],1=>['pipe','w'],2=>['pipe','w']],$pipes,APP_ROOT);
+    if (!is_resource($process)) {
+        throw new RuntimeException('Could not start show regression worker.');
+    }
+    fclose($pipes[0]); $output=stream_get_contents($pipes[1]); $error=stream_get_contents($pipes[2]);
+    fclose($pipes[1]); fclose($pipes[2]);
+    if (proc_close($process)!==0) {
+        throw new RuntimeException('Show worker failed: '.$error);
+    }
+    return $output;
+};
 try {
     $draftPid = DB::insert('projects',['name'=>'Manual order regression '.bin2hex(random_bytes(4))]);
     $projects[] = $draftPid;
@@ -151,6 +170,35 @@ try {
     $assert(DB::value('SELECT snapshot_json FROM project_order_revisions WHERE id=?',[$initial['revision_id']])===$initialJson,'copy and save leave source history unchanged');
     DB::update('roles',['permissions'=>json_encode(['projects.view'])],['id'=>$role]);
     $assert(!empty($import($target,['order_api'=>'import','source_id'=>$draftPid],$limited)['denied']),'import requires order edit permission');
+    $legacy = DB::insert('projects',['name'=>'Legacy allocations '.bin2hex(random_bytes(4))]);
+    $projects[] = $legacy;
+    $legacyAsset = DB::insert('assets',['asset_type_id'=>$draftType,'tag'=>'LEGACY-'.bin2hex(random_bytes(8)),'quantity'=>2]);
+    $scannedAsset = DB::insert('assets',['asset_type_id'=>$draftType,'tag'=>'SCANNED-'.bin2hex(random_bytes(8)),'quantity'=>2]);
+    $receiptAsset = DB::insert('assets',['asset_type_id'=>$draftType,'tag'=>'RECEIPT-'.bin2hex(random_bytes(8)),'quantity'=>1]);
+    $assets[]=$legacyAsset; $assets[]=$scannedAsset; $assets[]=$receiptAsset;
+    $legacyLine = DB::insert('project_assets',['project_id'=>$legacy,'asset_id'=>$legacyAsset,'quantity'=>1,'comment'=>'Legacy pick comment','custom_price'=>23]);
+    $scannedLine = DB::insert('project_assets',['project_id'=>$legacy,'asset_id'=>$scannedAsset,'quantity'=>1,'prepared_quantity'=>1,'comment'=>'Scanned pick comment']);
+    $receiptLine = DB::insert('project_assets',['project_id'=>$legacy,'asset_id'=>$receiptAsset,'quantity'=>1,'comment'=>'Receipt pick comment']);
+    DB::insert('project_asset_operations',['project_id'=>$legacy,'asset_id'=>$receiptAsset,'operation'=>'prep','quantity'=>1,'request_key'=>bin2hex(random_bytes(16)),'receipt_json'=>'{}']);
+    $assert(isset($import($target,['order_api'=>'import','source_id'=>$legacy])['error']),'version-zero legacy allocations cannot silently import as empty draft');
+    $assert((int)DB::value('SELECT required_quantity FROM project_order_lines WHERE project_id=? AND asset_type_id=?',[$target,$draftType])===2,'rejected legacy import leaves target unchanged');
+    $assert(isset($save($legacy,'order_create',0,$draftLines)['revision_id']),'legacy show can create its initial order');
+    $html = $showRequest($legacy,['tab'=>'order']);
+    $assert(str_contains($html,'Legacy pick comment') && str_contains($html,'Legacy unprepared allocations'),'legacy controls remain visible after initial order');
+    $assert(!str_contains($html,'Scanned pick comment') && !str_contains($html,'Receipt pick comment'),'prepared or receipted allocations not exposed in legacy editing controls');
+    $print = $showRequest($legacy,['pick_list'=>'1'],[],$limited);
+    $assert(str_contains($print,'Legacy pick comment') && str_contains($print,'Scanned pick comment') && str_contains($print,'Receipt pick comment'),'physical pick list includes all allocation comments without reports permission');
+    $showRequest($legacy,[],['action'=>'asset_update','line_id'=>$scannedLine,'comment'=>'tampered','custom_price'=>'1','discount_pct'=>'0']);
+    $showRequest($legacy,[],['action'=>'asset_remove','line_id'=>$scannedLine]);
+    $assert(DB::value('SELECT comment FROM project_assets WHERE id=?',[$scannedLine])==='Scanned pick comment','prepared allocation cannot be edited or removed through legacy actions');
+    $showRequest($legacy,[],['action'=>'asset_update','line_id'=>$receiptLine,'comment'=>'tampered','custom_price'=>'1','discount_pct'=>'0']);
+    $showRequest($legacy,[],['action'=>'asset_remove','line_id'=>$receiptLine]);
+    $assert(DB::value('SELECT comment FROM project_assets WHERE id=?',[$receiptLine])==='Receipt pick comment','receipted allocation cannot be edited or removed even with zero counters');
+    DB::update('roles',['permissions'=>json_encode(['projects.view','projects.assets'])],['id'=>$role]);
+    $showRequest($legacy,[],['action'=>'asset_update','line_id'=>$legacyLine,'comment'=>'Edited legacy comment','custom_price'=>'1','discount_pct'=>'0'],$limited);
+    $assert((float)DB::value('SELECT custom_price FROM project_assets WHERE id=?',[$legacyLine])===23.0,'legacy edit without finance permission preserves price');
+    $showRequest($legacy,[],['action'=>'asset_remove','line_id'=>$legacyLine],$limited);
+    $assert(!DB::value('SELECT 1 FROM project_assets WHERE id=?',[$legacyLine]),'authorized unprepared legacy allocation can be removed');
     $noAssetType = DB::insert('project_types',['name'=>'No-assets regression '.bin2hex(random_bytes(4)),'uses_assets'=>0]);
     $projectTypes[] = $noAssetType;
     foreach (['serial'=>1,'bulk'=>5] as $mode => $quantity) {

@@ -72,7 +72,9 @@ own sub-menu, and pages inside a module use tabs.
    the current draft only after confirming replacement; saved revisions and the source remain unchanged. The draft
    still uses version checks and prepared-stock limits, and requires a separate snapshot action. Without finance
    access, prices are hidden and existing target prices are preserved. The former Assets tab is replaced by Product
-   order and Operations; the pick list is under Documents.
+   order and Operations. Existing unprepared legacy allocations remain manageable on Product order; physical
+   allocation pick lists (including tags and comments) are available there and from the show menu. Documents
+   separately provide order-revision paperwork. Legacy-only allocations cannot be copied as an empty draft.
    Shows use a free-text **Production Electrician** instead of a client selector; rename this field in
    **Admin › Settings › Business** to match your company. Existing show client names are migrated into this field.
    The location field has a create button that opens a modal and selects the new location without leaving the form.

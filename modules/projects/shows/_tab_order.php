@@ -18,6 +18,7 @@ $importShows = $canOrder && can('projects.view') ? DB::all(
         <div class="col-md-2"><label class="form-label" for="orderScope">Context</label><select id="orderScope" class="form-select"><option value="all">All products</option><option value="order">On this order</option><option value="available">Available stock</option></select></div>
         <div class="col-md-3"><span id="orderSaveStatus" role="status" aria-live="polite"><?= $orderHeader['created_at'] ? 'Order created · Draft saved' : 'Draft only · Create initial order when ready' ?></span></div>
     </div>
+    <?php if (can('projects.view')): ?><a class="btn btn-sm mt-2" href="<?= e(url('projects/shows/'.$pid,['pick_list'=>1])) ?>">Physical allocation pick list</a><?php endif; ?>
     <div class="d-flex flex-wrap gap-2 mt-3 align-items-center">
         <label for="orderRevision">View saved revision</label>
         <select id="orderRevision" class="form-select w-auto"><option value="">Current editable draft</option><?php foreach ($revisions as $revision): ?><option value="<?= (int)$revision['id'] ?>">Revision <?= (int)$revision['revision_number'] ?> · <?= e($revision['created_at']) ?></option><?php endforeach; ?></select>
@@ -289,3 +290,4 @@ $importShows = $canOrder && can('projects.view') ? DB::all(
     render(draft);
 })();
 </script>
+<?php require __DIR__ . '/_legacy_allocations.php'; ?>

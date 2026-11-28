@@ -12,6 +12,14 @@ if (is_post()) {
     }
     require __DIR__ . '/_actions.php';
 }
+if (query('pick_list') === '1') {
+    require_perm('projects.view');
+    if (!$project['uses_assets']) {
+        abort(404);
+    }
+    require __DIR__ . '/_physical_pick_list.php';
+    return;
+}
 if (in_array(query('order_api'),['revision','latest','version','import_options','import'],true)) {
     require_perm('projects.view');
     if (in_array(query('order_api'), ['import_options', 'import'], true)) {
@@ -39,6 +47,10 @@ if (in_array(query('order_api'),['revision','latest','version','import_options',
             }
         } else {
             $snapshot = projects_order_snapshot($source);
+            if (!$snapshot['lines'] && (int)projects_order_header($sourceId)['version'] === 0
+                && DB::value('SELECT 1 FROM project_assets WHERE project_id=? LIMIT 1', [$sourceId])) {
+                json_response(['error'=>'Legacy allocations cannot be copied; convert to a product order first.'], 422);
+            }
         }
         json_response(projects_order_public_snapshot($snapshot));
     }
@@ -90,8 +102,8 @@ if (can('projects.edit')) {
     $actions .= btn('Edit', url('projects/shows/' . $pid . '/edit'), 'edit', 'btn-primary');
 }
 $menu = [];
-if ($project['uses_assets'] && can('reports.view')) {
-    $menu[] = '<a class="dropdown-item" href="' . e(url('reports/documents', ['project_id' => $pid, 'template' => 'builtin:pull-sheet'])) . '">' . icon('printer', 'dropdown-item-icon') . 'Pick list</a>';
+if ($project['uses_assets'] && can('projects.view')) {
+    $menu[] = '<a class="dropdown-item" href="' . e(url('projects/shows/' . $pid, ['pick_list' => 1])) . '">' . icon('printer', 'dropdown-item-icon') . 'Physical pick list</a>';
 }
 if (can('projects.create')) {
     $menu[] = '<form method="post" action="' . e($here) . '" data-confirm="Duplicate this project and its order draft? Physical allocations and revisions will not be copied.">' . csrf_field()

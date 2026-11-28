@@ -200,7 +200,20 @@ switch ($action) {
         if ($sid && !DB::value('SELECT 1 FROM assignment_statuses WHERE id = ?', [$sid])) {
             abort(400);
         }
-        DB::update('project_assets', ['assignment_status_id' => $sid], ['id' => $line['id']]);
+        $changed = DB::transaction(function () use ($pid,$line,$sid) {
+            DB::one('SELECT id FROM projects WHERE id=? FOR UPDATE',[$pid]);
+            $current = DB::one('SELECT * FROM project_assets WHERE id=? AND project_id=? FOR UPDATE',[$line['id'],$pid]);
+            if (!$current || (int)$current['prepared_quantity'] || (int)$current['picked_quantity'] || (int)$current['dispatched_quantity'] || (int)$current['returned_quantity'] || (int)$current['qc_quantity']
+                || DB::value('SELECT 1 FROM project_asset_operations WHERE project_id=? AND asset_id=? LIMIT 1',[$pid,$line['asset_id']])) {
+                return false;
+            }
+            DB::update('project_assets', ['assignment_status_id' => $sid], ['id' => $line['id']]);
+            return true;
+        });
+        if (!$changed) {
+            flash('warning', 'Scanned allocations cannot be edited here.');
+            $back('order');
+        }
         audit('project.asset_status', 'project', $pid, ['line' => (int) $line['id'], 'status' => $sid ? DB::value('SELECT name FROM assignment_statuses WHERE id = ?', [$sid]) : null]);
         flash('success', 'Assignment status updated.');
         $back('assets');
@@ -208,8 +221,9 @@ switch ($action) {
     case 'asset_update':
         require_perm('projects.assets');
         $line = $owned('project_assets', 'line_id');
-        $custom = dec_in('custom_price', null);
-        $discount = dec_in('discount_pct', 0.0);
+        $showPrices = $project['uses_finance'] && can('projects.finance');
+        $custom = $showPrices ? dec_in('custom_price', null) : $line['custom_price'];
+        $discount = $showPrices ? dec_in('discount_pct', 0.0) : (float)$line['discount_pct'];
         $errors = [];
         if ($custom !== null && $custom < 0) {
             $errors['custom_price'] = 'Price cannot be negative.';
@@ -220,11 +234,25 @@ switch ($action) {
         if ($errors) {
             fail_back($errors);
         }
-        DB::update('project_assets', [
-            'custom_price' => $custom,
-            'discount_pct' => $discount,
-            'comment'      => str_in('comment', 255) ?: null,
-        ], ['id' => $line['id']]);
+        $comment = str_in('comment', 255) ?: null;
+        $changed = DB::transaction(function () use ($pid,$line,$custom,$discount,$comment,$showPrices) {
+            DB::one('SELECT id FROM projects WHERE id=? FOR UPDATE',[$pid]);
+            $current = DB::one('SELECT * FROM project_assets WHERE id=? AND project_id=? FOR UPDATE',[$line['id'],$pid]);
+            if (!$current || (int)$current['prepared_quantity'] || (int)$current['picked_quantity'] || (int)$current['dispatched_quantity'] || (int)$current['returned_quantity'] || (int)$current['qc_quantity']
+                || DB::value('SELECT 1 FROM project_asset_operations WHERE project_id=? AND asset_id=? LIMIT 1',[$pid,$line['asset_id']])) {
+                return false;
+            }
+            DB::update('project_assets', [
+                'custom_price' => $showPrices ? $custom : $current['custom_price'],
+                'discount_pct' => $showPrices ? $discount : $current['discount_pct'],
+                'comment' => $comment,
+            ], ['id' => $line['id']]);
+            return true;
+        });
+        if (!$changed) {
+            flash('warning', 'Scanned allocations cannot be edited here.');
+            $back('order');
+        }
         audit('project.asset_update', 'project', $pid, ['line' => (int) $line['id'], 'custom_price' => $custom, 'discount' => $discount]);
         flash('success', 'Asset line updated.');
         $back('assets');
@@ -236,7 +264,9 @@ switch ($action) {
             DB::one('SELECT id FROM projects WHERE id=? FOR UPDATE',[$pid]);
             projects_order_header($pid,true);
             DB::one('SELECT project_id FROM project_orders WHERE project_id=? FOR UPDATE',[$pid]);
-            if (DB::value('SELECT 1 FROM project_asset_operations WHERE project_id=? AND asset_id=? LIMIT 1',[$pid,$line['asset_id']])) {
+            $current = DB::one('SELECT * FROM project_assets WHERE id=? AND project_id=? FOR UPDATE',[$line['id'],$pid]);
+            if (!$current || (int)$current['prepared_quantity'] || (int)$current['picked_quantity'] || (int)$current['dispatched_quantity'] || (int)$current['returned_quantity'] || (int)$current['qc_quantity']
+                || DB::value('SELECT 1 FROM project_asset_operations WHERE project_id=? AND asset_id=? LIMIT 1',[$pid,$line['asset_id']])) {
                 flash('warning','Scanned allocations cannot be removed: their counters and immutable receipts must be retained.');
                 return false;
             }
@@ -269,6 +299,7 @@ switch ($action) {
                 projects_order_header($pid,true);
                 DB::one('SELECT project_id FROM project_orders WHERE project_id=? FOR UPDATE',[$pid]);
                 DB::run("DELETE pa FROM project_assets pa WHERE pa.project_id=? AND pa.id IN ($in)
+                         AND pa.prepared_quantity=0 AND pa.picked_quantity=0 AND pa.dispatched_quantity=0 AND pa.returned_quantity=0 AND pa.qc_quantity=0
                          AND NOT EXISTS (SELECT 1 FROM project_asset_operations o WHERE o.project_id=pa.project_id AND o.asset_id=pa.asset_id)", array_merge([$pid],$valid));
             });
             audit('project.asset_remove', 'project', $pid, ['lines' => count($valid)]);
@@ -278,9 +309,14 @@ switch ($action) {
             if ($sid && !DB::value('SELECT 1 FROM assignment_statuses WHERE id = ?', [$sid])) {
                 abort(400);
             }
-            DB::run("UPDATE project_assets SET assignment_status_id = ? WHERE id IN ($in)", array_merge([$sid], $valid));
+            DB::transaction(function () use ($pid,$sid,$in,$valid) {
+                DB::one('SELECT id FROM projects WHERE id=? FOR UPDATE',[$pid]);
+                DB::run("UPDATE project_assets pa SET assignment_status_id = ? WHERE pa.project_id=? AND pa.id IN ($in)
+                         AND pa.prepared_quantity=0 AND pa.picked_quantity=0 AND pa.dispatched_quantity=0 AND pa.returned_quantity=0 AND pa.qc_quantity=0
+                         AND NOT EXISTS (SELECT 1 FROM project_asset_operations o WHERE o.project_id=pa.project_id AND o.asset_id=pa.asset_id)", array_merge([$sid,$pid],$valid));
+            });
             audit('project.asset_bulk', 'project', $pid, ['lines' => count($valid), 'status' => $sid ? DB::value('SELECT name FROM assignment_statuses WHERE id = ?', [$sid]) : null]);
-            flash('success', 'Updated ' . count($valid) . ' asset(s).');
+            flash('success', 'Updated eligible legacy allocations; scanned allocations were retained unchanged.');
         }
         $back('assets');
 
