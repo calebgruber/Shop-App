@@ -139,7 +139,18 @@
 .login-flow .login-change { display: none; }
 .login-js[data-step="passkey"] .login-change,
 .login-js[data-step="password"] .login-change { display: flex; }
-.login-js #f_identifier[readonly] { background: var(--tblr-bg-surface-secondary); }
 @media (prefers-reduced-motion: reduce) {
     .login-js .login-step { transition: none; }
+}
+
+/* Uploaded logo (Admin › Settings › Appearance) */
+.app-brand-logo { display: inline-block; width: auto; object-fit: contain; }
+.app-brand-logo-sm { height: 2rem; max-width: 9rem; }
+.app-brand-logo-lg { height: 4rem; max-width: 16rem; }
+.app-brand-logo-xl { height: 5rem; max-width: 14rem; }
+.app-logo-preview {
+    min-width: 6rem; min-height: 6rem; padding: .5rem;
+    display: flex; align-items: center; justify-content: center;
+    border: 1px dashed var(--tblr-border-color); border-radius: var(--tblr-border-radius);
+    background: var(--tblr-bg-surface-secondary);
 }

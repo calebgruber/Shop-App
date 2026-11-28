@@ -17,7 +17,7 @@ $nonce = csp_nonce();
 $fonts = (string) setting('appearance.font', 'sans-serif');
 $navStyle = (string) setting('appearance.navbar', 'light');
 ?><!doctype html>
-<html lang="en" data-bs-theme="<?= e($theme === 'dark' ? 'dark' : 'light') ?>" data-theme-pref="<?= e($theme) ?>" data-bs-theme-font="<?= e($fonts) ?>" style="--tblr-primary: <?= e($color) ?>; --tblr-primary-rgb: <?= e(hex_rgb($color)) ?>; --module-color: <?= e($color) ?>;">
+<html lang="en" data-bs-theme="<?= e($theme === 'dark' ? 'dark' : 'light') ?>" data-theme-pref="<?= e($theme) ?>" data-bs-theme-font="<?= e($fonts) ?>"<?= theme_attrs() ?> style="--tblr-primary: <?= e($color) ?>; --tblr-primary-rgb: <?= e(hex_rgb($color)) ?>; --module-color: <?= e($color) ?>;">
 <head>
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
@@ -64,7 +64,7 @@ $navStyle = (string) setting('appearance.navbar', 'light');
             </button>
             <div class="navbar-brand navbar-brand-autodark d-none-navbar-horizontal pe-0 pe-md-3">
                 <a href="<?= e(url()) ?>" class="d-flex align-items-center text-reset text-decoration-none">
-                    <span class="avatar avatar-sm me-2 app-brand-mark"><?= icon((string) setting('appearance.logo_icon', 'box-seam')) ?></span>
+                    <?= brand_mark('sm', 'me-2') ?>
                     <span class="fw-bold"><?= e($business) ?></span>
                 </a>
             </div>

@@ -6,7 +6,7 @@ $nonce = csp_nonce();
 $business = APP_INSTALLED ? (string) setting('business.name', 'RMS') : 'RMS Installer';
 $color = APP_INSTALLED ? hex_color((string) setting('appearance.primary', '#066fd1')) : '#066fd1';
 ?><!doctype html>
-<html lang="en" data-bs-theme="light" style="--tblr-primary: <?= e($color) ?>; --tblr-primary-rgb: <?= e(hex_rgb($color)) ?>;">
+<html lang="en" data-bs-theme="light"<?= theme_attrs() ?> style="--tblr-primary: <?= e($color) ?>; --tblr-primary-rgb: <?= e(hex_rgb($color)) ?>;">
 <head>
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
@@ -17,6 +17,7 @@ $color = APP_INSTALLED ? hex_color((string) setting('appearance.primary', '#066f
     <link rel="stylesheet" href="<?= e(tabler_url('css/tabler.min.css')) ?>">
     <link rel="stylesheet" href="<?= e(tabler_url('libs/tom-select/dist/css/tom-select.bootstrap5.min.css')) ?>">
     <link rel="stylesheet" href="<?= e(tabler_url('css/tabler-vendors.min.css')) ?>">
+    <link rel="stylesheet" href="<?= e(tabler_url('css/tabler-themes.min.css')) ?>">
     <link rel="stylesheet" href="<?= e(tabler_icons_url()) ?>">
     <link rel="stylesheet" href="<?= e(asset('css/app.css')) ?>">
 </head>
@@ -28,7 +29,7 @@ $color = APP_INSTALLED ? hex_color((string) setting('appearance.primary', '#066f
 <div class="page page-center">
     <div class="container <?= e($PAGE['container'] ?? 'container-tight') ?> py-4">
         <div class="text-center mb-4">
-            <span class="avatar avatar-lg app-brand-mark mb-2"><?= icon('box-seam') ?></span>
+            <div class="mb-2"><?= brand_mark('lg') ?></div>
             <h1 class="h2 mb-0"><?= e($business) ?></h1>
         </div>
         <?php foreach (flashes() as $f): $type = in_array($f['type'], ['success', 'danger', 'warning', 'info'], true) ? $f['type'] : 'info'; ?>

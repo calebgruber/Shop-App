@@ -34,7 +34,46 @@ $save = function (array $values): array {
 };
 
 if (is_post()) {
-    $section = enum_in('section', ['business', 'appearance'], '');
+    $section = enum_in('section', ['business', 'appearance', 'logo', 'logo_remove'], '');
+    if ($section === 'logo' || $section === 'logo_remove') {
+        $old = brand_logo_path();
+        if ($section === 'logo') {
+            $f = $_FILES['logo'] ?? null;
+            $types = [IMAGETYPE_PNG => 'png', IMAGETYPE_JPEG => 'jpg', IMAGETYPE_WEBP => 'webp', IMAGETYPE_GIF => 'gif'];
+            $mimes = ['png' => 'image/png', 'jpg' => 'image/jpeg', 'webp' => 'image/webp', 'gif' => 'image/gif'];
+            if (!is_array($f) || !is_string($f['tmp_name'] ?? null) || ($f['error'] ?? 1) !== UPLOAD_ERR_OK || !is_uploaded_file($f['tmp_name'])) {
+                fail_back(['logo' => 'Please choose an image to upload.'], 'admin/settings?tab=appearance');
+            }
+            if ((int) $f['size'] > 2 * 1024 * 1024) {
+                fail_back(['logo' => 'The logo must be 2 MB or smaller.'], 'admin/settings?tab=appearance');
+            }
+            $info = @getimagesize($f['tmp_name']);
+            $ext = $info ? ($types[$info[2]] ?? null) : null;
+            $mime = (new finfo(FILEINFO_MIME_TYPE))->file($f['tmp_name']);
+            if (!$ext || $mime !== $mimes[$ext] || $info[0] < 16 || $info[1] < 16 || $info[0] > 4000 || $info[1] > 4000) {
+                fail_back(['logo' => 'Upload a PNG, JPG, WebP or GIF image between 16 and 4000 pixels.'], 'admin/settings?tab=appearance');
+            }
+            $dir = upload_dir() . '/branding';
+            if (!is_dir($dir) && !mkdir($dir, 0750, true) && !is_dir($dir)) {
+                throw new RuntimeException('Could not create ' . $dir);
+            }
+            $name = 'logo-' . bin2hex(random_bytes(8)) . '.' . $ext;
+            if (!move_uploaded_file($f['tmp_name'], $dir . '/' . $name)) {
+                throw new RuntimeException('Could not store the uploaded logo.');
+            }
+            @chmod($dir . '/' . $name, 0640);
+            setting_set('appearance.logo_file', $name);
+            flash('success', 'Logo uploaded.');
+        } else {
+            setting_set('appearance.logo_file', null);
+            flash('success', 'Logo removed – the icon is shown again.');
+        }
+        if ($old && is_file($old)) {
+            @unlink($old);
+        }
+        audit('settings.update', 'settings', null, ['section' => $section]);
+        redirect('admin/settings', ['tab' => 'appearance']);
+    }
     $errors = [];
     $values = [];
     if ($section === 'business') {
@@ -63,8 +102,10 @@ if (is_post()) {
             'appearance.logo_icon' => icon_in('appearance_logo_icon', 'box-seam'),
             'appearance.font'      => enum_in('appearance_font', array_keys($fonts), 'sans-serif'),
             'appearance.navbar'    => enum_in('appearance_navbar', ['light', 'dark'], 'light'),
+            'appearance.theme_base'=> enum_in('appearance_theme_base', array_keys(THEME_BASES), 'slate'),
+            'appearance.radius'    => enum_in('appearance_radius', array_map('strval', array_keys(THEME_RADII)), '1'),
         ];
-        foreach (['appearance.primary' => '#066fd1', 'appearance.logo_icon' => 'box-seam', 'appearance.font' => 'sans-serif', 'appearance.navbar' => 'light'] as $k => $default) {
+        foreach (['appearance.primary' => '#066fd1', 'appearance.logo_icon' => 'box-seam', 'appearance.font' => 'sans-serif', 'appearance.navbar' => 'light', 'appearance.theme_base' => 'slate', 'appearance.radius' => '1'] as $k => $default) {
             if (strtolower((string) $values[$k]) === $default) {
                 $values[$k] = null;
             }
@@ -162,6 +203,32 @@ $cfg = (array) config('security', []);
     </form>
 
 <?php elseif ($tab === 'appearance'): ?>
+    <div class="card-body border-bottom">
+        <h3 class="card-title">Logo</h3>
+        <div class="row align-items-center g-3">
+            <div class="col-auto">
+                <div class="app-logo-preview"><?= brand_mark('xl') ?></div>
+            </div>
+            <div class="col">
+                <form method="post" action="<?= e(url('admin/settings', ['tab' => 'appearance'])) ?>" enctype="multipart/form-data">
+                    <?= csrf_field() ?>
+                    <input type="hidden" name="section" value="logo">
+                    <?php $logoErr = error_for('logo'); ?>
+                    <div class="input-group">
+                        <input type="file" name="logo" id="f_logo" class="form-control<?= $logoErr ? ' is-invalid' : '' ?>" accept="image/png,image/jpeg,image/webp,image/gif" required aria-label="Logo image">
+                        <button type="submit" class="btn btn-primary"><?= icon('upload', 'me-1') ?>Upload logo</button>
+                    </div>
+                    <?php if ($logoErr): ?><div class="invalid-feedback d-block"><?= e($logoErr) ?></div><?php endif; ?>
+                    <small class="form-hint">PNG, JPG, WebP or GIF up to 2 MB. A square or wide image with a transparent background works best. Shown in the navigation bar and on the sign-in page instead of the icon.</small>
+                </form>
+            </div>
+            <?php if (brand_logo_path()): ?>
+                <div class="col-auto">
+                    <?= post_button(url('admin/settings', ['tab' => 'appearance']), 'Remove logo', 'trash', 'btn-outline-danger', ['section' => 'logo_remove'], 'Remove the logo and go back to the icon?') ?>
+                </div>
+            <?php endif; ?>
+        </div>
+    </div>
     <form method="post" action="<?= e(url('admin/settings', ['tab' => 'appearance'])) ?>">
         <?= csrf_field() ?>
         <input type="hidden" name="section" value="appearance">
@@ -172,6 +239,14 @@ $cfg = (array) config('security', []);
                 <div class="col-md-3"><?= form_icon('appearance_logo_icon', 'Logo icon', setting('appearance.logo_icon', 'box-seam')) ?></div>
                 <div class="col-md-3"><?= form_select('appearance_font', 'Font', $fonts, setting('appearance.font', 'sans-serif')) ?></div>
                 <div class="col-md-3"><?= form_selectgroup('appearance_navbar', 'Navigation bar', ['light' => ['label' => 'Light', 'icon' => 'sun'], 'dark' => ['label' => 'Dark', 'icon' => 'moon']], setting('appearance.navbar', 'light')) ?></div>
+            </div>
+            <div class="row">
+                <div class="col-md-6"><?= form_select('appearance_theme_base', 'Background colour', THEME_BASES, setting('appearance.theme_base', 'slate'), ['hint' => 'Tabler theme base – tints the page background, borders and greys.']) ?></div>
+                <div class="col-md-6"><?= form_selectgroup('appearance_radius', 'Corner radius', [
+                    '0'   => ['label' => '0px', 'icon' => 'square', 'sub' => 'Square'],
+                    '0.5' => ['label' => '3px', 'icon' => 'square-rounded', 'sub' => 'Subtle'],
+                    '1'   => ['label' => '6px', 'icon' => 'circle-square', 'sub' => 'Default'],
+                ], (string) setting('appearance.radius', '1'), ['boxes' => true]) ?></div>
             </div>
             <h3 class="card-title mt-3">Modules</h3>
             <p class="text-secondary">Rename, recolour or hide modules. Leave a field at its default to follow future updates. The Admin module cannot be disabled.</p>

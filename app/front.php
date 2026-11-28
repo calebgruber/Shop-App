@@ -46,7 +46,7 @@ try {
         abort(419, 'Your form expired. Please go back, refresh the page and try again.');
     }
 
-    $public = in_array($first, ['login', 'install'], true);
+    $public = in_array($first, ['login', 'install', 'logo'], true);
     $user = APP_INSTALLED ? auth_user() : null;
     if (!$public && !$user) {
         if ($first === 'sort' || str_contains((string) ($_SERVER['HTTP_ACCEPT'] ?? ''), 'application/json')) {

@@ -209,7 +209,7 @@ function assets_modal_icon(string $name, string $label, ?string $value, string $
     $v = preg_replace('/[^a-z0-9-]/', '', (string) $value) ?: 'box';
     return '<div class="mb-3"><label class="form-label" for="' . e($id) . '">' . e($label) . '</label>'
         . '<div class="input-group"><span class="input-group-text" data-icon-preview>' . icon($v) . '</span>'
-        . '<input' . attrs(['type' => 'text', 'name' => $name, 'id' => $id, 'value' => $v, 'class' => 'form-control', 'data-icon-input' => true, 'pattern' => '[a-z0-9-]+', 'maxlength' => 60]) . '>'
+        . '<input' . attrs(['type' => 'text', 'name' => $name, 'id' => $id, 'value' => $v, 'class' => 'form-control', 'data-icon-input' => true, 'pattern' => '[a-z0-9\-]+', 'maxlength' => 60]) . '>'
         . '<a class="input-group-text" href="https://tabler.io/icons" target="_blank" rel="noopener" title="Browse icons">' . icon('external-link') . '</a></div>'
         . '<small class="form-hint">Any Tabler Icons name, e.g. bulb, speaker, truck</small></div>';
 }

@@ -312,7 +312,7 @@ function form_icon(string $name, string $label, ?string $value = 'point', array 
 {
     $v = preg_replace('/[^a-z0-9-]/', '', (string) field_value($name, $value));
     $control = '<div class="input-group"><span class="input-group-text" data-icon-preview>' . icon($v ?: 'point') . '</span>'
-        . '<input' . attrs(['type' => 'text', 'name' => $name, 'id' => 'f_' . field_id($name), 'value' => $v, 'class' => 'form-control', 'data-icon-input' => true, 'pattern' => '[a-z0-9-]+', 'maxlength' => 60]) . '>'
+        . '<input' . attrs(['type' => 'text', 'name' => $name, 'id' => 'f_' . field_id($name), 'value' => $v, 'class' => 'form-control', 'data-icon-input' => true, 'pattern' => '[a-z0-9\-]+', 'maxlength' => 60]) . '>'
         . '<a class="input-group-text" href="https://tabler.io/icons" target="_blank" rel="noopener" title="Browse icons">' . icon('external-link') . '</a></div>';
     return field_wrap($name, $label, $control, $o + ['hint' => 'Any Tabler Icons name, e.g. bulb, speaker, truck']);
 }
@@ -344,4 +344,45 @@ function options_lookup(string $table, bool $withColor = true, string $order = '
         $out[$r['id']] = $withColor && isset($r['color']) ? ['label' => $r['name'], 'color' => $r['color'], 'icon' => $r['icon'] ?? null] : $r['name'];
     }
     return $out;
+}
+
+/* ==========================================================================
+ * Branding & theme (Admin › Settings › Appearance)
+ * ======================================================================== */
+
+/** Tabler theme bases (tabler-themes.css) and the corner radius choices. */
+const THEME_BASES = ['slate' => 'Slate', 'gray' => 'Gray', 'zinc' => 'Zinc', 'neutral' => 'Neutral', 'stone' => 'Stone', 'mist' => 'Mist'];
+const THEME_RADII = ['0' => '0px – square', '0.5' => '3px – subtle', '1' => '6px – default'];
+
+/** data-bs-theme-base / data-bs-theme-radius attributes for <html>. */
+function theme_attrs(): string
+{
+    $base = APP_INSTALLED ? (string) setting('appearance.theme_base', 'slate') : 'slate';
+    $radius = APP_INSTALLED ? (string) setting('appearance.radius', '1') : '1';
+    return attrs([
+        'data-bs-theme-base'   => array_key_exists($base, THEME_BASES) ? $base : 'slate',
+        'data-bs-theme-radius' => array_key_exists($radius, THEME_RADII) ? $radius : '1',
+    ]);
+}
+
+/** Absolute path of the uploaded logo, or null when none is set. */
+function brand_logo_path(): ?string
+{
+    $file = APP_INSTALLED ? (string) setting('appearance.logo_file', '') : '';
+    if (!preg_match('/^logo-[a-f0-9]{16}\.(png|jpg|webp|gif)$/', $file)) {
+        return null;
+    }
+    $path = upload_dir() . '/branding/' . $file;
+    return is_file($path) ? $path : null;
+}
+
+/** Brand mark: the uploaded logo picture, or the icon avatar. */
+function brand_mark(string $size = 'sm', string $class = ''): string
+{
+    if (brand_logo_path()) {
+        $file = (string) setting('appearance.logo_file');
+        return '<img src="' . e(url('logo', ['v' => substr($file, 5, 8)])) . '" alt="' . e((string) setting('business.name', 'Logo')) . '" class="app-brand-logo app-brand-logo-' . e($size) . ($class ? ' ' . e($class) : '') . '">';
+    }
+    $icon = APP_INSTALLED ? (string) setting('appearance.logo_icon', 'box-seam') : 'box-seam';
+    return '<span class="avatar avatar-' . e($size) . ' app-brand-mark' . ($class ? ' ' . e($class) : '') . '">' . icon($icon) . '</span>';
 }

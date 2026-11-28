@@ -109,7 +109,7 @@ $hasError = (bool) errors();
                            autocomplete="username webauthn" autocapitalize="none" spellcheck="false" autofocus
                            placeholder="you@example.com or username" value="<?= e((string) old('identifier', '')) ?>">
                     <span class="input-group-text login-change">
-                        <a href="#" class="link-secondary" data-login-change title="Use a different account" data-bs-toggle="tooltip"><?= icon('pencil') ?></a>
+                        <a href="#" class="link-secondary" data-login-change title="Use a different account" aria-label="Use a different account"><?= icon('pencil') ?></a>
                     </span>
                 </div>
             </div>

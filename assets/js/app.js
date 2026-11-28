@@ -509,6 +509,7 @@
                     : name === 'passkey' ? 'Use the passkey saved on this device.' : 'Enter your password to sign in.';
             }
             if (name === 'password') { setTimeout(function () { pw.focus(); }, 260); }
+            if (name === 'passkey') { setTimeout(function () { form.querySelector('[data-login-passkey]').focus(); }, 260); }
             if (name === 'identify') { setTimeout(function () { idInput.focus(); idInput.select(); }, 50); }
         };
         form.classList.add('login-js');

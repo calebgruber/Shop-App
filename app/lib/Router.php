@@ -20,7 +20,7 @@ defined('APP_ROOT') || exit;
  */
 final class Router
 {
-    public const SYSTEM_PAGES = ['home', 'login', 'logout', 'account', 'search', 'files', 'install', 'sort'];
+    public const SYSTEM_PAGES = ['home', 'login', 'logout', 'account', 'search', 'files', 'install', 'sort', 'logo'];
 
     public static function resolve(string $uriPath): array
     {
