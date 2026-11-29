@@ -549,3 +549,21 @@ function assets_changed(array $data, array $row): array
     }
     return $out;
 }
+
+/** Imported product SKUs remain aliases, never regenerated stock identifiers. */
+function assets_is_sku_barcode(array $barcode): bool
+{
+    return ($barcode['notes'] ?? null) === 'Inventory CSV SKU alias';
+}
+
+function assets_can_remove_barcode(array $barcode): bool
+{
+    if (!$barcode['asset_id'] || assets_is_sku_barcode($barcode)
+        || DB::value("SELECT `value` FROM settings WHERE `key`='assets.structured_tags'") !== '1') {
+        return true;
+    }
+    return (int) DB::value(
+        "SELECT COUNT(*) FROM asset_barcodes WHERE asset_id=? AND (notes IS NULL OR notes<>?)",
+        [$barcode['asset_id'], 'Inventory CSV SKU alias']
+    ) > 1;
+}

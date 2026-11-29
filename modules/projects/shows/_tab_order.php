@@ -2,6 +2,8 @@
 defined('APP_ROOT') || exit;
 $orderHeader = projects_order_header($pid);
 $catalog = projects_order_catalog($project);
+$orderCategories = array_unique(array_column($catalog, 'category_name'));
+natcasesort($orderCategories);
 $orderSnapshot = projects_order_public_snapshot(projects_order_snapshot($project));
 $revisions = DB::all('SELECT id,revision_number,created_at FROM project_order_revisions WHERE project_id=? ORDER BY revision_number DESC LIMIT 200', [$pid]);
 $canOrder = can('projects.assets');
@@ -19,20 +21,30 @@ $importShows = $canOrder && can('projects.view') ? DB::all(
         : 'Saving an order would replace legacy allocations. Retain this show for historical receipts and duplicate it to create a new product order.' ?></div>
     <?php endif; ?>
     <div class="row g-2 align-items-end">
-        <div class="col-md-4"><label class="form-label" for="orderSearch">Search products in this category / order</label><input class="form-control" id="orderSearch" type="search" placeholder="Product code, name or description"></div>
-        <div class="col-md-3"><label class="form-label" for="orderCategory">Category</label><select id="orderCategory" class="form-select"><option value="">All categories</option><?php foreach (array_unique(array_column($catalog,'category_name')) as $category): ?><option value="<?= e($category ?? '') ?>"><?= e($category ?: 'Uncategorised') ?></option><?php endforeach; ?></select></div>
-        <div class="col-md-2"><label class="form-label" for="orderScope">Context</label><select id="orderScope" class="form-select"><option value="all">All products</option><option value="order">On this order</option><option value="available">Available stock</option></select></div>
+        <div class="col-md-5"><label class="form-label" for="orderSearch">Search products</label><input class="form-control" id="orderSearch" type="search" placeholder="Product code, name or description"></div>
+        <div class="col-md-4"><label class="form-label" for="orderCategory">Category / subcategory</label><select id="orderCategory" class="form-select"><option value="">All categories</option><?php foreach ($orderCategories as $category): ?><option value="<?= e($category ?? '') ?>"><?= e($category ?: 'Uncategorised') ?></option><?php endforeach; ?></select></div>
         <div class="col-md-3"><span id="orderSaveStatus" role="status" aria-live="polite"><?= $orderHeader['created_at'] ? 'Order created · Draft saved' : 'Draft only · Create initial order when ready' ?></span></div>
     </div>
-    <?php if (can('projects.view')): ?><a class="btn btn-sm mt-2" href="<?= e(url('projects/shows/'.$pid,['pick_list'=>1])) ?>">Physical allocation pick list</a><?php endif; ?>
     <div class="d-flex flex-wrap gap-2 mt-3 align-items-center">
-        <label for="orderRevision">View saved revision</label>
-        <select id="orderRevision" class="form-select w-auto"><option value="">Current editable draft</option><?php foreach ($revisions as $revision): ?><option value="<?= (int)$revision['id'] ?>">Revision <?= (int)$revision['revision_number'] ?> · <?= e($revision['created_at']) ?></option><?php endforeach; ?></select>
-        <?php if ($canOrder): ?><button class="btn btn-primary btn-sm" id="orderSnapshot" type="button" <?= $legacyBlock ? 'disabled' : '' ?>><?= $orderHeader['created_at'] ? 'Create revision snapshot' : 'Create initial order' ?></button><button class="btn btn-sm" id="orderSave" type="button" <?= $legacyBlock ? 'disabled' : '' ?>>Save draft now</button><?php endif; ?>
-        <button class="btn btn-sm" id="orderExport" type="button">Download displayed order JSON</button>
-        <a class="btn btn-sm" href="<?= e(url('projects/shows/'.$pid,['tab'=>'order'])) ?>">Reload latest</a>
+        <?php if ($canOrder): ?><button class="btn btn-primary btn-sm" id="orderSnapshot" type="button" <?= $legacyBlock ? 'disabled' : '' ?>><?= $orderHeader['created_at'] ? 'Create revision snapshot' : 'Create initial order' ?></button><?php endif; ?>
+        <span class="text-secondary small">Quantities autosave to the draft.</span>
         <?php if ($canPrice): ?><strong class="ms-auto" id="orderRentalTotal"></strong><?php endif; ?>
     </div>
+    <details class="mt-3">
+        <summary>Advanced tools &amp; saved revisions</summary>
+        <div class="d-flex flex-wrap gap-2 mt-2 align-items-center">
+        <label for="orderScope">Show</label><select id="orderScope" class="form-select w-auto"><option value="all">All products</option><option value="order">On this order</option><option value="available">Available stock</option></select>
+        <label for="orderRevision">View saved revision</label>
+        <select id="orderRevision" class="form-select w-auto"><option value="">Current editable draft</option><?php foreach ($revisions as $revision): ?><option value="<?= (int)$revision['id'] ?>">Revision <?= (int)$revision['revision_number'] ?> · <?= e($revision['created_at']) ?></option><?php endforeach; ?></select>
+        <?php if ($canOrder): ?><button class="btn btn-sm" id="orderSave" type="button" <?= $legacyBlock ? 'disabled' : '' ?>>Save draft now</button><?php endif; ?>
+        <button class="btn btn-sm" id="orderExport" type="button">Download displayed order JSON</button>
+        <a class="btn btn-sm" href="<?= e(url('projects/shows/'.$pid,['tab'=>'order'])) ?>">Reload latest</a>
+        <?php if (can('projects.view')): ?><a class="btn btn-sm" href="<?= e(url('projects/shows/'.$pid,['pick_list'=>1])) ?>">Physical allocation pick list</a><?php endif; ?>
+        </div>
+    </details>
+    <?php if ($canOrder): ?>
+    <details class="mt-2">
+        <summary>Copy an order, packages &amp; accessories</summary>
     <?php if ($canOrder && can('projects.view')): ?>
     <div class="d-flex flex-wrap gap-2 align-items-end mt-3">
         <div><label class="form-label" for="orderImportShow">Copy from another show</label><select id="orderImportShow" class="form-select" <?= $legacyBlock ? 'disabled' : '' ?>><option value="">Choose a show…</option><?php foreach ($importShows as $show): ?><option value="<?= (int)$show['id'] ?>"><?= e($show['name']) ?> · #<?= (int)$show['id'] ?></option><?php endforeach; ?></select></div>
@@ -49,7 +61,13 @@ $importShows = $canOrder && can('projects.view') ? DB::all(
         <button class="btn btn-sm" type="button" id="orderAddPackage" <?= $legacyBlock ? 'disabled' : '' ?>>Add package contents</button>
     </div>
     <?php endif; ?>
+    </details>
+    <?php endif; ?>
+    <details class="mt-2">
+        <summary>Product order help</summary>
+    <p class="text-secondary small mb-0 mt-2">Products are sorted by full category / subcategory path, then name. Enter required and spare quantities to include a product.</p>
     <p class="text-secondary small mb-0 mt-2">Edits autosave only the draft. Explicitly create the initial order before revisions or processing new stock. Version-zero legacy shows may process existing allocations without increasing them. Only the manual revision button captures a new immutable snapshot of the current draft; initial and historical snapshots never change. Availability is advisory until physical preparation. Return releases stock; QC records a post-return check.<?php if ($canPrice): ?> Rental is the unit price for the entire show period.<?php endif; ?> Accessories multiply required/spare quantities; packages add declared contents × count.</p>
+    </details>
 </div>
 <div class="table-responsive">
     <table class="table table-vcenter" id="productOrder"><thead><tr><th>Include</th><th>Product / description</th><th>Shop total</th><th>Available</th><th>Required</th><th>Spare</th><th>Total</th><?php if ($canPrice): ?><th>Unit rental</th><th>Line rental</th><?php endif; ?><th>Notes</th></tr></thead><tbody></tbody></table>
@@ -109,7 +127,12 @@ $importShows = $canOrder && can('projects.view') ? DB::all(
             product_code:line.product_code || '',
             components:line.components || [],linked_accessories:line.linked_accessories || []
         })) : catalog;
-        products.forEach(product => {
+        // Sort a display copy: historical snapshot order and export data stay untouched.
+        [...products].sort((a, b) =>
+            (a.category_name || '').localeCompare(b.category_name || '', undefined, {numeric:true, sensitivity:'base'}) ||
+            (selected.get(Number(a.id))?.name || a.name || '').localeCompare(selected.get(Number(b.id))?.name || b.name || '', undefined, {numeric:true, sensitivity:'base'}) ||
+            Number(a.id) - Number(b.id)
+        ).forEach(product => {
             const line = selected.get(Number(product.id)), row = document.createElement('tr');
             row.dataset.id = product.id; row.dataset.category = product.category_name || ''; row.dataset.available = product.available;
             row.dataset.untracked = product.tracking_mode === 'untracked' ? '1' : '0';

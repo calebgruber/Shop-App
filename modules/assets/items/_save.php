@@ -63,8 +63,9 @@ function asset_form_data(?array $existing = null): array
     if (!$existing && !$structured && $data['tag'] === '') {
         $data['tag'] = assets_next_tag();
     }
-    if ($data['quantity'] === null || $data['quantity'] < 1 || $data['quantity'] > 1000000) {
-        $errors['quantity'] = 'Enter a quantity between 1 and 1,000,000.';
+    $minimumQuantity = $existing && ($type['tracking_mode'] ?? 'serial') === 'bulk' ? 0 : 1;
+    if ($data['quantity'] === null || $data['quantity'] < $minimumQuantity || $data['quantity'] > 1000000) {
+        $errors['quantity'] = 'Enter a quantity between ' . $minimumQuantity . ' and 1,000,000.';
     }
     if ($existing && $typeId !== (int) $existing['asset_type_id']) {
         $errors['asset_type_id'] = 'Stock records cannot move between products. Create new stock to keep allocation history accurate.';

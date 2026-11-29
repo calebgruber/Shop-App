@@ -1,6 +1,7 @@
 <?php
 defined('APP_ROOT') || exit;
 require_once APP_ROOT . '/modules/assets/_lib.php';
+require_once __DIR__ . '/_operation_sessions.php';
 
 /** Shared PDF417 show label renderer. */
 function projects_order_barcode_svg(string $value): string
@@ -323,10 +324,22 @@ function projects_order_record_revision(array $project, array $header, bool $ini
 }
 
 /** A one-way lifecycle; counters never reset, including after a return. */
-function projects_order_transition(array $line, string $operation, int $quantity): array
+function projects_order_transition(array $line, string $operation, int $quantity, ?array $steps = null): array
 {
     if ($quantity < 1) {
         throw new InvalidArgumentException('Scan quantity must be at least one.');
+    }
+    $steps ??= array_keys(projects_operation_labels());
+    if (!in_array($operation,$steps,true) || $quantity>projects_order_stage_capacity($line,$operation,$steps)) {
+        throw new InvalidArgumentException('This quantity exceeds the previous enabled stage or was already processed.');
+    }
+    $target = (int)($line[projects_operation_field($operation)] ?? 0)+$quantity;
+    foreach (array_keys(projects_operation_labels()) as $prior) {
+        if ($prior===$operation) break;
+        if (!in_array($prior,$steps,true)) {
+            $field = projects_operation_field($prior);
+            $line[$field] = max((int)($line[$field] ?? 0),$target);
+        }
     }
     $prepared = (int) $line['prepared_quantity'];
     $picked = (int) $line['picked_quantity'];
@@ -350,12 +363,12 @@ function projects_order_transition(array $line, string $operation, int $quantity
 }
 
 /** Legacy scans can only advance an existing allocation, never increase its reservation. */
-function projects_order_legacy_transition(?array $line, string $operation, int $quantity): array
+function projects_order_legacy_transition(?array $line, string $operation, int $quantity, ?array $steps = null): array
 {
     if (!$line) {
         throw new InvalidArgumentException('Create the initial order before processing unallocated stock.');
     }
-    $state = projects_order_transition($line, $operation, $quantity);
+    $state = projects_order_transition($line, $operation, $quantity,$steps);
     if ($state['prepared_quantity'] > (int)$line['quantity']) {
         throw new InvalidArgumentException('Legacy preparation cannot exceed the existing allocated quantity.');
     }
@@ -368,20 +381,19 @@ function projects_order_public_receipt(array $receipt): array
 }
 
 /** Quantity available at the requested lifecycle stage for one allocation. */
-function projects_order_stage_capacity(?array $line, string $operation): int
+function projects_order_stage_capacity(?array $line, string $operation, ?array $steps = null): int
 {
-    if ($operation === 'prep') {
+    $steps ??= array_keys(projects_operation_labels());
+    $index = array_search($operation,$steps,true);
+    if ($index===false) return 0;
+    if ($index===0 && in_array($operation,['prep','pick','dispatch'],true)) {
         return PHP_INT_MAX;
     }
     if (!$line) {
         return 0;
     }
-    $stages = ['pick'=>['prepared_quantity','picked_quantity'], 'dispatch'=>['picked_quantity','dispatched_quantity'],
-        'return'=>['dispatched_quantity','returned_quantity'], 'qc'=>['returned_quantity','qc_quantity']];
-    if (!isset($stages[$operation])) {
-        return 0;
-    }
-    [$prior,$current] = $stages[$operation];
+    $prior = projects_operation_field($steps[$index-1]);
+    $current = projects_operation_field($operation);
     return max(0,(int)($line[$prior] ?? 0)-(int)($line[$current] ?? 0));
 }
 
@@ -426,6 +438,11 @@ function projects_order_scan(array $project): array
         if ($show) {
             return ['level' => 'success', 'message' => 'Selected show: ' . $show['name'], 'redirect_url' => url('operations/'.$operation, ['show_id' => $show['project_id']])];
         }
+        $steps = projects_operation_steps($pid);
+        if (!in_array($operation,$steps,true)) {
+            throw new InvalidArgumentException('This operation is disabled for this show.');
+        }
+        $preparesStock = $operation===$steps[0];
         if (!$project['uses_assets'] && !in_array($operation,['return','qc'],true)) {
             throw new InvalidArgumentException('This project no longer uses assets.');
         }
@@ -460,7 +477,7 @@ function projects_order_scan(array $project): array
         }
         $first = $assets[0];
         $orderLine = DB::one('SELECT * FROM project_order_lines WHERE project_id=? AND asset_type_id=?', [$pid,$first['asset_type_id']]);
-        if ($operation === 'prep' && !$legacy && $orderLine) {
+        if ($preparesStock && !$legacy && $orderLine) {
             $prepared = (int) DB::value('SELECT COALESCE(SUM(pa.prepared_quantity),0) FROM project_assets pa JOIN assets a ON a.id=pa.asset_id WHERE pa.project_id=? AND a.asset_type_id=?', [$pid,$first['asset_type_id']]);
             if ($prepared + $quantity > (int)$orderLine['required_quantity'] + (int)$orderLine['spare_quantity']) {
                 throw new InvalidArgumentException('Preparing this quantity would exceed the product order total.');
@@ -470,10 +487,10 @@ function projects_order_scan(array $project): array
         $allocations = [];
         foreach ($assets as $asset) {
             $line = DB::one('SELECT * FROM project_assets WHERE project_id=? AND asset_id=? FOR UPDATE', [$pid,$asset['id']]);
-            if (!$line && ($operation !== 'prep' || !$orderLine || $legacy)) {
+            if (!$line && (!$preparesStock || !$orderLine || $legacy)) {
                 continue;
             }
-            $capacity = projects_order_stage_capacity($line,$operation);
+            $capacity = projects_order_stage_capacity($line,$operation,$steps);
             if ($active) {
                 if ($asset['archived'] || array_filter(asset_open_jobs((int)$asset['id']),fn($job)=>$job['block_assets'])) {
                     continue;
@@ -483,17 +500,17 @@ function projects_order_scan(array $project): array
                     if ((int)($line['quantity'] ?? 0) > $limit) {
                         continue;
                     }
-                    if ($operation === 'prep') {
+                    if ($preparesStock) {
                         $capacity = min($capacity,max(0,$limit-(int)($line['prepared_quantity'] ?? 0)));
                     }
                 }
-                if ($legacy && $operation === 'prep') {
+                if ($legacy && $preparesStock) {
                     $capacity = min($capacity,max(0,(int)$line['quantity']-(int)$line['prepared_quantity']));
                 }
             }
             if ($asset['tracking_mode'] === 'serial') {
                 $capacity = min($capacity,1);
-                if ($operation === 'prep' && (int)($line['prepared_quantity'] ?? 0)>0) {
+                if ($preparesStock && (int)($line['prepared_quantity'] ?? 0)>0) {
                     $capacity = 0;
                 }
             }
@@ -503,8 +520,8 @@ function projects_order_scan(array $project): array
             }
             $before = $line ?: ['quantity'=>0,'prepared_quantity'=>0,'picked_quantity'=>0,'returned_quantity'=>0];
             $state = $legacy && $active
-                ? projects_order_legacy_transition($line,$operation,$take)
-                : projects_order_transition($before,$operation,$take);
+                ? projects_order_legacy_transition($line,$operation,$take,$steps)
+                : projects_order_transition($before,$operation,$take,$steps);
             $cost = (!$legacy ? ($orderLine['rental_price'] ?? null) : null) ?? hire_price((float)$asset['eff_day_rate'],(float)$asset['eff_week_rate'],hire_days($project['start_at'],$project['end_at']),$before['custom_price'] ?? null,(float)($before['discount_pct'] ?? 0));
             $allocations[] = ['asset_id'=>(int)$asset['id'],'tag'=>$asset['tag'],'quantity'=>$take,'state'=>$state,'unit_cost'=>$cost,'line_id'=>$line['id'] ?? null];
             $remaining -= $take;

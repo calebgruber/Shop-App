@@ -64,6 +64,10 @@ with restricted financial predicates cannot run or reveal those predicates until
    Serial stock generates individual items; bulk stock uses quantity-bearing records; untracked products do not
    enforce a finite stock limit. Set the universal barcode format in **Admin › Settings › Business**.
    **Assets › Barcodes** also provides a searchable advanced barcode-type selector when registering a label.
+   **Assets › Products › Import CSV** previews inventory before creating products and stock. CSV SKU values become
+   additional scan aliases, so both the SKU and custom/structured stock tags work. Duplicate SKUs belonging to
+   different products must be corrected rather than silently combined. Two `category` columns represent category
+   and subcategory; `subcategory` is also supported. Zero shop quantities are valid.
 2. Arrange categories and subcategories with drag-and-drop. Each category/subcategory and each product has an editable
    **tag**: 1–30 ASCII letters/digits, normalised to uppercase; blank generates a safe abbreviation (Unicode-only names
    get a safe fallback). Product headers, catalogue/search and order rows show
@@ -82,7 +86,8 @@ with restricted financial predicates cannot run or reveal those predicates until
    hierarchies, identifiers over 60 digits, collisions with other stock, serials, locations or show codes, and values
    incompatible with any retained barcode symbology. For example, retail formats require the exact length and check
    digit, and ITF requires an even length. If a stock item has multiple barcodes of the same symbology, resolve them
-   first. Existing barcode formats are retained; every stock barcode value is replaced. **Reprint all stock labels**;
+   first. Existing barcode formats are retained; stock tag barcodes are replaced, but imported SKU aliases remain.
+   **Reprint all stock labels**;
    previous labels may no longer scan. Manufacturer serials, historical receipts and order snapshots are not changed.
    After regeneration, newly created stock uses the same structured scheme. If category/product tags subsequently
    change, regenerate again before creating stock; editing a tag alone does not update printed labels.
@@ -94,6 +99,8 @@ with restricted financial predicates cannot run or reveal those predicates until
    **Filters** reveals the search controls. Exit with the button or Escape. A mobile/restricted-browser fallback
    and development-site caution markings are supported.
 4. On a show, use the **Product order** spreadsheet to enter required/spare quantities, notes and unit rental prices.
+   Products sort by full category/subcategory path and name. Revision, copy, package and accessory tools are under
+   collapsible advanced controls.
    All products are shown initially, including products without stock. Draft changes autosave with version checks,
    but do not automatically create revisions. Create the initial order explicitly before creating any revision;
    each revision is a separate manual action and preserves an immutable snapshot.
@@ -114,8 +121,16 @@ with restricted financial predicates cannot run or reveal those predicates until
    **Admin › Settings › Business** to match your company. Existing show client names are migrated into this field.
    The location field has a create button that opens a modal and selects the new location without leaving the form.
 5. Open **Operations** and scan or select the show **before** choosing prep, pick, dispatch, return or QC, then scan
-   stock using a keyboard-wedge scanner or enter its tag/serial/barcode manually. Fullscreen mode provides large
-   counters and distinct success/warning/error sounds. Every operation creates a logged receipt; safe retries do not
+   stock using a keyboard-wedge scanner or enter its tag/serial/barcode manually. Product cards have red borders for
+   unscanned stock, yellow for partial quantities/warnings, and green checks for correct quantities; outstanding
+   products sort above completed ones. Giant success/warning/error symbols appear only in fullscreen.
+   **Finish partial session & print receipt** freezes just that operator's scans for the selected step, together with
+   show progress. No step or entire show needs to be complete. Continue another session later; finishing never releases
+   stock, but Return does. Sessions support up to 2,000 scans per receipt and safe finish retries.
+   Before the first stock scan, **Configure this show’s steps / optional QC** selects outbound stages and whether QC
+   is used. Return is mandatory; skipped stages advance automatically while retaining stock safeguards. Started shows
+   keep their workflow to protect physical history. Install migration `0011_operation_sessions.sql` on existing installs.
+   Distinct scan sounds remain available. Every operation creates a logged receipt; safe retries do not
    record an operation twice. Show labels and paperwork always use **PDF417**, independently of the product barcode
    setting; a 2D scanner that supports PDF417 is required to scan them.
 6. Open **Reports › My reports** (`/reports/custom`) to build private, reusable custom reports.

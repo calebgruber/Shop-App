@@ -73,7 +73,7 @@ if (is_post()) {
                 assets_lock_identifiers();
                 $b = DB::one('SELECT * FROM asset_barcodes WHERE id = ? AND asset_id = ?', [id_in('barcode_id') ?? 0, $id]);
                 if (!$b) { return false; }
-                if (DB::value("SELECT `value` FROM settings WHERE `key`='assets.structured_tags'") === '1' && (int) DB::value('SELECT COUNT(*) FROM asset_barcodes WHERE asset_id=?', [$id]) <= 1) { return false; }
+                if (!assets_can_remove_barcode($b)) { return false; }
                 DB::delete('asset_barcodes', ['id' => $b['id']]);
                 audit('asset.barcode_remove', 'asset', $id, ['barcode' => $b['value']]);
                 return true;

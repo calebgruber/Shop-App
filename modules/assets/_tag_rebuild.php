@@ -86,7 +86,7 @@ function assets_structured_plan(string $format): array
     $categories = array_column(DB::all('SELECT id, parent_id, tag FROM asset_categories ORDER BY id FOR UPDATE'), null, 'id');
     $types = array_column(DB::all('SELECT id, category_id, tag, tracking_mode FROM asset_types ORDER BY id FOR UPDATE'), null, 'id');
     $stock = DB::all('SELECT id, asset_type_id, tag, serial FROM assets ORDER BY id FOR UPDATE');
-    $barcodes = DB::all('SELECT id, asset_id, location_id, value, type FROM asset_barcodes ORDER BY id FOR UPDATE');
+    $barcodes = DB::all('SELECT id, asset_id, location_id, value, type, notes FROM asset_barcodes ORDER BY id FOR UPDATE');
     // Namespace writers hold the mutex; a consistent read avoids taking order
     // locks after stock locks, which would invert the show workflow lock order.
     $orders = DB::all('SELECT project_id, barcode FROM project_orders ORDER BY project_id');
@@ -95,7 +95,9 @@ function assets_structured_plan(string $format): array
     foreach ($barcodes as $barcode) {
         if ($barcode['asset_id'] !== null) {
             if ($barcode['location_id'] !== null) { throw new DomainException('A barcode is attached to both stock and a location; correct it before regeneration.'); }
-            $stockBarcodes[(int) $barcode['asset_id']][] = $barcode;
+            if (!assets_is_sku_barcode($barcode)) {
+                $stockBarcodes[(int) $barcode['asset_id']][] = $barcode;
+            }
         }
     }
     $plan = $used = $sequences = $bases = [];

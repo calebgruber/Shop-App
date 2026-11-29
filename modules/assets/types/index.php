@@ -11,6 +11,7 @@ page([
         . '<a href="' . e(url_with(['view' => 'grid', 'page' => null])) . '" class="btn btn-icon' . ($view === 'grid' ? ' active' : '') . '" title="Grid view" aria-label="Grid view">' . icon('layout-grid') . '</a>'
         . '</div>'
         . btn('30-day availability', url('assets/availability'), 'calendar', 'btn-outline-primary')
+        . (can('assets.create') ? btn('Import CSV', url('assets/types/import'), 'upload', 'btn-outline-primary') : '')
         . (can('assets.create') ? btn('New product / model', url('assets/types/new'), 'plus') : '')
         . '</div>',
 ]);

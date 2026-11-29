@@ -34,13 +34,47 @@ if (query('operations_api') === 'live') {
         $receipt = json_decode($operation['receipt_json'],true);
         $receipts[] = ['operation_id'=>(int)$operation['id'],'receipt'=>projects_order_public_receipt($receipt)];
     }
-    json_response(['allocations'=>$allocations,'receipts'=>$receipts,'version'=>(int)projects_order_header($pid)['version']]);
+    json_response(['allocations'=>$allocations,'products'=>projects_operation_products($pid),'steps'=>projects_operation_steps($pid),'receipts'=>$receipts,'version'=>(int)projects_order_header($pid)['version']]);
 }
 if (is_post()) {
+    if ($project && in_array(input('action'),['operation_finish','operation_workflow'],true)) {
+        require_perm('operations.manage');
+        if (!csrf_valid()) json_response(['error'=>'Your session expired. Reload before continuing.'],419);
+        try {
+            if (input('action')==='operation_finish') {
+                $result = projects_operation_finish($project);
+                json_response($result,isset($result['error']) ? 409 : 200);
+            }
+            $steps = input('steps',[]);
+            if (!is_array($steps)) throw new InvalidArgumentException('Invalid workflow.');
+            $steps = projects_operation_validate_steps($steps);
+            projects_order_transaction(function () use ($pid,$steps) {
+                DB::one('SELECT id FROM projects WHERE id=? FOR UPDATE',[$pid]);
+                if (!projects_load($pid)) throw new InvalidArgumentException('This show was deleted.');
+                if (DB::value('SELECT 1 FROM project_assets WHERE project_id=? AND (prepared_quantity>0 OR picked_quantity>0 OR dispatched_quantity>0 OR returned_quantity>0 OR qc_quantity>0) LIMIT 1',[$pid])) {
+                    throw new InvalidArgumentException('Steps cannot change after stock processing starts. Use a new show for a different workflow.');
+                }
+                DB::run('INSERT INTO project_operation_workflows (project_id,steps_json) VALUES (?,?) ON DUPLICATE KEY UPDATE steps_json=VALUES(steps_json)',[$pid,json_encode($steps,JSON_THROW_ON_ERROR)]);
+                audit('project.operation_workflow','project',$pid,['steps'=>$steps]);
+            });
+            flash('success','Show operation steps saved.');
+            redirect('operations/'.$steps[0],['show_id'=>$pid]);
+        } catch (InvalidArgumentException | JsonException $error) {
+            if (input('action')==='operation_workflow') {
+                flash('danger',$error->getMessage());
+                redirect('operations/'.$scanOperation,['show_id'=>$pid]);
+            }
+            json_response(['error'=>$error->getMessage()],422);
+        }
+    }
     if (!$project || input('action') !== 'order_scan') {
         json_response(['error'=>'Select a valid show before recording an operation.'],422);
     }
     require APP_ROOT . '/modules/projects/shows/_order_actions.php';
+}
+$enabledSteps = $project ? projects_operation_steps($pid) : array_keys($labels);
+if ($project && !in_array($scanOperation,$enabledSteps,true)) {
+    redirect('operations/'.$enabledSteps[0],['show_id'=>$pid]);
 }
 page(['title'=>$project ? $labels[$scanOperation] : 'Select a show','pretitle'=>'Operations — select show first']);
 $endpoint = url('operations/'.$scanOperation,['show_id'=>$pid]);
@@ -63,8 +97,17 @@ $endpoint = url('operations/'.$scanOperation,['show_id'=>$pid]);
 </div>
 <?php if ($project): ?>
 <div class="d-flex flex-wrap gap-2 mb-3" aria-label="Operations for selected show">
-    <?php foreach ($labels as $operation=>$label): ?><a class="btn <?= $operation===$scanOperation ? 'btn-primary' : '' ?>" href="<?= e(url('operations/'.$operation,['show_id'=>$pid])) ?>"><?= e($label) ?></a><?php endforeach; ?>
+    <?php foreach ($enabledSteps as $operation): $label=$labels[$operation]; ?><a class="btn <?= $operation===$scanOperation ? 'btn-primary' : '' ?>" href="<?= e(url('operations/'.$operation,['show_id'=>$pid])) ?>"><?= e($label) ?></a><?php endforeach; ?>
 </div>
+<?php if (can('operations.manage')): ?>
+<details class="card mb-3"><summary class="card-body">Configure this show’s steps / optional QC</summary><form method="post" class="card-body pt-0">
+    <?= csrf_field() ?><input type="hidden" name="action" value="operation_workflow">
+    <p class="text-secondary">Choose the steps used by this show before its first stock scan. Skipped stages advance automatically while stock remains held until Return. Return is required; QC is optional. Each step can be finished in partial sessions over multiple days.</p>
+    <div class="d-flex flex-wrap gap-3 mb-3"><?php foreach (projects_operation_labels() as $step=>$label): ?><label class="form-check"><input class="form-check-input" type="checkbox" name="steps[]" value="<?= e($step) ?>" <?= in_array($step,$enabledSteps,true) ? 'checked' : '' ?> <?= $step==='return' ? 'disabled' : '' ?>><span class="form-check-label"><?= e($label) ?></span></label><?php endforeach; ?></div>
+    <input type="hidden" name="steps[]" value="return">
+    <button class="btn btn-sm" type="submit">Save show steps</button>
+</form></details>
+<?php endif; ?>
 <div class="card"><div class="card-header"><h3 class="card-title">2. <?= e($labels[$scanOperation]) ?> stock for <?= e($project['name']) ?></h3>
     <?php if (can('projects.view')): ?><a class="btn btn-sm ms-auto" href="<?= e(url('projects/shows/'.$pid,['tab'=>'order'])) ?>">Open product order</a><?php endif; ?>
 </div><?php require APP_ROOT . '/modules/projects/shows/_tab_scan.php'; ?></div>
