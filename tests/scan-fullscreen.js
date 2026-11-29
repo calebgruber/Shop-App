@@ -13,7 +13,8 @@ class Element {
     append(...children) { this.children.push(...children); }
     replaceChildren(...children) { this.children = children; }
 }
-const elements = Object.fromEntries(['scanProductCards', 'scanSingleProduct', 'scanGiantFeedback'].map(id => [id, new Element()]));
+const elements = Object.fromEntries(['scanProductCards', 'scanSingleProduct', 'scanGiantFeedback', 'scanClearWarnings'].map(id => [id, new Element()]));
+elements.scanClearWarnings.addEventListener = function (name, callback) { this.callback = callback; };
 let finishClicks = 0, keyHandler;
 elements.scanFinish = {click() { finishClicks++; }};
 const box = {value: '', addEventListener(name, handler) { keyHandler = handler; }};
@@ -23,8 +24,12 @@ const product = (id, name, actual) => ({asset_type_id: id, name, category: 'Audi
 const products = new Map([[2, product(2, 'Beta', 0)], [1, product(1, 'Alpha', 1)]]);
 const warnings = new Map(), fields = {pick: 'picked_quantity'}, operation = () => 'pick', form = {};
 const context = vm.createContext({document, panel, box, products, warnings, fields, operation, form, allComplete: false, finishedComplete: false});
+context.focus = () => {};
 vm.runInContext(renderSource + '\nthis.renderProducts = renderProducts;', context);
 vm.runInContext(keySource, context);
+const clearListener = source.match(/    document\.getElementById\('scanClearWarnings'\)\.addEventListener[^\n]+/);
+assert(clearListener);
+vm.runInContext(clearListener[0], context);
 
 context.renderProducts();
 assert.match(elements.scanSingleProduct.children[0].children[0].textContent, /Alpha/);
@@ -52,11 +57,13 @@ assert.strictEqual(finishClicks, 1);
 box.value = '';
 warnings.set(2, 'Scan warning');
 context.renderProducts();
+assert.strictEqual(elements.scanClearWarnings.hidden, false);
 keyHandler({key: 'Enter', preventDefault() { throw new Error('warning was ignored'); }});
 assert.match(elements.scanSingleProduct.children[0].children[0].textContent, /Beta/);
 document.fullscreenElement = null;
-warnings.clear();
-context.renderProducts();
+elements.scanClearWarnings.callback();
+assert.strictEqual(warnings.size, 0);
+assert.strictEqual(elements.scanClearWarnings.hidden, true);
 keyHandler({key: 'Enter', preventDefault() { throw new Error('non-fullscreen Enter was intercepted'); }});
 assert.strictEqual(finishClicks, 1);
 let singleView = true;

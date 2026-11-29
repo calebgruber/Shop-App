@@ -27,6 +27,8 @@ $canExportReceipts = can('reports.view') && can('reports.export');
 #showScanPanel:fullscreen #scanViewControls .btn, #showScanPanel:fullscreen #showScanForm .form-control,
 #showScanPanel:fullscreen #showScanForm .form-select, #showScanPanel:fullscreen #showScanForm .btn { font-size: clamp(1.1rem,1.8vw,1.7rem); }
 #showScanPanel:fullscreen #scanStatus { margin-bottom: .5rem; }
+#showScanPanel:fullscreen #scanLiveStatus:not(.scan-live-error) { display: none; }
+#showScanPanel:fullscreen #scanLiveStatus.scan-live-error { font-size: clamp(1.1rem,1.8vw,1.7rem); font-weight: 700; color: #b42318 !important; }
 #showScanPanel:fullscreen #scanGiantFeedback { font-size: clamp(2.5rem,5vw,5rem); }
 #showScanPanel:fullscreen.scan-view-single #scanProductCards { display: none; }
 #showScanPanel:fullscreen.scan-view-single #scanSingleProduct { display: block; }
@@ -67,9 +69,10 @@ $canExportReceipts = can('reports.view') && can('reports.export');
     <?php else: ?><div class="alert alert-info">Scanning requires operations management permission.</div><?php endif; ?>
     <div class="alert alert-info mt-3" id="scanStatus" role="status" aria-live="assertive">Ready. Choose an operation, then scan.</div>
     <div id="scanGiantFeedback" aria-hidden="true">⚠</div>
-    <p id="scanLiveStatus" class="text-secondary small scan-normal-only" role="status">Counters and receipts refresh every five seconds while this page is visible.</p>
+    <p id="scanLiveStatus" class="text-secondary small" role="status">Counters and receipts refresh every five seconds while this page is visible.</p>
     <button type="button" class="btn btn-sm mb-3 scan-normal-only" id="scanFocus">Focus scan box</button>
     <button type="button" class="btn btn-sm mb-3" id="scanRetry" hidden>Retry same operation safely</button>
+    <button type="button" class="btn btn-warning mb-3" id="scanClearWarnings" hidden>Acknowledge scan warnings</button>
     <?php if (can('operations.manage')): ?><button type="button" class="btn btn-success mb-3" id="scanFinish">Finish partial session<?= $canExportReceipts ? ' & print receipt' : '' ?></button><a id="scanSessionReceipt" class="btn mb-3" hidden>Print finished session receipt</a><?php endif; ?>
     <p class="text-secondary small scan-normal-only">Red: not scanned · Yellow: partial / warning · Green ✓: correct. Outstanding products stay above completed products. Return targets physically prepared stock; QC targets returned stock.</p>
     <div id="scanSingleProduct" aria-live="polite"></div>
@@ -140,6 +143,7 @@ $canExportReceipts = can('reports.view') && can('reports.export');
         const giant=document.getElementById('scanGiantFeedback');
         giant.textContent=allComplete ? '✓' : '⚠';
         giant.className=allComplete ? 'text-success' : 'text-warning';
+        document.getElementById('scanClearWarnings').hidden=warnings.size===0;
     }
     const receiptIds = new Set(<?= json_encode(array_map('intval',array_column($operations,'id'))) ?>);
     let lastOperation = Math.max(0,...receiptIds);
@@ -197,7 +201,7 @@ $canExportReceipts = can('reports.view') && can('reports.export');
         try {
             const endpoint = <?= json_encode($endpoint,JSON_HEX_TAG) ?>;
             const response = await fetch(endpoint+(endpoint.includes('?')?'&':'?')+new URLSearchParams({operations_api:'live',after_id:String(lastOperation)}),{headers:{Accept:'application/json'},cache:'no-store'});
-            if(!response.ok) { document.getElementById('scanLiveStatus').textContent='Live updates unavailable; last known counters are shown.'; return; }
+            if(!response.ok) { liveStatus('Live updates unavailable; last known counters are shown.',true); return; }
             const result = await response.json();
             if(busy || pending || finishing) return;
             result.receipts.forEach(receipt); result.allocations.forEach(updateAllocation);
@@ -206,9 +210,13 @@ $canExportReceipts = can('reports.view') && can('reports.export');
             lastOperation = Math.max(lastOperation,...result.receipts.map(r=>r.operation_id));
             const current = new Set(result.allocations.map(r=>String(r.asset_id)));
             document.querySelectorAll('#scanAllocationRows tr').forEach(row=>{ if(!current.has(row.dataset.asset)) row.remove(); });
-            document.getElementById('scanLiveStatus').textContent='Live counters updated '+new Date().toLocaleTimeString();
-        } catch(error) { document.getElementById('scanLiveStatus').textContent='Connection interrupted; last known counters are shown.'; }
+            liveStatus('Live counters updated '+new Date().toLocaleTimeString(),false);
+        } catch(error) { liveStatus('Connection interrupted; last known counters are shown.',true); }
         finally { polling = false; }
+    }
+    function liveStatus(message,failed) {
+        const element=document.getElementById('scanLiveStatus');
+        element.textContent=message; element.classList.toggle('scan-live-error',failed);
     }
     setInterval(poll,5000);
     document.addEventListener('visibilitychange',()=>{ if(!document.hidden) poll(); });
@@ -249,6 +257,7 @@ $canExportReceipts = can('reports.view') && can('reports.export');
         document.getElementById('scanFinish')?.click();
     });
     retry.addEventListener('click',() => { unlockAudio(); send(); }); document.getElementById('scanFocus').addEventListener('click',focus);
+    document.getElementById('scanClearWarnings').addEventListener('click',() => { warnings.clear(); renderProducts(); focus(); });
     document.getElementById('scanAudio').addEventListener('change',unlockAudio);
     document.getElementById('scanOperation')?.addEventListener('change',event => {
         document.getElementById('scanFullscreenOperation').textContent=event.target.selectedOptions[0]?.textContent || event.target.value;
