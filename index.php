@@ -13,7 +13,8 @@ if (PHP_VERSION_ID < 80100) {
     $rmsProblems[] = 'PHP 8.1 or newer is required, this server is running PHP ' . PHP_VERSION
         . '. In cPanel open "MultiPHP Manager" (or "Select PHP Version") and choose PHP 8.1, 8.2 or 8.3 for this domain.';
 }
-$rmsExtensions = array('pdo_mysql', 'mbstring', 'fileinfo', 'dom', 'openssl', 'json', 'ctype', 'session');
+$rmsExtensions = array('pdo_mysql', 'mbstring', 'fileinfo', 'dom', 'openssl', 'json', 'ctype', 'session',
+    'gd', 'iconv', 'libxml', 'simplexml', 'xml', 'xmlreader', 'xmlwriter', 'zip', 'zlib');
 foreach ($rmsExtensions as $rmsExt) {
     if (!extension_loaded($rmsExt)) {
         $rmsProblems[] = 'The PHP extension "' . $rmsExt . '" is not enabled. In cPanel open "Select PHP Version" › Extensions'

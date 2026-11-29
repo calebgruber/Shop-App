@@ -114,6 +114,12 @@ $assert($rows[0]['subcategory'] === 'Moving Heads' && $rows[0]['name'] === 'Spot
 $assert($rows[0]['default_note'] === "Notes,\nsecond line", 'multiline quoted notes');
 $assert(!function_exists('assets_barcode_svg'), 'CSV parsing does not load the barcode renderer');
 $assert(!$rows[0]['errors'] && $rows[0]['shop_quantity'] === '0', 'zero stock is valid');
+$tabStream = fopen('php://memory', 'r+');
+fwrite($tabStream, "Product Name\tQty\tNotes\nAmp\t2\tChecked\n");
+rewind($tabStream);
+$tabRows = assets_csv_parse($tabStream, null, "\t");
+fclose($tabStream);
+$assert($tabRows[0]['name'] === 'Amp' && $tabRows[0]['shop_quantity'] === '2' && $tabRows[0]['default_note'] === 'Checked', 'TSV spreadsheet values auto-map by header');
 $assert(count(assets_csv_preview($rows)) === 2 && !assets_csv_preview($rows)[0]['errors'], 'valid preview');
 $assert(!function_exists('assets_barcode_svg'), 'SKU alias preview does not require barcode rendering dependencies');
 $duplicates = $parse($header . "Lighting,Heads,First,SAME,1,ea,,\nLighting,Cables,Second,same,2,ea,,\nLighting,Cables,Third,UNIQUE,3,ea,,\n");

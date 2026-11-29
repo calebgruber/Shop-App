@@ -47,14 +47,17 @@ function assets_csv_detect_mapping(array $headers): array
 }
 
 /** Read the first record as headers, preserving unknown/blank/repeated labels. */
-function assets_csv_read($stream): array
+function assets_csv_read($stream, string $delimiter = ','): array
 {
+    if (!in_array($delimiter, [',', "\t"], true)) {
+        throw new DomainException('Unsupported spreadsheet delimiter.');
+    }
     $start = ftell($stream);
     if (fread($stream, 3) !== "\xEF\xBB\xBF") { fseek($stream, $start); }
     $start = ftell($stream);
-    $headers = fgetcsv($stream, 0, ',', '"', '');
+    $headers = fgetcsv($stream, 0, $delimiter, '"', '');
     if (!$headers) { throw new DomainException('The CSV is empty.'); }
-    if (!assets_csv_record_valid($stream, $start)) { throw new DomainException('The CSV header has malformed quoting.'); }
+    if (!assets_csv_record_valid($stream, $start, $delimiter)) { throw new DomainException('The CSV header has malformed quoting.'); }
     $headers[0] = preg_replace('/^\xEF\xBB\xBF/', '', (string) $headers[0]);
     $headers = array_map(fn ($s) => (string) $s, $headers);
     if (count($headers) > 100) { throw new DomainException('Import at most 100 columns per file.'); }
@@ -62,13 +65,13 @@ function assets_csv_read($stream): array
     $record = 1;
     while (true) {
         $start = ftell($stream);
-        $cells = fgetcsv($stream, 0, ',', '"', '');
+        $cells = fgetcsv($stream, 0, $delimiter, '"', '');
         if ($cells === false) { break; }
         $record++;
         if ($cells === [null]) { continue; }
         if (count($rows) >= 1000) { throw new DomainException('Import at most 1,000 rows per file.'); }
         $row = ['row' => $record, 'cells' => $cells, 'errors' => []];
-        if (!assets_csv_record_valid($stream, $start)) { $row['errors'][] = 'Malformed CSV quoting; double embedded quotes inside quoted fields.'; }
+        if (!assets_csv_record_valid($stream, $start, $delimiter)) { $row['errors'][] = 'Malformed CSV quoting in the spreadsheet; double embedded quotes inside quoted fields.'; }
         if (count($cells) > count($headers)) { $row['errors'][] = 'Column count exceeds the header.'; }
         $rows[] = $row;
     }
@@ -122,10 +125,131 @@ function assets_csv_map(array $raw, $mapping): array
     return $rows;
 }
 
-/** Existing callers get automatic positional mapping; the UI can override it. */
-function assets_csv_parse($stream, ?array $mapping = null): array
+/** Read the first sheet from a spreadsheet file without evaluating formulas. */
+function assets_csv_read_workbook(string $path, string $extension): array
 {
-    $raw = assets_csv_read($stream);
+    $types = [
+        'xlsx'=>'Xlsx','xlsm'=>'Xlsx','xltx'=>'Xlsx','xltm'=>'Xlsx',
+        'xls'=>'Xls','xlt'=>'Xls','ods'=>'Ods','gnumeric'=>'Gnumeric',
+        'xml'=>'Xml','slk'=>'Slk','html'=>'Html','htm'=>'Html',
+    ];
+    if (!isset($types[$extension])) {
+        throw new DomainException('Choose a supported spreadsheet: XLSX, XLS, XLSM, ODS, Gnumeric, XML, SYLK, HTML, CSV or TSV.');
+    }
+    if (in_array($extension, ['xlsx','xlsm','xltx','xltm','ods'], true)) {
+        assets_csv_validate_workbook_archive($path);
+    }
+    $autoload = APP_ROOT . '/vendor/autoload.php';
+    if (!is_file($autoload)) {
+        throw new DomainException('Spreadsheet import is unavailable because Composer dependencies are not installed.');
+    }
+    require_once $autoload;
+    try {
+        $reader = \PhpOffice\PhpSpreadsheet\IOFactory::createReader($types[$extension]);
+        $reader->setReadDataOnly(true);
+        $reader->setReadEmptyCells(false);
+        $reader->setAllowExternalImages(false);
+        $sheets = $reader->listWorksheetInfo($path);
+        if (!$sheets || empty($sheets[0]['worksheetName'])) {
+            throw new DomainException('The spreadsheet has no readable worksheets.');
+        }
+        $info = $sheets[0];
+        if ((int)($info['totalColumns'] ?? 0) > 100) {
+            throw new DomainException('Import at most 100 worksheet columns.');
+        }
+        if ((int)($info['totalRows'] ?? 0) > 1001) {
+            throw new DomainException('Import at most 1,000 product rows plus one header row.');
+        }
+        $sheetName = $info['worksheetName'];
+        $reader->setLoadSheetsOnly($sheetName);
+        $reader->setReadFilter(new class implements \PhpOffice\PhpSpreadsheet\Reader\IReadFilter {
+            public function readCell(string $columnAddress, int $row, string $worksheetName = ''): bool
+            {
+                return $row <= 1001
+                    && \PhpOffice\PhpSpreadsheet\Cell\Coordinate::columnIndexFromString($columnAddress) <= 100;
+            }
+        });
+        $spreadsheet = $reader->load($path);
+        try {
+            $sheet = $spreadsheet->getSheetByName($sheetName);
+            $lastRow = min(1001, max(1, $sheet->getHighestDataRow()));
+            $lastColumn = min(100, max(1, \PhpOffice\PhpSpreadsheet\Cell\Coordinate::columnIndexFromString($sheet->getHighestDataColumn())));
+            $range = 'A1:' . \PhpOffice\PhpSpreadsheet\Cell\Coordinate::stringFromColumnIndex($lastColumn) . $lastRow;
+            $matrix = $sheet->rangeToArray($range, null, false, false, false);
+        } finally {
+            $spreadsheet->disconnectWorksheets();
+        }
+    } catch (DomainException $error) {
+        throw $error;
+    } catch (Throwable $error) {
+        throw new DomainException('The spreadsheet could not be read. Check the file format and try again.');
+    }
+    if (!$matrix || !isset($matrix[0])) {
+        throw new DomainException('The spreadsheet is empty.');
+    }
+    $toText = static function (mixed $value): string {
+        if ($value === null) { return ''; }
+        if (is_scalar($value)) { return (string)$value; }
+        if (is_object($value) && method_exists($value, '__toString')) { return (string)$value; }
+        return '';
+    };
+    $headers = array_map($toText, array_shift($matrix));
+    $rows = [];
+    $totalTextBytes = array_sum(array_map(static fn($header)=>strlen($header),$headers));
+    foreach ($matrix as $index => $cells) {
+        $cells = array_map($toText, $cells);
+        foreach ($cells as $cell) {
+            $totalTextBytes += strlen($cell);
+            if ($totalTextBytes > 5 * 1024 * 1024) {
+                throw new DomainException('Imported worksheet text is limited to 5 MB.');
+            }
+        }
+        if (count(array_filter($cells, static fn($value)=>$value !== '')) === 0) { continue; }
+        if (count($rows) >= 1000) {
+            throw new DomainException('Import at most 1,000 product rows.');
+        }
+        $rows[] = ['row'=>$index + 2,'cells'=>$cells,'errors'=>[]];
+    }
+    if (!$rows) {
+        throw new DomainException('The spreadsheet contains no product rows.');
+    }
+    return ['headers'=>$headers,'rows'=>$rows];
+}
+
+/** Cap the expanded ZIP size before a workbook reader processes untrusted XML. */
+function assets_csv_validate_workbook_archive(string $path): void
+{
+    if (!class_exists(ZipArchive::class)) {
+        throw new DomainException('Enable the PHP zip extension to import XLSX and ODS spreadsheets.');
+    }
+    $archive = new ZipArchive();
+    if ($archive->open($path) !== true) {
+        throw new DomainException('The workbook is not a valid XLSX/ODS archive.');
+    }
+    try {
+        if ($archive->numFiles > 1000) {
+            throw new DomainException('The workbook contains too many internal files.');
+        }
+        $expanded = 0;
+        for ($i=0; $i<$archive->numFiles; $i++) {
+            $stat = $archive->statIndex($i);
+            if (!$stat || !isset($stat['size']) || $stat['size'] < 0) {
+                throw new DomainException('The workbook contains an invalid internal file.');
+            }
+            $expanded += (int)$stat['size'];
+            if ($expanded > 50 * 1024 * 1024) {
+                throw new DomainException('The expanded workbook must be at most 50 MB.');
+            }
+        }
+    } finally {
+        $archive->close();
+    }
+}
+
+/** Existing callers get automatic positional mapping; the UI can override it. */
+function assets_csv_parse($stream, ?array $mapping = null, string $delimiter = ','): array
+{
+    $raw = assets_csv_read($stream, $delimiter);
     return assets_csv_map($raw, $mapping ?? assets_csv_detect_mapping($raw['headers']));
 }
 
@@ -136,13 +260,16 @@ function assets_csv_session_valid($saved, $token): bool
         && hash_equals($saved['token'], $token) && $saved['expires'] >= time();
 }
 
-function assets_csv_record_valid($stream, int $start): bool
+function assets_csv_record_valid($stream, int $start, string $delimiter = ','): bool
 {
     $end = ftell($stream);
     fseek($stream, $start);
     $record = fread($stream, $end - $start);
     fseek($stream, $end);
-    return (bool) preg_match('/^(?:"(?:[^"]|"")*"|[^",\r\n]*)(?:,(?:"(?:[^"]|"")*"|[^",\r\n]*))*\r?\n?\z/sD', $record);
+    $quoted = '"(?:[^"]|"")*"';
+    $unquoted = $delimiter === "\t" ? '[^"\t\r\n]*' : '[^",\r\n]*';
+    $separator = $delimiter === "\t" ? "\t" : ',';
+    return (bool) preg_match('/^(?:' . $quoted . '|' . $unquoted . ')(?:' . preg_quote($separator, '/') . '(?:' . $quoted . '|' . $unquoted . '))*\r?\n?\z/sD', $record);
 }
 
 /** Create-only import: neither a duplicate SKU nor a matching name updates stock. */

@@ -65,7 +65,9 @@ with restricted financial predicates cannot run or reveal those predicates until
    enforce a finite stock limit. Set the universal barcode format in **Admin › Settings › Business**.
    **Assets › Barcodes** also provides a searchable advanced barcode-type selector when registering a label.
    **Assets › Products › Import CSV** follows **Upload → Map columns → Validated preview → Confirm import**.
-   Upload UTF-8, comma-separated CSV (up to 2 MB, 1,000 products and 100 columns); the first row is recognized as
+   Upload XLSX, XLSM, XLTX/XLTM, XLS/XLT, ODS, Gnumeric, SpreadsheetML XML, SYLK, HTML, CSV or TSV spreadsheets
+   (up to 2 MB, 1,000 products and 100 columns);
+   workbook imports use the first worksheet and the first row is recognized as
    headers. Review the suggested destination for each column, identified by its number, original header and sample
    values. Common aliases such as `Product Name`, `Qty` and `Notes` are recognized. Unknown, blank or repeated
    headers are accepted: unknown columns and later duplicate destination suggestions default to **Ignore**.
@@ -75,7 +77,8 @@ with restricted financial predicates cannot run or reveal those predicates until
    row needs a nonblank name. Ignored values are not field-validated. Blank optional cells and repeated category
    values across products are allowed. Unmapped or blank `shop_quantity` defaults to **0**; mapped nonblank stock
    must be a whole number from 0 to 1,000,000. Missing trailing cells are blank; extra cells or malformed quoting
-   produce errors. Quoted commas and multiline text are supported.
+   produce errors. Quoted commas and multiline text are supported. XLSX/ODS expanded workbook data is limited to 50 MB.
+   Spreadsheet workbooks are read as values only; formulas are not evaluated.
    Remap and preview again without reuploading for 30 minutes after upload. Submitting any mapping or a new upload
    invalidates the previous confirmation. No inventory is written until confirmation; invalid rows must be corrected
    or explicitly skipped. Each row creates a new bulk product and stock record; existing products are never updated,
@@ -220,7 +223,8 @@ with restricted financial predicates cannot run or reveal those predicates until
 2. **Upload the files.** Upload the repository contents to `public_html/` (or a sub-folder, or a sub-domain's
    document root) with *File Manager* or Git™ Version Control.
 3. **Pick a PHP version.** In cPanel › *MultiPHP Manager*, select **PHP 8.1 or newer**. Make sure these extensions are
-   enabled: `pdo_mysql`, `mbstring`, `fileinfo`, `openssl`, `dom`.
+   enabled: `pdo_mysql`, `mbstring`, `fileinfo`, `openssl`, `dom`, `gd`, `iconv`, `libxml`, `simplexml`,
+   `xml`, `xmlreader`, `xmlwriter`, `zip` and `zlib` (the spreadsheet reader uses these extensions).
 4. **Check permissions.** `storage/` (and its sub-folders) and `app/config/` must be writable by PHP. The default
    cPanel permissions (755 folders, 644 files) normally work.
 5. **Run the installer.** Visit `https://your-domain/install`. Enter the database details, your business name and

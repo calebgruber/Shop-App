@@ -49,13 +49,22 @@ if (is_post()) {
         } elseif (input('action') === 'upload') {
             unset($_SESSION['assets_csv_preview'], $_SESSION['assets_csv_upload']);
             $file = $_FILES['csv'] ?? [];
-            if (($file['error'] ?? UPLOAD_ERR_NO_FILE) !== UPLOAD_ERR_OK || !is_uploaded_file($file['tmp_name'] ?? '')) {
-                throw new DomainException('Choose a CSV file that uploaded successfully.');
+            if (($file['error'] ?? UPLOAD_ERR_NO_FILE) !== UPLOAD_ERR_OK
+                || !is_string($file['tmp_name'] ?? null) || !is_uploaded_file($file['tmp_name'])
+                || !is_string($file['name'] ?? null) || !is_int($file['size'] ?? null)) {
+                throw new DomainException('Choose a CSV file or spreadsheet file that uploaded successfully.');
             }
-            if (($file['size'] ?? 0) > 2 * 1024 * 1024) { throw new DomainException('The file must be at most 2 MB.'); }
-            $stream = fopen($file['tmp_name'], 'rb');
-            if (!$stream) { throw new DomainException('The uploaded CSV could not be read.'); }
-            try { $raw = assets_csv_read($stream); } finally { fclose($stream); }
+            if ($file['size'] > 2 * 1024 * 1024) { throw new DomainException('The file must be at most 2 MB.'); }
+            $extension = strtolower(pathinfo($file['name'], PATHINFO_EXTENSION));
+            if (in_array($extension, ['xlsx','xlsm','xltx','xltm','xls','xlt','ods','gnumeric','xml','slk','html','htm'], true)) {
+                $raw = assets_csv_read_workbook($file['tmp_name'], $extension);
+            } elseif (in_array($extension, ['csv','tsv'], true)) {
+                $stream = fopen($file['tmp_name'], 'rb');
+                if (!$stream) { throw new DomainException('The uploaded spreadsheet could not be read.'); }
+                try { $raw = assets_csv_read($stream, $extension === 'tsv' ? "\t" : ','); } finally { fclose($stream); }
+            } else {
+                throw new DomainException('Choose an XLSX, XLS, XLSM, ODS, Gnumeric, XML, SYLK, HTML, CSV or TSV spreadsheet.');
+            }
             $_SESSION['assets_csv_upload'] = [
                 'raw' => $raw, 'mapping' => assets_csv_detect_mapping($raw['headers']),
                 'token' => bin2hex(random_bytes(24)), 'expires' => time() + 1800,
@@ -72,7 +81,8 @@ page(['title' => 'Import inventory CSV', 'back' => url('assets/types'), 'menu' =
 <?php if ($error !== ''): ?><div class="alert alert-danger" role="alert"><?= e($error) ?></div><?php endif; ?>
 <div class="card mb-3"><div class="card-body">
     <h2 class="card-title">Create products from CSV</h2>
-    <p id="csv-help">UTF-8, comma-separated CSV, up to 2 MB / 1,000 products / 100 columns. The first row is recognized as headers. Header example:<br>
+    <p id="csv-help">Upload XLSX, XLSM, XLS, ODS, Gnumeric, SpreadsheetML XML, SYLK, HTML, CSV or TSV files, up to 2 MB / 1,000 products / 100 columns.
+        For workbook files, the first worksheet and its first row are used as the header. XLSX/ODS expanded content is limited to 50 MB. Header example:<br>
         <code>category,category,name,sku,shop_quantity,unit,default_note,description</code></p>
     <p>After uploading, review the suggested mapping for every column. Common aliases such as <code>Product Name</code>,
         <code>Qty</code> and <code>Notes</code> are recognized; unknown columns default to Ignore.
@@ -89,8 +99,8 @@ page(['title' => 'Import inventory CSV', 'back' => url('assets/types'), 'menu' =
         existing category tags must already be valid.</p>
     <form method="post" enctype="multipart/form-data">
         <?= csrf_field() ?><input type="hidden" name="action" value="upload">
-        <label class="form-label" for="inventory-csv">Inventory CSV file</label>
-        <input class="form-control mb-3" type="file" id="inventory-csv" name="csv" accept=".csv,text/csv" required aria-describedby="csv-help">
+        <label class="form-label" for="inventory-csv">Inventory spreadsheet file</label>
+        <input class="form-control mb-3" type="file" id="inventory-csv" name="csv" accept=".csv,.tsv,.xlsx,.xls,.xlsm,.xltx,.xltm,.xlt,.ods,.gnumeric,.xml,.slk,.html,.htm,text/csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,application/vnd.ms-excel,application/vnd.oasis.opendocument.spreadsheet" required aria-describedby="csv-help">
         <button class="btn btn-primary" type="submit">Upload and map columns</button>
     </form>
 </div></div>
