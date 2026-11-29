@@ -12,6 +12,7 @@ class Element {
     constructor() { this.children = []; this.textContent = ''; this.className = ''; }
     append(...children) { this.children.push(...children); }
     replaceChildren(...children) { this.children = children; }
+    setAttribute() {}
 }
 const elements = Object.fromEntries(['scanProductCards', 'scanSingleProduct', 'scanClearWarnings'].map(id => [id, new Element()]));
 elements.scanClearWarnings.addEventListener = function (name, callback) { this.callback = callback; };
@@ -19,7 +20,7 @@ let finishClicks = 0, keyHandler;
 elements.scanFinish = {click() { finishClicks++; }};
 const box = {value: '', addEventListener(name, handler) { keyHandler = handler; }};
 const panel = {classList: {contains(name) { return name === 'scan-view-single'; }}};
-const document = {fullscreenElement: panel, getElementById(id) { return elements[id]; }, createElement() { return new Element(); }};
+const document = {fullscreenElement: panel, getElementById(id) { return elements[id]; }, createElement() { return new Element(); }, createTextNode(text) { const node = new Element(); node.textContent = text; return node; }};
 const product = (id, name, actual) => ({asset_type_id: id, name, category: 'Audio', expected: 2, identifier: id === 1 ? {label: 'SKU', value: '<123>'} : {label: 'Example stock tag (verify stock)', value: 'TAG-2'}, state: {picked_quantity: actual}});
 const products = new Map([[2, product(2, 'Beta', 0)], [1, product(1, 'Alpha', 1)]]);
 const warnings = new Map(), fields = {pick: 'picked_quantity'}, operation = () => 'pick', form = {};
@@ -32,25 +33,27 @@ assert(clearListener);
 vm.runInContext(clearListener[0], context);
 
 context.renderProducts();
-assert.match(elements.scanSingleProduct.children[0].children[0].textContent, /Alpha/);
-assert.strictEqual(elements.scanSingleProduct.children[0].children[2].textContent, 'SKU: <123>');
-assert.strictEqual(elements.scanSingleProduct.children[0].children[3].textContent, '1 / 2 scanned');
+assert.strictEqual(elements.scanSingleProduct.children[0].className, 'scan-single-stage scan-product-yellow');
+assert.match(elements.scanSingleProduct.children[0].children[0].children[1].textContent, /Alpha/);
+assert.strictEqual(elements.scanSingleProduct.children[0].children[0].children[2].children[1].textContent, '<123>');
+assert.strictEqual(elements.scanSingleProduct.children[0].children[1].children[1].textContent, '1 / 2');
+assert.strictEqual(elements.scanSingleProduct.children[0].children[1].children[0].textContent, 'Scanned / required');
 assert.match(elements.scanProductCards.children[0].children[0].children[0].textContent, /Beta/);
 assert.strictEqual(elements.scanProductCards.children[0].children[0].children[2].textContent, 'Example stock tag (verify stock): TAG-2');
 assert(!source.includes('scanGiantFeedback'), 'no persistent warning icon in the scanner');
 products.get(1).state.picked_quantity = 2;
 context.renderProducts();
-assert.match(elements.scanSingleProduct.children[0].children[0].textContent, /Beta/);
+assert.match(elements.scanSingleProduct.children[0].children[0].children[1].textContent, /Beta/);
 products.get(2).state.picked_quantity = 2;
 context.renderProducts();
-assert.match(elements.scanSingleProduct.children[0].children[0].textContent, /All items complete/);
+assert.match(elements.scanSingleProduct.children[0].children[0].textContent, /All items are ready/);
 const event = {key: 'Enter', preventDefault() { this.prevented = true; }};
 keyHandler(event);
 assert.strictEqual(event.prevented, true);
 assert.strictEqual(finishClicks, 1);
 context.finishedComplete = true;
 context.renderProducts();
-assert.match(elements.scanSingleProduct.children[0].children[1].textContent, /Session finished/);
+assert.match(elements.scanSingleProduct.children[0].children[0].textContent, /Session complete/);
 keyHandler({key: 'Enter', preventDefault() { throw new Error('finished session was repeated'); }});
 assert.strictEqual(finishClicks, 1);
 context.finishedComplete = false;
@@ -62,7 +65,7 @@ warnings.set(2, 'Scan warning');
 context.renderProducts();
 assert.strictEqual(elements.scanClearWarnings.hidden, false);
 keyHandler({key: 'Enter', preventDefault() { throw new Error('warning was ignored'); }});
-assert.match(elements.scanSingleProduct.children[0].children[0].textContent, /Beta/);
+assert.match(elements.scanSingleProduct.children[0].children[0].children[1].textContent, /Beta/);
 document.fullscreenElement = null;
 elements.scanClearWarnings.callback();
 assert.strictEqual(warnings.size, 0);

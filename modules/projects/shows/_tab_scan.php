@@ -37,8 +37,76 @@ $canExportReceipts = can('reports.view') && can('reports.export');
 #showScanPanel:fullscreen .scan-product { padding: 1.2rem 1.35rem; }
 #showScanPanel:fullscreen .scan-product h4 { font-size: clamp(1.15rem,1.5vw,1.45rem); }
 #showScanPanel:fullscreen .scan-product .scan-count { font-size: clamp(1.6rem,2.4vw,2.25rem); }
-#showScanPanel:fullscreen #scanSingleProduct .scan-product { max-width: 48rem; min-height: 14rem; justify-content: center; }
-#showScanPanel:fullscreen #scanSingleProduct .scan-product h4 { font-size: clamp(1.4rem,2vw,1.9rem); }
+#showScanPanel:fullscreen.scan-view-single { min-height: 100vh; display: flex; flex-direction: column; }
+#showScanPanel:fullscreen.scan-view-single #scanSingleProduct { flex: 1; display: flex; min-height: 0; }
+#showScanPanel:fullscreen #scanSingleProduct .scan-single-stage {
+    width: 100%; flex: 1; min-height: clamp(22rem,55vh,42rem); display: grid;
+    grid-template-columns: minmax(0,1.45fr) minmax(16rem,.8fr); gap: clamp(1.5rem,5vw,5rem);
+    align-items: center; padding: clamp(2rem,6vw,6rem); position: relative; overflow: hidden;
+    border: 1px solid rgba(120,135,155,.2); border-top: .5rem solid var(--scan-color);
+    border-radius: 1rem; background: linear-gradient(135deg,#fff 0%,#f8fafc 100%);
+    box-shadow: 0 1.25rem 3.5rem rgba(20,35,55,.1);
+}
+#showScanPanel:fullscreen #scanSingleProduct .scan-single-stage::after {
+    content: ''; position: absolute; width: 28rem; height: 28rem; right: -14rem; top: -15rem;
+    border-radius: 50%; background: color-mix(in srgb,var(--scan-color) 8%,transparent); pointer-events: none;
+}
+#showScanPanel:fullscreen #scanSingleProduct .scan-single-main,
+#showScanPanel:fullscreen #scanSingleProduct .scan-single-progress { position: relative; z-index: 1; }
+#showScanPanel:fullscreen #scanSingleProduct .scan-single-category {
+    color: var(--tblr-secondary-color,#667085); text-transform: uppercase; letter-spacing: .12em;
+    font-size: clamp(.85rem,1.15vw,1.05rem); font-weight: 700; margin: 0 0 1rem;
+}
+#showScanPanel:fullscreen #scanSingleProduct .scan-single-name {
+    font-size: clamp(2.4rem,6.6vw,6.5rem); line-height: 1.02; letter-spacing: -.045em;
+    font-weight: 750; margin: 0 0 1.6rem; overflow-wrap: anywhere;
+}
+#showScanPanel:fullscreen #scanSingleProduct .scan-single-identifier {
+    display: inline-flex; flex-direction: column; gap: .3rem; max-width: 100%;
+    padding: .8rem 1rem; border: 1px solid rgba(120,135,155,.25); border-radius: .65rem;
+    background: rgba(255,255,255,.82); color: var(--tblr-secondary-color,#667085);
+}
+#showScanPanel:fullscreen #scanSingleProduct .scan-single-identifier strong {
+    color: var(--tblr-body-color,#182433); font-family: var(--tblr-font-monospace,monospace);
+    font-size: clamp(1.1rem,2vw,1.8rem); overflow-wrap: anywhere;
+}
+#showScanPanel:fullscreen #scanSingleProduct .scan-single-progress {
+    border-left: 1px solid rgba(120,135,155,.25); padding-left: clamp(1.5rem,4vw,4rem);
+}
+#showScanPanel:fullscreen #scanSingleProduct .scan-single-label {
+    color: var(--tblr-secondary-color,#667085); text-transform: uppercase; letter-spacing: .1em;
+    font-size: .9rem; font-weight: 700; margin: 0 0 .5rem;
+}
+#showScanPanel:fullscreen #scanSingleProduct .scan-single-count {
+    font-size: clamp(3rem,7vw,7rem); line-height: .95; letter-spacing: -.05em; font-weight: 750;
+    margin: 0 0 1rem; font-variant-numeric: tabular-nums;
+}
+#showScanPanel:fullscreen #scanSingleProduct .scan-single-detail {
+    display: inline-flex; align-items: center; gap: .55rem; font-size: clamp(1rem,1.5vw,1.35rem);
+    font-weight: 600; margin: 0; overflow-wrap: anywhere;
+}
+#showScanPanel:fullscreen #scanSingleProduct .scan-single-state {
+    display: inline-grid; place-items: center; flex: 0 0 2rem; width: 2rem; height: 2rem;
+    border-radius: 50%; background: color-mix(in srgb,var(--scan-color) 12%,white); color: var(--scan-color);
+}
+#showScanPanel:fullscreen #scanSingleProduct .scan-single-complete {
+    display: grid; place-items: center; align-content: center; text-align: center;
+    width: 100%; flex: 1; min-height: clamp(22rem,55vh,42rem); padding: 3rem;
+    border: 1px solid rgba(47,179,68,.25); border-radius: 1rem;
+    background: linear-gradient(135deg,#fff 0%,#f1fbf3 100%); box-shadow: 0 1.25rem 3.5rem rgba(20,35,55,.1);
+}
+#showScanPanel:fullscreen #scanSingleProduct .scan-single-complete h3 {
+    font-size: clamp(2.4rem,6vw,5rem); font-weight: 750; letter-spacing: -.04em; margin: 0 0 .75rem;
+}
+#showScanPanel:fullscreen #scanSingleProduct .scan-single-complete p {
+    font-size: clamp(1rem,1.5vw,1.3rem); color: var(--tblr-secondary-color,#667085); margin: 0;
+}
+@media (max-width: 760px) {
+    #showScanPanel:fullscreen #scanSingleProduct .scan-single-stage { grid-template-columns: 1fr; gap: 1.5rem; padding: 1.5rem; }
+    #showScanPanel:fullscreen #scanSingleProduct .scan-single-name { font-size: clamp(2.1rem,11vw,4rem); }
+    #showScanPanel:fullscreen #scanSingleProduct .scan-single-progress { border-left: 0; border-top: 1px solid rgba(120,135,155,.25); padding: 1.25rem 0 0; }
+    #showScanPanel:fullscreen #scanSingleProduct .scan-single-count { font-size: clamp(3rem,15vw,5rem); }
+}
 </style>
 <div id="showScanPanel" class="card-body scan-view-single">
     <div class="d-flex flex-wrap align-items-center gap-3 mb-3">
@@ -133,14 +201,33 @@ $canExportReceipts = can('reports.view') && can('reports.export');
         const single=document.getElementById('scanSingleProduct');
         single.replaceChildren();
         const current=ordered.find(item=>item.color!=='green');
-        if(current) single.append(makeCard(current));
+        if(current) {
+            const stage=document.createElement('section'), main=document.createElement('div'), progress=document.createElement('div');
+            const category=document.createElement('p'), title=document.createElement('h3'), identifier=document.createElement('div');
+            const identifierLabel=document.createElement('span'), identifierValue=document.createElement('strong');
+            const countLabel=document.createElement('p'), count=document.createElement('p'), detail=document.createElement('p'), state=document.createElement('span');
+            stage.className='scan-single-stage scan-product-'+current.color; stage.setAttribute('aria-label','Current product');
+            main.className='scan-single-main'; progress.className='scan-single-progress';
+            category.className='scan-single-category'; category.textContent=current.p.category;
+            title.className='scan-single-name'; title.textContent=current.p.name;
+            identifier.className='scan-single-identifier';
+            identifierLabel.textContent=current.p.identifier?.label || 'Identifier unavailable';
+            identifierValue.textContent=current.p.identifier?.value || 'Scan the stock label';
+            identifier.append(identifierLabel,identifierValue);
+            countLabel.className='scan-single-label'; countLabel.textContent='Scanned / required';
+            count.className='scan-single-count'; count.textContent=current.actual+' / '+current.target;
+            detail.className='scan-single-detail'; state.className='scan-single-state';
+            state.setAttribute('aria-hidden','true');
+            const message=current.warning || (current.color==='green' ? 'Complete' : current.actual===0 ? 'Ready to scan' : current.actual<current.target ? current.target-current.actual+' remaining' : 'Too many scanned');
+            state.textContent=current.color==='green' ? '✓' : current.color==='yellow' ? '!' : '•';
+            detail.append(state,document.createTextNode(message));
+            main.append(category,title,identifier); progress.append(countLabel,count,detail); stage.append(main,progress); single.append(stage);
+        }
         else {
-            const message=document.createElement('div');
-            message.className='card card-body scan-product scan-product-'+(allComplete ? 'green' : 'yellow');
-            const title=document.createElement('h4');
-            title.textContent=allComplete ? '✓ All items complete' : 'No items to scan';
-            const detail=document.createElement('p');
-            detail.textContent=finishedComplete ? 'Session finished.' : allComplete && form ? 'Press Enter in the empty scan box to finish this session, or use Finish partial session.' : 'You can finish a partial session when ready.';
+            const message=document.createElement('section'), title=document.createElement('h3'), detail=document.createElement('p');
+            message.className='scan-single-complete';
+            title.textContent=allComplete ? (finishedComplete ? 'Session complete' : 'All items are ready') : 'No items in this order';
+            detail.textContent=finishedComplete ? 'This session has been finished.' : allComplete && form ? 'Press Enter in the empty scan box to finish this session, or use Finish partial session.' : 'You can finish a partial session when ready.';
             message.append(title,detail); single.append(message);
         }
         document.getElementById('scanClearWarnings').hidden=warnings.size===0;
