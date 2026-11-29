@@ -143,12 +143,17 @@ with restricted financial predicates cannot run or reveal those predicates until
 5. Open **Operations** and scan or select the show **before** choosing prep, pick, dispatch, return or QC, then scan
    stock using a keyboard-wedge scanner or enter its tag/serial/barcode manually. Product cards have red borders for
    unscanned stock, yellow for partial quantities/warnings, and green checks for correct quantities; outstanding
-   products sort above completed ones. Giant success/warning/error symbols appear only in fullscreen.
+   products sort above completed ones. Fullscreen offers a one-item-at-a-time view and an all-cards view; switch
+   between them without interrupting scans. Once all items are correct in the one-item view, press Enter in the
+   empty scan box to finish the session. Giant success/warning/error symbols appear only in fullscreen.
    **Finish partial session & print receipt** freezes just that operator's scans for the selected step, together with
    show progress. No step or entire show needs to be complete. Continue another session later; finishing never releases
    stock, but Return does. Sessions support up to 2,000 scans per receipt and safe finish retries.
-   Before the first stock scan, **Configure this show’s steps / optional QC** selects outbound stages and whether QC
-   is used. Return is mandatory; skipped stages advance automatically while retaining stock safeguards. Started shows
+   Before the first stock scan, **Configure this show’s operations** selects outbound stages and whether QC
+   is used. Choose Pull / prepare and Return alone for a pull-and-return workflow. Return is mandatory; skipped
+   stages advance automatically while retaining stock safeguards. Operations use the current editable order, including
+   any changes after its latest saved revision; the operation screen identifies that latest snapshot without implying
+   it is the active order. Started shows
    keep their workflow to protect physical history. Install migration `0011_operation_sessions.sql` on existing installs.
    Distinct scan sounds remain available. Every operation creates a logged receipt; safe retries do not
    record an operation twice. Show labels and paperwork always use **PDF417**, independently of the product barcode
@@ -334,6 +339,8 @@ tests/                  CLI tests + PHP dev-server router
 php -S localhost:8000 -t . tests/dev-router.php   # local dev server (Apache uses .htaccess instead)
 php tests/run.php                                  # run the test-suite
 php tests/availability-fullscreen.php               # fullscreen interaction regressions (requires Node)
+node tests/scan-fullscreen.js                        # scanner fullscreen progression and controls
+php tests/operation-revision.php                    # current-order revision labels (requires PDO SQLite)
 php modules/assets/_inventory_test.php              # inventory/barcode/category checks
 php modules/projects/shows/_order_test.php           # order/scan/revision checks
 php modules/reports/_documents_test.php              # safe templates and document checks

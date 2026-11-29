@@ -22,6 +22,7 @@ $canExportReceipts = can('reports.view') && can('reports.export');
 #showScanPanel:fullscreen { overflow: auto; }
 #showScanPanel:fullscreen .scan-normal-only { display: none !important; }
 #showScanPanel:fullscreen #scanFullscreenHeading { display: block; font-size: clamp(2rem,4vw,4rem); line-height: 1.15; font-weight: 800; margin: 0 0 1rem; }
+#showScanPanel:fullscreen #scanRevision { font-size: clamp(1.1rem,1.8vw,1.7rem); font-weight: 600; }
 #showScanPanel:fullscreen #scanViewControls { display: flex; flex-wrap: wrap; gap: .5rem; margin-bottom: 1rem; }
 #showScanPanel:fullscreen #scanViewControls .btn, #showScanPanel:fullscreen #showScanForm .form-control,
 #showScanPanel:fullscreen #showScanForm .form-select, #showScanPanel:fullscreen #showScanForm .btn { font-size: clamp(1.1rem,1.8vw,1.7rem); }
@@ -43,6 +44,7 @@ $canExportReceipts = can('reports.view') && can('reports.export');
         <label class="form-check mb-0"><input id="scanAudio" type="checkbox" class="form-check-input" checked><span class="form-check-label">Audio feedback</span></label>
     </div>
     <h2 id="scanFullscreenHeading"><span id="scanFullscreenOperation"><?= e(projects_operation_labels()[$scanOperation]) ?></span> · <?= e($project['name']) ?></h2>
+    <p id="scanRevision" class="text-secondary"><?= e(projects_operation_revision_label($pid)) ?></p>
     <div id="scanViewControls" role="group" aria-label="Fullscreen view">
         <button type="button" id="scanViewSingle" class="btn btn-primary" aria-pressed="true">One item</button>
         <button type="button" id="scanViewCards" class="btn" aria-pressed="false">All cards</button>
@@ -66,7 +68,7 @@ $canExportReceipts = can('reports.view') && can('reports.export');
     <div class="alert alert-info mt-3" id="scanStatus" role="status" aria-live="assertive">Ready. Choose an operation, then scan.</div>
     <div id="scanGiantFeedback" aria-hidden="true">⚠</div>
     <p id="scanLiveStatus" class="text-secondary small scan-normal-only" role="status">Counters and receipts refresh every five seconds while this page is visible.</p>
-    <button type="button" class="btn btn-sm mb-3" id="scanFocus">Focus scan box</button>
+    <button type="button" class="btn btn-sm mb-3 scan-normal-only" id="scanFocus">Focus scan box</button>
     <button type="button" class="btn btn-sm mb-3" id="scanRetry" hidden>Retry same operation safely</button>
     <?php if (can('operations.manage')): ?><button type="button" class="btn btn-success mb-3" id="scanFinish">Finish partial session<?= $canExportReceipts ? ' & print receipt' : '' ?></button><a id="scanSessionReceipt" class="btn mb-3" hidden>Print finished session receipt</a><?php endif; ?>
     <p class="text-secondary small scan-normal-only">Red: not scanned · Yellow: partial / warning · Green ✓: correct. Outstanding products stay above completed products. Return targets physically prepared stock; QC targets returned stock.</p>
@@ -86,7 +88,7 @@ $canExportReceipts = can('reports.view') && can('reports.export');
 <script nonce="<?= e(csp_nonce()) ?>">
 (() => {
     const panel = document.getElementById('showScanPanel'), form = document.getElementById('showScanForm'), box = document.getElementById('scanBarcode'), status = document.getElementById('scanStatus'), retry = document.getElementById('scanRetry');
-    let audio, pending = null, busy = false, polling = false, finishing = false, allComplete = false;
+    let audio, pending = null, busy = false, polling = false, finishing = false, allComplete = false, finishedComplete = false;
     const products = new Map(<?= json_encode($scanProducts,JSON_HEX_TAG|JSON_HEX_AMP|JSON_HEX_APOS|JSON_HEX_QUOT) ?>.map(p=>[p.asset_type_id,p]));
     const allocations = new Map(<?= json_encode($scanLines,JSON_HEX_TAG|JSON_HEX_AMP|JSON_HEX_APOS|JSON_HEX_QUOT) ?>.map(a=>[Number(a.asset_id),a]));
     const lookup = <?= json_encode($lookup,JSON_HEX_TAG|JSON_HEX_AMP|JSON_HEX_APOS|JSON_HEX_QUOT) ?>;
@@ -106,6 +108,7 @@ $canExportReceipts = can('reports.view') && can('reports.export');
         }).sort((a,b)=>a.p.category.localeCompare(b.p.category) || a.p.name.localeCompare(b.p.name) || a.p.asset_type_id-b.p.asset_type_id);
         const ranked=[...ordered].sort((a,b)=>({red:0,yellow:1,green:2}[a.color]-{red:0,yellow:1,green:2}[b.color]));
         allComplete=ordered.length>0 && ordered.every(r=>r.color==='green');
+        if(!allComplete) finishedComplete=false;
         const makeCard=({p,target,actual,color,warning})=>{
             const card=document.createElement('div'), title=document.createElement('h4'), category=document.createElement('p'), count=document.createElement('strong'), detail=document.createElement('p');
             card.className='card card-body h-100 scan-product scan-product-'+color;
@@ -131,7 +134,7 @@ $canExportReceipts = can('reports.view') && can('reports.export');
             const title=document.createElement('h4');
             title.textContent=allComplete ? '✓ All items complete' : 'No items to scan';
             const detail=document.createElement('p');
-            detail.textContent=allComplete && form ? 'Press Enter in the empty scan box to finish this session, or use Finish partial session.' : 'You can finish a partial session when ready.';
+            detail.textContent=finishedComplete ? 'Session finished.' : allComplete && form ? 'Press Enter in the empty scan box to finish this session, or use Finish partial session.' : 'You can finish a partial session when ready.';
             message.append(title,detail); single.append(message);
         }
         const giant=document.getElementById('scanGiantFeedback');
@@ -199,6 +202,7 @@ $canExportReceipts = can('reports.view') && can('reports.export');
             if(busy || pending || finishing) return;
             result.receipts.forEach(receipt); result.allocations.forEach(updateAllocation);
             products.clear(); result.products.forEach(p=>products.set(p.asset_type_id,p)); renderProducts();
+            if(typeof result.revision_label === 'string') document.getElementById('scanRevision').textContent=result.revision_label;
             lastOperation = Math.max(lastOperation,...result.receipts.map(r=>r.operation_id));
             const current = new Set(result.allocations.map(r=>String(r.asset_id)));
             document.querySelectorAll('#scanAllocationRows tr').forEach(row=>{ if(!current.has(row.dataset.asset)) row.remove(); });
@@ -240,7 +244,7 @@ $canExportReceipts = can('reports.view') && can('reports.export');
     });
     box?.addEventListener('keydown',event => {
         if(event.key !== 'Enter' || event.repeat || event.isComposing || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey
-            || document.fullscreenElement !== panel || !panel.classList.contains('scan-view-single') || !allComplete || box.value.trim()) return;
+            || document.fullscreenElement !== panel || !panel.classList.contains('scan-view-single') || !allComplete || finishedComplete || box.value.trim()) return;
         event.preventDefault();
         document.getElementById('scanFinish')?.click();
     });
@@ -248,7 +252,7 @@ $canExportReceipts = can('reports.view') && can('reports.export');
     document.getElementById('scanAudio').addEventListener('change',unlockAudio);
     document.getElementById('scanOperation')?.addEventListener('change',event => {
         document.getElementById('scanFullscreenOperation').textContent=event.target.selectedOptions[0]?.textContent || event.target.value;
-        warnings.clear(); renderProducts();
+        finishedComplete=false; warnings.clear(); renderProducts();
         if(event.target.tomselect) { event.target.tomselect.close(); event.target.tomselect.blur(); }
         requestAnimationFrame(focus);
     });
@@ -283,7 +287,9 @@ $canExportReceipts = can('reports.view') && can('reports.export');
                 const error=new Error(result.error || 'Finish rejected'); error.status=response.status; throw error;
             }
             const submitted=new Set(JSON.parse(finishRequest.operation_ids));
-            sessionScans[finishRequest.operation]=(sessionScans[finishRequest.operation] || []).filter(id=>!submitted.has(id)); finishRequest=null; saveSession();
+            const finishedOperation=finishRequest.operation;
+            sessionScans[finishedOperation]=(sessionScans[finishedOperation] || []).filter(id=>!submitted.has(id)); finishRequest=null; saveSession();
+            finishedComplete=finishedOperation===operation() && allComplete; renderProducts();
             feedback('success',result.message);
             <?php if ($canExportReceipts): ?>
             const link=document.getElementById('scanSessionReceipt'); link.href=result.receipt_url; link.hidden=false; window.location.assign(result.receipt_url);

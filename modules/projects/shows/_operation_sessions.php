@@ -3,7 +3,14 @@ defined('APP_ROOT') || exit;
 
 function projects_operation_labels(): array
 {
-    return ['prep'=>'Prepare','pick'=>'Pick','dispatch'=>'Dispatch','return'=>'Return','qc'=>'QC pass'];
+    return ['prep'=>'Pull / prepare','pick'=>'Pick','dispatch'=>'Dispatch','return'=>'Return','qc'=>'QC pass'];
+}
+
+function projects_operation_revision_label(int $pid): string
+{
+    $number = DB::value('SELECT r.revision_number FROM project_orders o JOIN project_order_revisions r ON r.id=o.latest_revision_id AND r.project_id=o.project_id WHERE o.project_id=?', [$pid]);
+    if (!$number) { return 'Current order · no saved revision'; }
+    return 'Current order · latest saved revision ' . (int)$number . ' · may include newer draft changes';
 }
 
 function projects_operation_validate_steps(array $steps): array

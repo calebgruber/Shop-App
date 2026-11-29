@@ -5,6 +5,7 @@ const assert = require('assert');
 const source = fs.readFileSync(__dirname + '/../modules/projects/shows/_tab_scan.php', 'utf8');
 const renderSource = source.slice(source.indexOf('    function renderProducts() {'), source.indexOf('    const receiptIds ='));
 const keySource = source.slice(source.indexOf("    box?.addEventListener('keydown'"), source.indexOf("    retry.addEventListener"));
+const viewSource = source.slice(source.indexOf('    function setScanView(single)'), source.indexOf("    document.getElementById('scanFinish')?.addEventListener"));
 assert(renderSource.includes('function renderProducts()') && keySource.includes("addEventListener('keydown'"));
 
 class Element {
@@ -21,7 +22,7 @@ const document = {fullscreenElement: panel, getElementById(id) { return elements
 const product = (id, name, actual) => ({asset_type_id: id, name, category: 'Audio', expected: 2, state: {picked_quantity: actual}});
 const products = new Map([[2, product(2, 'Beta', 0)], [1, product(1, 'Alpha', 1)]]);
 const warnings = new Map(), fields = {pick: 'picked_quantity'}, operation = () => 'pick', form = {};
-const context = vm.createContext({document, panel, box, products, warnings, fields, operation, form, allComplete: false});
+const context = vm.createContext({document, panel, box, products, warnings, fields, operation, form, allComplete: false, finishedComplete: false});
 vm.runInContext(renderSource + '\nthis.renderProducts = renderProducts;', context);
 vm.runInContext(keySource, context);
 
@@ -39,6 +40,12 @@ const event = {key: 'Enter', preventDefault() { this.prevented = true; }};
 keyHandler(event);
 assert.strictEqual(event.prevented, true);
 assert.strictEqual(finishClicks, 1);
+context.finishedComplete = true;
+context.renderProducts();
+assert.match(elements.scanSingleProduct.children[0].children[1].textContent, /Session finished/);
+keyHandler({key: 'Enter', preventDefault() { throw new Error('finished session was repeated'); }});
+assert.strictEqual(finishClicks, 1);
+context.finishedComplete = false;
 box.value = 'ITEM-123';
 keyHandler({key: 'Enter', preventDefault() { throw new Error('barcode was intercepted'); }});
 assert.strictEqual(finishClicks, 1);
@@ -51,5 +58,29 @@ document.fullscreenElement = null;
 warnings.clear();
 context.renderProducts();
 keyHandler({key: 'Enter', preventDefault() { throw new Error('non-fullscreen Enter was intercepted'); }});
+assert.strictEqual(finishClicks, 1);
+let singleView = true;
+panel.classList = {
+    contains(name) { return name === 'scan-view-single' && singleView; },
+    toggle(name, enabled) { if (name === 'scan-view-single') singleView = enabled; },
+};
+for (const id of ['scanViewSingle', 'scanViewCards']) {
+    elements[id] = {attributes: {}, classList: {toggle() {}}, setAttribute(name, value) { this.attributes[name] = value; }, addEventListener(name, callback) { this.callback = callback; }};
+}
+context.focus = () => {};
+vm.runInContext(viewSource, context);
+elements.scanViewCards.callback();
+assert.strictEqual(singleView, false);
+assert.strictEqual(elements.scanViewCards.attributes['aria-pressed'], 'true');
+document.fullscreenElement = panel;
+keyHandler({key: 'Enter', preventDefault() { throw new Error('card view Enter was intercepted'); }});
+assert.strictEqual(finishClicks, 1);
+elements.scanViewSingle.callback();
+assert.strictEqual(singleView, true);
+assert.strictEqual(elements.scanViewSingle.attributes['aria-pressed'], 'true');
+keyHandler({key: 'Enter', repeat: true, preventDefault() { throw new Error('repeated key was intercepted'); }});
+products.clear();
+context.renderProducts();
+keyHandler({key: 'Enter', preventDefault() { throw new Error('empty order was treated as complete'); }});
 assert.strictEqual(finishClicks, 1);
 console.log('Fullscreen scanner progression and Enter checks passed');

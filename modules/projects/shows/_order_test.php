@@ -94,6 +94,12 @@ $reject(fn()=>projects_operation_validate_steps(['pick','return','bogus']),'unkn
 $reject(fn()=>projects_operation_validate_steps(['pick','return','pick']),'duplicate workflow steps rejected');
 $reject(fn()=>projects_operation_validate_steps([['pick'],'return']),'nested workflow input rejected');
 $reject(fn()=>projects_order_legacy_transition(['quantity'=>1]+$empty,'pick',2,['pick','return']),'implicit legacy prep cannot exceed allocation');
+$pullSteps = projects_operation_validate_steps(['prep','return']);
+$pulled = projects_order_transition($empty,'prep',2,$pullSteps);
+$returnedPull = projects_order_transition($pulled,'return',1,$pullSteps);
+$assert($returnedPull['returned_quantity']===1 && $returnedPull['picked_quantity']===1 && $returnedPull['dispatched_quantity']===1,'pull and return workflow skips pick, dispatch and QC safely');
+$reject(fn()=>projects_order_transition($pulled,'pick',1,$pullSteps),'pick cannot run when disabled in pull and return workflow');
+$reject(fn()=>projects_order_transition($returnedPull,'qc',1,$pullSteps),'QC cannot run when disabled in pull and return workflow');
 $parts = DB::splitSql(file_get_contents(APP_ROOT.'/database/migrations/0004_show_orders.sql'));
 $assert(count($parts)===21,'migration contains four independently guarded columns, four tables and show barcode backfill');
 $barcode = projects_order_barcode_svg('SHOW-1');

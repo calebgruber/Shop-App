@@ -3,7 +3,7 @@ defined('APP_ROOT') || exit;
 require_perm('operations.view');
 require_once APP_ROOT . '/modules/projects/_lib.php';
 require_once APP_ROOT . '/modules/projects/shows/_order.php';
-$labels = ['prep'=>'Prepare','pick'=>'Pick','dispatch'=>'Dispatch','return'=>'Return','qc'=>'Quality control'];
+$labels = projects_operation_labels();
 $pid = id_in('show_id','get');
 $selectionError = '';
 if (query('show_barcode') !== null) {
@@ -34,7 +34,7 @@ if (query('operations_api') === 'live') {
         $receipt = json_decode($operation['receipt_json'],true);
         $receipts[] = ['operation_id'=>(int)$operation['id'],'receipt'=>projects_order_public_receipt($receipt)];
     }
-    json_response(['allocations'=>$allocations,'products'=>projects_operation_products($pid),'steps'=>projects_operation_steps($pid),'receipts'=>$receipts,'version'=>(int)projects_order_header($pid)['version']]);
+    json_response(['allocations'=>$allocations,'products'=>projects_operation_products($pid),'steps'=>projects_operation_steps($pid),'receipts'=>$receipts,'version'=>(int)projects_order_header($pid)['version'],'revision_label'=>projects_operation_revision_label($pid)]);
 }
 if (is_post()) {
     if ($project && in_array(input('action'),['operation_finish','operation_workflow'],true)) {
@@ -100,9 +100,9 @@ $endpoint = url('operations/'.$scanOperation,['show_id'=>$pid]);
     <?php foreach ($enabledSteps as $operation): $label=$labels[$operation]; ?><a class="btn <?= $operation===$scanOperation ? 'btn-primary' : '' ?>" href="<?= e(url('operations/'.$operation,['show_id'=>$pid])) ?>"><?= e($label) ?></a><?php endforeach; ?>
 </div>
 <?php if (can('operations.manage')): ?>
-<details class="card mb-3"><summary class="card-body">Configure this show’s steps / optional QC</summary><form method="post" class="card-body pt-0">
+<details class="card mb-3"><summary class="card-body">Configure this show’s operations</summary><form method="post" class="card-body pt-0">
     <?= csrf_field() ?><input type="hidden" name="action" value="operation_workflow">
-    <p class="text-secondary">Choose the steps used by this show before its first stock scan. Skipped stages advance automatically while stock remains held until Return. Return is required; QC is optional. Each step can be finished in partial sessions over multiple days.</p>
+    <p class="text-secondary">Choose the steps used by this show before its first stock scan. For Pull and Return only, select Pull / prepare and Return, and clear Pick, Dispatch and QC. Skipped stages advance automatically while stock remains held until Return. Return is required; each step can be finished in partial sessions over multiple days.</p>
     <div class="d-flex flex-wrap gap-3 mb-3"><?php foreach (projects_operation_labels() as $step=>$label): ?><label class="form-check"><input class="form-check-input" type="checkbox" name="steps[]" value="<?= e($step) ?>" <?= in_array($step,$enabledSteps,true) ? 'checked' : '' ?> <?= $step==='return' ? 'disabled' : '' ?>><span class="form-check-label"><?= e($label) ?></span></label><?php endforeach; ?></div>
     <input type="hidden" name="steps[]" value="return">
     <button class="btn btn-sm" type="submit">Save show steps</button>
