@@ -50,8 +50,8 @@ if (in_array($argv[1] ?? '', ['--ui', '--ui-denied'], true)) {
     DB::insert('roles', ['id' => 1, 'name' => 'CSV importer', 'permissions' => ($argv[1] === '--ui-denied' ? '[]' : '["assets.create"]'), 'color' => '#000000']);
     DB::insert('users', ['id' => 1, 'role_id' => 1, 'password_hash' => 'csv-test-not-a-password', 'is_active' => 1]);
     $_SESSION = ['user_id' => 1, 'pw_fingerprint' => password_fingerprint('csv-test-not-a-password'), '_csrf' => 'csv-test-csrf'];
-    $request = function (array $post): array {
-        $_SERVER['REQUEST_METHOD'] = 'POST';
+    $request = function (array $post, string $method = 'POST'): array {
+        $_SERVER['REQUEST_METHOD'] = $method;
         $_POST = $post;
         ob_start();
         $status = 200;
@@ -105,6 +105,16 @@ if (in_array($argv[1] ?? '', ['--ui', '--ui-denied'], true)) {
     $assert(!isset($_SESSION['assets_csv_preview'], $_SESSION['assets_csv_upload']) && str_contains($html, 'Choose a CSV file'), 'even a failed replacement upload invalidates old mapping and preview');
     [, $html] = $request(['action' => 'import', '_csrf' => 'csv-test-csrf', 'preview_token' => $beforeUpload]);
     $assert(str_contains($html, 'preview expired or changed') && (int) DB::value('SELECT COUNT(*) FROM assets') === 0, 'confirmation after replacement upload fails');
+    $_SESSION['assets_csv_upload'] = ['raw' => $raw, 'mapping' => assets_csv_detect_mapping($raw['headers']), 'token' => 'upload-three', 'expires' => time() + 1800];
+    $request(['action' => 'map', '_csrf' => 'csv-test-csrf', 'upload_token' => 'upload-three', 'mapping' => ['name', '', 'category', '', '', '']]);
+    $oldUpload = $_SESSION['assets_csv_upload']['token'];
+    $oldPreview = $_SESSION['assets_csv_preview']['token'];
+    [, $html] = $request([], 'GET');
+    $assert(!isset($_SESSION['assets_csv_upload']) && !isset($_SESSION['assets_csv_preview']) && !str_contains($html, 'Map CSV columns'), 'fresh visit clears the mapping and preview');
+    [, $html] = $request(['action' => 'map', '_csrf' => 'csv-test-csrf', 'upload_token' => $oldUpload, 'mapping' => ['name', '', 'category', '', '', '']]);
+    $assert(str_contains($html, 'upload expired or changed'), 'mapping from before a fresh visit is rejected');
+    [, $html] = $request(['action' => 'import', '_csrf' => 'csv-test-csrf', 'preview_token' => $oldPreview]);
+    $assert(str_contains($html, 'preview expired or changed') && (int) DB::value('SELECT COUNT(*) FROM assets') === 0, 'preview from before a fresh visit cannot import');
     echo "$checks CSV POST checks passed\n";
     exit;
 }

@@ -79,7 +79,8 @@ with restricted financial predicates cannot run or reveal those predicates until
    must be a whole number from 0 to 1,000,000. Missing trailing cells are blank; extra cells or malformed quoting
    produce errors. Quoted commas and multiline text are supported. XLSX/ODS expanded workbook data is limited to 50 MB.
    Spreadsheet workbooks are read as values only; formulas are not evaluated.
-   Remap and preview again without reuploading for 30 minutes after upload. Submitting any mapping or a new upload
+   Remap and preview again without reuploading for 30 minutes after upload. Opening the import page afresh
+   clears the saved upload, mapping and preview. Submitting any mapping or a new upload
    invalidates the previous confirmation. No inventory is written until confirmation; invalid rows must be corrected
    or explicitly skipped. Each row creates a new bulk product and stock record; existing products are never updated,
    and product rows are never combined. CSV SKU values become additional scan aliases, so both the SKU and

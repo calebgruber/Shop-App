@@ -3,6 +3,11 @@ defined('APP_ROOT') || exit;
 require_perm('assets.create');
 require_once __DIR__ . '/../_csv.php';
 
+header('Cache-Control: no-store');
+if ($_SERVER['REQUEST_METHOD'] === 'GET') {
+    unset($_SESSION['assets_csv_upload'], $_SESSION['assets_csv_preview']);
+}
+
 $error = '';
 $preview = null;
 foreach (['assets_csv_upload', 'assets_csv_preview'] as $key) {
@@ -116,7 +121,8 @@ page(['title' => 'Import inventory CSV', 'back' => url('assets/types'), 'menu' =
         Each destination can be selected only once; Ignore can be used for any number of columns.
         Ignored values are not imported or field-validated. Sample values below are from the first three product rows.</p>
     <p>Shop quantity defaults to <strong>0</strong> when ignored, unmapped or blank.
-        You can remap without uploading again for 30 minutes after upload. Submitting a mapping or a new upload invalidates any previous confirmation.</p>
+        You can remap without uploading again for 30 minutes after upload. Opening this page afresh clears the upload and mapping.
+        Submitting a mapping or a new upload invalidates any previous confirmation.</p>
     <form method="post">
         <?= csrf_field() ?><input type="hidden" name="action" value="map">
         <input type="hidden" name="upload_token" value="<?= e($upload['token']) ?>">
