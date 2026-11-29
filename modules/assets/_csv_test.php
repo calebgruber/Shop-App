@@ -44,6 +44,70 @@ $parse = function (string $csv, ?array $mapping = null): array {
     rewind($stream);
     try { return assets_csv_parse($stream, $mapping); } finally { fclose($stream); }
 };
+if (in_array($argv[1] ?? '', ['--ui', '--ui-denied'], true)) {
+    $pdo->exec('CREATE TABLE roles (id INTEGER PRIMARY KEY, name TEXT, permissions TEXT, color TEXT);
+    CREATE TABLE users (id INTEGER PRIMARY KEY, role_id INTEGER, password_hash TEXT, is_active INTEGER, deleted_at TEXT);');
+    DB::insert('roles', ['id' => 1, 'name' => 'CSV importer', 'permissions' => ($argv[1] === '--ui-denied' ? '[]' : '["assets.create"]'), 'color' => '#000000']);
+    DB::insert('users', ['id' => 1, 'role_id' => 1, 'password_hash' => 'csv-test-not-a-password', 'is_active' => 1]);
+    $_SESSION = ['user_id' => 1, 'pw_fingerprint' => password_fingerprint('csv-test-not-a-password'), '_csrf' => 'csv-test-csrf'];
+    $request = function (array $post): array {
+        $_SERVER['REQUEST_METHOD'] = 'POST';
+        $_POST = $post;
+        ob_start();
+        $status = 200;
+        try { include __DIR__ . '/types/import.php'; }
+        catch (HttpException $ex) { $status = $ex->status; }
+        finally { $html = ob_get_clean(); }
+        return [$status, $html];
+    };
+    if ($argv[1] === '--ui-denied') {
+        foreach (['upload', 'map', 'import'] as $action) {
+            [$status] = $request(['action' => $action, '_csrf' => 'csv-test-csrf']);
+            $assert($status === 403, "$action requires assets.create");
+        }
+        echo "$checks CSV permission checks passed\n";
+        exit;
+    }
+    foreach (['upload', 'map', 'import'] as $action) {
+        [$status] = $request(['action' => $action, '_csrf' => ['bad']]);
+        $assert($status === 419, "$action requires valid CSRF");
+    }
+    $raw = $read("name,sku,category,shop_quantity,\"<script>header</script>\",\nFirst,SAME,0,,\"<img src=x onerror=alert(1)>\",\nSecond,SAME,0,,unused\n");
+    $_SESSION['assets_csv_upload'] = ['raw' => $raw, 'mapping' => assets_csv_detect_mapping($raw['headers']), 'token' => 'upload-one', 'expires' => time() + 1800];
+    [, $html] = $request(['action' => 'map', '_csrf' => 'csv-test-csrf', 'upload_token' => 'upload-one', 'mapping' => ['name', 'sku', 'category', 'shop_quantity', '', '']]);
+    $assert(isset($_SESSION['assets_csv_preview']) && count($_SESSION['assets_csv_preview']['rows']) === 2, 'map POST saves validated rows without writing inventory');
+    $assert((int) DB::value('SELECT COUNT(*) FROM assets') === 0 && str_contains($html, 'Duplicate SKU/tag') && str_contains($html, 'Ignore'), 'duplicate SKUs warned in preview, no automatic combining');
+    $assert(str_contains($html, '&lt;script&gt;header&lt;/script&gt;') && str_contains($html, '&lt;img src=x onerror=alert(1)&gt;') && !str_contains($html, '<script>header'), 'original headers and samples rendered with escaping');
+    $assert(substr_count($html, '<select ') === 6 && substr_count($html, '<option ') === 60 && str_contains($html, '(blank header)'), 'one positional selector per column with all nine fields plus Ignore');
+    $assert(str_contains($html, '<td>0</td>'), 'literal zero category is visible in preview');
+    $oldPreview = $_SESSION['assets_csv_preview']['token'];
+    $uploadToken = $_SESSION['assets_csv_upload']['token'];
+    [, $html] = $request(['action' => 'map', '_csrf' => 'csv-test-csrf', 'upload_token' => $uploadToken, 'mapping' => ['name', '', 'category', '', '', '']]);
+    $newPreview = $_SESSION['assets_csv_preview']['token'];
+    $assert($newPreview !== $oldPreview && !str_contains($html, 'Duplicate SKU/tag') && str_contains($html, 'Confirm import of 2 products'), 'remap ignores duplicate SKU, defaults stock to zero and creates a new confirmation');
+    [, $html] = $request(['action' => 'map', '_csrf' => 'csv-test-csrf', 'upload_token' => $uploadToken, 'mapping' => ['name', 'sku', 'category', '', '', '']]);
+    $assert(str_contains($html, 'upload expired or changed') && $_SESSION['assets_csv_preview']['token'] === $newPreview, 'stale mapping form cannot invalidate a newer preview');
+    [, $html] = $request(['action' => 'import', '_csrf' => 'csv-test-csrf', 'preview_token' => $oldPreview]);
+    $assert(str_contains($html, 'preview expired or changed') && (int) DB::value('SELECT COUNT(*) FROM assets') === 0, 'stale confirmation cannot import remapped data');
+    [, $html] = $request(['action' => 'import', '_csrf' => 'csv-test-csrf', 'preview_token' => ['bad']]);
+    $assert(str_contains($html, 'preview expired or changed'), 'nested confirmation token fails safely');
+    [, $html] = $request(['action' => 'map', '_csrf' => 'csv-test-csrf', 'upload_token' => $_SESSION['assets_csv_upload']['token'], 'mapping' => ['name', ['sku'], '', '', '', '']]);
+    $assert(!isset($_SESSION['assets_csv_preview']) && str_contains($html, 'supported field or Ignore'), 'malformed current remapping invalidates prior confirmation without fatal errors');
+    [, $html] = $request(['action' => 'map', '_csrf' => 'csv-test-csrf', 'upload_token' => $_SESSION['assets_csv_upload']['token'], 'mapping' => ['name', '', 'category', '', '', '']]);
+    $expiredPreview = $_SESSION['assets_csv_preview']['token'];
+    $_SESSION['assets_csv_upload']['expires'] = time() - 1;
+    [, $html] = $request(['action' => 'import', '_csrf' => 'csv-test-csrf', 'preview_token' => $expiredPreview]);
+    $assert(!isset($_SESSION['assets_csv_upload']) && str_contains($html, 'preview expired or changed') && (int) DB::value('SELECT COUNT(*) FROM assets') === 0, 'expired upload prevents confirmation');
+    $_SESSION['assets_csv_upload'] = ['raw' => $raw, 'mapping' => assets_csv_detect_mapping($raw['headers']), 'token' => 'upload-two', 'expires' => time() + 1800];
+    [, $html] = $request(['action' => 'map', '_csrf' => 'csv-test-csrf', 'upload_token' => 'upload-two', 'mapping' => ['name', '', 'category', '', '', '']]);
+    $beforeUpload = $_SESSION['assets_csv_preview']['token'];
+    [, $html] = $request(['action' => 'upload', '_csrf' => 'csv-test-csrf']);
+    $assert(!isset($_SESSION['assets_csv_preview'], $_SESSION['assets_csv_upload']) && str_contains($html, 'Choose a CSV file'), 'even a failed replacement upload invalidates old mapping and preview');
+    [, $html] = $request(['action' => 'import', '_csrf' => 'csv-test-csrf', 'preview_token' => $beforeUpload]);
+    $assert(str_contains($html, 'preview expired or changed') && (int) DB::value('SELECT COUNT(*) FROM assets') === 0, 'confirmation after replacement upload fails');
+    echo "$checks CSV POST checks passed\n";
+    exit;
+}
 $header = "category,category,name,sku,shop_quantity,unit,default_note,description\n";
 $rows = $parse("\xEF\xBB\xBF" . $header . "Lighting,Moving Heads,\"Spot, \"\"Pro\"\"\",SKU-1,0,each,\"Notes,\nsecond line\",\"Quoted description\"\nLighting,Cables,Cable,SKU-2,5,m,Keep dry,Useful\n");
 $assert($rows[0]['subcategory'] === 'Moving Heads' && $rows[0]['name'] === 'Spot, "Pro"', 'BOM, duplicate categories and quoted fields');
@@ -140,9 +204,29 @@ $before = (int) DB::value('SELECT COUNT(*) FROM asset_types');
 try { assets_csv_import($parse($header . "Lighting,Heads,Rollback,ROLLBACK,1,ea,,\n")); $assert(false, 'invalid existing structured data'); }
 catch (DomainException) { $assert((int) DB::value('SELECT COUNT(*) FROM asset_types') === $before && !DB::value("SELECT 1 FROM asset_barcodes WHERE value='ROLLBACK'"), 'incompatible structured labels roll back entire import'); }
 
+$pdo->exec('INSERT OR REPLACE INTO settings VALUES ("assets.structured_tags","0");');
+$ignoredDuplicates = $parse("Product Name,SKU,Category,Qty,Notes,Description\nMapped one,SAME,Shared,,0,0\nMapped two,SAME,Shared\n", ['name', '', 'category', 'shop_quantity', 'default_note', 'description']);
+$before = (int) DB::value('SELECT COUNT(*) FROM assets');
+$assert(assets_csv_import($ignoredDuplicates) === 2 && (int) DB::value('SELECT COUNT(*) FROM assets') === $before + 2, 'ignored duplicate SKUs import separate products with blank/missing stock defaulted to zero');
+$assert((int) DB::value("SELECT COUNT(*) FROM asset_categories WHERE name='Shared'") === 1 && (int) DB::value("SELECT COUNT(*) FROM asset_barcodes WHERE value='SAME'") === 0, 'repeated category reused without importing ignored SKU aliases');
+$zeroText = DB::one("SELECT a.quantity, a.notes, t.description FROM assets a JOIN asset_types t ON t.id=a.asset_type_id WHERE t.name='Mapped one'");
+$assert((int) $zeroText['quantity'] === 0 && $zeroText['notes'] === '0' && $zeroText['description'] === '0', 'literal zero optional text persisted rather than discarded');
+$zeroTag = $parse("name,tag\nZero tag,0\n");
+$assert(assets_csv_import($zeroTag) === 1 && DB::value("SELECT tag FROM assets WHERE tag='0'") === '0', 'literal zero stock tag preserved');
+
 $route = Router::resolve('/assets/types/import');
 $assert($route['file'] === __DIR__ . '/types/import.php', 'import UI is routable');
 $ui = file_get_contents(__DIR__ . '/types/import.php');
-$assert(str_contains($ui, "require_perm('assets.create')") && str_contains($ui, 'csrf_valid()') && str_contains($ui, 'hash_equals(') && str_contains($ui, 'skip_invalid'), 'permission, CSRF, preview token and explicit partial choice enforced');
+$assert(str_contains($ui, "require_perm('assets.create')") && str_contains($ui, 'csrf_valid()') && str_contains($ui, 'assets_csv_session_valid(') && str_contains($ui, 'skip_invalid'), 'permission, CSRF, preview token and explicit partial choice enforced');
 $assert(str_contains(file_get_contents(__DIR__ . '/types/index.php'), "url('assets/types/import')"), 'product listing links import UI');
+foreach (['--ui', '--ui-denied'] as $mode) {
+    $process = proc_open([PHP_BINARY, __FILE__, $mode], [1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes);
+    if (!is_resource($process)) { throw new RuntimeException('Could not run CSV POST checks.'); }
+    $output = stream_get_contents($pipes[1]);
+    $stderr = stream_get_contents($pipes[2]);
+    fclose($pipes[1]);
+    fclose($pipes[2]);
+    $assert(proc_close($process) === 0 && str_contains($output, 'checks passed'), "CSV POST regression $mode: $stderr");
+    echo $output;
+}
 echo "$checks CSV checks passed\n";

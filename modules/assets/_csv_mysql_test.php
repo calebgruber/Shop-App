@@ -30,11 +30,11 @@ $assert = function (bool $ok, string $label) use (&$checks): void {
     if (!$ok) { throw new RuntimeException('FAIL: ' . $label); }
     $checks++;
 };
-$parse = function (string $csv): array {
+$parse = function (string $csv, ?array $mapping = null): array {
     $stream = fopen('php://memory', 'r+');
     fwrite($stream, $csv);
     rewind($stream);
-    try { return assets_csv_parse($stream); } finally { fclose($stream); }
+    try { return assets_csv_parse($stream, $mapping); } finally { fclose($stream); }
 };
 try {
     foreach (DB::splitSql($pdo->rewrite($schema)) as $sql) { $original->exec($sql); }
@@ -76,6 +76,11 @@ try {
     } catch (DomainException $ex) {
         $assert(str_contains($ex->getMessage(), 'conflicts with another identifier') && (int) DB::value('SELECT COUNT(*) FROM asset_types') === $before, 'MySQL accent-insensitive SKU collision revalidated under lock and rolled back');
     }
+    $mapped = $parse("Unknown,Unknown,,Category,Qty,Notes,Description\nMapped first,DUPLICATE,unused,Lighting,,0,0\nMapped second,DUPLICATE,unused,Lighting\n", ['name', '', '', 'category', 'shop_quantity', 'default_note', 'description']);
+    $assert(assets_csv_import($mapped) === 2, 'positional mapping ignores duplicate unknown headers/SKUs and accepts missing trailing optional cells');
+    $saved = DB::one("SELECT a.quantity, a.notes, t.description FROM assets a JOIN asset_types t ON t.id=a.asset_type_id WHERE t.name='Mapped first'");
+    $assert((int) $saved['quantity'] === 0 && $saved['notes'] === '0' && $saved['description'] === '0', 'mapped zero-default stock and literal zero optional text persist');
+    $assert((int) DB::value("SELECT COUNT(*) FROM asset_barcodes WHERE value='DUPLICATE'") === 0, 'ignored SKU creates no scan alias');
     echo "$checks MySQL CSV checks passed\n";
 } finally {
     DB::setPdo($original);
