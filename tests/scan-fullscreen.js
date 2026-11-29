@@ -41,6 +41,8 @@ assert.strictEqual(elements.scanSingleProduct.children[0].children[1].children[0
 assert.match(elements.scanProductCards.children[0].children[0].children[0].textContent, /Beta/);
 assert.strictEqual(elements.scanProductCards.children[0].children[0].children[2].textContent, 'Example stock tag (verify stock): TAG-2');
 assert(!source.includes('scanGiantFeedback'), 'no persistent warning icon in the scanner');
+assert(source.includes('html[data-bs-theme="dark"] #showScanPanel:fullscreen'), 'fullscreen stage has explicit dark-theme surfaces');
+assert(source.includes('var(--tblr-bg-surface'), 'stage surfaces use theme-aware Tabler variables');
 products.get(1).state.picked_quantity = 2;
 context.renderProducts();
 assert.match(elements.scanSingleProduct.children[0].children[0].children[1].textContent, /Beta/);

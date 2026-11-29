@@ -43,8 +43,8 @@ $canExportReceipts = can('reports.view') && can('reports.export');
     width: 100%; flex: 1; min-height: clamp(22rem,55vh,42rem); display: grid;
     grid-template-columns: minmax(0,1.45fr) minmax(16rem,.8fr); gap: clamp(1.5rem,5vw,5rem);
     align-items: center; padding: clamp(2rem,6vw,6rem); position: relative; overflow: hidden;
-    border: 1px solid rgba(120,135,155,.2); border-top: .5rem solid var(--scan-color);
-    border-radius: 1rem; background: linear-gradient(135deg,#fff 0%,#f8fafc 100%);
+    border: 1px solid var(--tblr-border-color,rgba(120,135,155,.2)); border-top: .5rem solid var(--scan-color);
+    border-radius: 1rem; background: var(--tblr-bg-surface,#fff);
     box-shadow: 0 1.25rem 3.5rem rgba(20,35,55,.1);
 }
 #showScanPanel:fullscreen #scanSingleProduct .scan-single-stage::after {
@@ -63,15 +63,15 @@ $canExportReceipts = can('reports.view') && can('reports.export');
 }
 #showScanPanel:fullscreen #scanSingleProduct .scan-single-identifier {
     display: inline-flex; flex-direction: column; gap: .3rem; max-width: 100%;
-    padding: .8rem 1rem; border: 1px solid rgba(120,135,155,.25); border-radius: .65rem;
-    background: rgba(255,255,255,.82); color: var(--tblr-secondary-color,#667085);
+    padding: .8rem 1rem; border: 1px solid var(--tblr-border-color,rgba(120,135,155,.25)); border-radius: .65rem;
+    background: var(--tblr-bg-surface-secondary,var(--tblr-bg-surface,#fff)); color: var(--tblr-secondary-color,#667085);
 }
 #showScanPanel:fullscreen #scanSingleProduct .scan-single-identifier strong {
     color: var(--tblr-body-color,#182433); font-family: var(--tblr-font-monospace,monospace);
     font-size: clamp(1.1rem,2vw,1.8rem); overflow-wrap: anywhere;
 }
 #showScanPanel:fullscreen #scanSingleProduct .scan-single-progress {
-    border-left: 1px solid rgba(120,135,155,.25); padding-left: clamp(1.5rem,4vw,4rem);
+    border-left: 1px solid var(--tblr-border-color,rgba(120,135,155,.25)); padding-left: clamp(1.5rem,4vw,4rem);
 }
 #showScanPanel:fullscreen #scanSingleProduct .scan-single-label {
     color: var(--tblr-secondary-color,#667085); text-transform: uppercase; letter-spacing: .1em;
@@ -87,13 +87,13 @@ $canExportReceipts = can('reports.view') && can('reports.export');
 }
 #showScanPanel:fullscreen #scanSingleProduct .scan-single-state {
     display: inline-grid; place-items: center; flex: 0 0 2rem; width: 2rem; height: 2rem;
-    border-radius: 50%; background: color-mix(in srgb,var(--scan-color) 12%,white); color: var(--scan-color);
+    border-radius: 50%; background: color-mix(in srgb,var(--scan-color) 16%,var(--tblr-bg-surface,#fff)); color: var(--scan-color);
 }
 #showScanPanel:fullscreen #scanSingleProduct .scan-single-complete {
     display: grid; place-items: center; align-content: center; text-align: center;
     width: 100%; flex: 1; min-height: clamp(22rem,55vh,42rem); padding: 3rem;
-    border: 1px solid rgba(47,179,68,.25); border-radius: 1rem;
-    background: linear-gradient(135deg,#fff 0%,#f1fbf3 100%); box-shadow: 0 1.25rem 3.5rem rgba(20,35,55,.1);
+    border: 1px solid color-mix(in srgb,#2fb344 35%,var(--tblr-border-color,transparent)); border-radius: 1rem;
+    background: var(--tblr-bg-surface,#fff); box-shadow: 0 1.25rem 3.5rem rgba(20,35,55,.1);
 }
 #showScanPanel:fullscreen #scanSingleProduct .scan-single-complete h3 {
     font-size: clamp(2.4rem,6vw,5rem); font-weight: 750; letter-spacing: -.04em; margin: 0 0 .75rem;
@@ -101,11 +101,35 @@ $canExportReceipts = can('reports.view') && can('reports.export');
 #showScanPanel:fullscreen #scanSingleProduct .scan-single-complete p {
     font-size: clamp(1rem,1.5vw,1.3rem); color: var(--tblr-secondary-color,#667085); margin: 0;
 }
+html[data-bs-theme="dark"] #showScanPanel:fullscreen { background: var(--tblr-body-bg,#182433); color: var(--tblr-body-color,#f8fafc); }
+html[data-bs-theme="dark"] #showScanPanel:fullscreen #scanSingleProduct .scan-single-stage,
+html[data-bs-theme="dark"] #showScanPanel:fullscreen #scanSingleProduct .scan-single-complete {
+    background: var(--tblr-bg-surface,#1f2937); box-shadow: 0 1.25rem 3.5rem rgba(0,0,0,.28);
+}
+html[data-bs-theme="dark"] #showScanPanel:fullscreen #scanSingleProduct .scan-single-identifier {
+    background: var(--tblr-bg-surface-secondary,#263445);
+}
+html[data-bs-theme="dark"] #showScanPanel:fullscreen #scanSingleProduct .scan-single-identifier strong {
+    color: var(--tblr-body-color,#f8fafc);
+}
+html[data-bs-theme="dark"] #showScanPanel:fullscreen #scanSingleProduct .scan-single-state {
+    background: color-mix(in srgb,var(--scan-color) 24%,var(--tblr-bg-surface,#1f2937));
+}
 @media (max-width: 760px) {
     #showScanPanel:fullscreen #scanSingleProduct .scan-single-stage { grid-template-columns: 1fr; gap: 1.5rem; padding: 1.5rem; }
     #showScanPanel:fullscreen #scanSingleProduct .scan-single-name { font-size: clamp(2.1rem,11vw,4rem); }
     #showScanPanel:fullscreen #scanSingleProduct .scan-single-progress { border-left: 0; border-top: 1px solid rgba(120,135,155,.25); padding: 1.25rem 0 0; }
     #showScanPanel:fullscreen #scanSingleProduct .scan-single-count { font-size: clamp(3rem,15vw,5rem); }
+}
+@media (prefers-reduced-motion: no-preference) {
+    #showScanPanel:fullscreen #scanSingleProduct .scan-single-stage,
+    #showScanPanel:fullscreen #scanSingleProduct .scan-single-complete {
+        animation: scan-stage-in .24s ease-out both;
+    }
+}
+@keyframes scan-stage-in {
+    from { opacity: 0; transform: translateY(8px); }
+    to { opacity: 1; transform: translateY(0); }
 }
 </style>
 <div id="showScanPanel" class="card-body scan-view-single">
