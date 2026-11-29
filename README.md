@@ -145,7 +145,8 @@ with restricted financial predicates cannot run or reveal those predicates until
    unscanned stock, yellow for partial quantities/warnings, and green checks for correct quantities; outstanding
    products sort above completed ones. Fullscreen offers a one-item-at-a-time view and an all-cards view; switch
    between them without interrupting scans. Once all items are correct in the one-item view, press Enter in the
-   empty scan box to finish the session. Giant success/warning/error symbols appear only in fullscreen.
+   empty scan box to finish the session. Cards show an imported SKU where available, otherwise a stock tag;
+   when there are several, one representative identifier is labelled accordingly.
    **Finish partial session & print receipt** freezes just that operator's scans for the selected step, together with
    show progress. No step or entire show needs to be complete. Continue another session later; finishing never releases
    stock, but Return does. Sessions support up to 2,000 scans per receipt and safe finish retries.

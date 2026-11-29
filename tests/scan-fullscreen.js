@@ -13,14 +13,14 @@ class Element {
     append(...children) { this.children.push(...children); }
     replaceChildren(...children) { this.children = children; }
 }
-const elements = Object.fromEntries(['scanProductCards', 'scanSingleProduct', 'scanGiantFeedback', 'scanClearWarnings'].map(id => [id, new Element()]));
+const elements = Object.fromEntries(['scanProductCards', 'scanSingleProduct', 'scanClearWarnings'].map(id => [id, new Element()]));
 elements.scanClearWarnings.addEventListener = function (name, callback) { this.callback = callback; };
 let finishClicks = 0, keyHandler;
 elements.scanFinish = {click() { finishClicks++; }};
 const box = {value: '', addEventListener(name, handler) { keyHandler = handler; }};
 const panel = {classList: {contains(name) { return name === 'scan-view-single'; }}};
 const document = {fullscreenElement: panel, getElementById(id) { return elements[id]; }, createElement() { return new Element(); }};
-const product = (id, name, actual) => ({asset_type_id: id, name, category: 'Audio', expected: 2, state: {picked_quantity: actual}});
+const product = (id, name, actual) => ({asset_type_id: id, name, category: 'Audio', expected: 2, identifier: id === 1 ? {label: 'SKU', value: '<123>'} : {label: 'Stock tag (one of several)', value: 'TAG-2'}, state: {picked_quantity: actual}});
 const products = new Map([[2, product(2, 'Beta', 0)], [1, product(1, 'Alpha', 1)]]);
 const warnings = new Map(), fields = {pick: 'picked_quantity'}, operation = () => 'pick', form = {};
 const context = vm.createContext({document, panel, box, products, warnings, fields, operation, form, allComplete: false, finishedComplete: false});
@@ -33,8 +33,11 @@ vm.runInContext(clearListener[0], context);
 
 context.renderProducts();
 assert.match(elements.scanSingleProduct.children[0].children[0].textContent, /Alpha/);
-assert.strictEqual(elements.scanSingleProduct.children[0].children[2].textContent, '1 / 2 scanned');
+assert.strictEqual(elements.scanSingleProduct.children[0].children[2].textContent, 'SKU: <123>');
+assert.strictEqual(elements.scanSingleProduct.children[0].children[3].textContent, '1 / 2 scanned');
 assert.match(elements.scanProductCards.children[0].children[0].children[0].textContent, /Beta/);
+assert.strictEqual(elements.scanProductCards.children[0].children[0].children[2].textContent, 'Stock tag (one of several): TAG-2');
+assert(!source.includes('scanGiantFeedback'), 'no persistent warning icon in the scanner');
 products.get(1).state.picked_quantity = 2;
 context.renderProducts();
 assert.match(elements.scanSingleProduct.children[0].children[0].textContent, /Beta/);

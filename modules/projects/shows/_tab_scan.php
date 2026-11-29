@@ -12,31 +12,33 @@ $operations = DB::all('SELECT id,receipt_json,created_at FROM project_asset_oper
 $canExportReceipts = can('reports.view') && can('reports.export');
 ?>
 <style>
-.scan-product { border-left: .5rem solid var(--scan-color); }
+.scan-product { border-left: .3rem solid var(--scan-color); border-radius: .6rem; box-shadow: 0 2px 8px rgba(20,35,55,.05); }
 .scan-product-red { --scan-color: #d63939; }
 .scan-product-yellow { --scan-color: #f59f00; }
 .scan-product-green { --scan-color: #2fb344; }
-#scanGiantFeedback { display: none; }
-#showScanPanel:fullscreen #scanGiantFeedback { display: block; font-size: clamp(4rem,12vw,9rem); line-height: 1; text-align: center; }
+.scan-product h4 { margin: 0 0 .35rem; font-size: 1.1rem; font-weight: 650; }
+.scan-product .scan-category { margin: 0 0 .55rem; }
+.scan-product .scan-identifier { color: var(--tblr-secondary-color, #667085); font-size: .9rem; overflow-wrap: anywhere; margin: 0 0 .75rem; }
+.scan-product .scan-count { display: block; font-size: 1.5rem; font-weight: 700; line-height: 1.2; margin-bottom: .35rem; }
+.scan-product .scan-detail { margin: 0; color: var(--tblr-secondary-color, #667085); font-size: .9rem; overflow-wrap: anywhere; }
 #scanFullscreenHeading, #scanViewControls, #scanSingleProduct { display: none; }
-#showScanPanel:fullscreen { overflow: auto; }
+#showScanPanel:fullscreen { overflow: auto; padding: clamp(1rem, 2vw, 2rem); background: var(--tblr-body-bg, #f6f8fb); }
 #showScanPanel:fullscreen .scan-normal-only { display: none !important; }
-#showScanPanel:fullscreen #scanFullscreenHeading { display: block; font-size: clamp(2rem,4vw,4rem); line-height: 1.15; font-weight: 800; margin: 0 0 1rem; }
-#showScanPanel:fullscreen #scanRevision { font-size: clamp(1.1rem,1.8vw,1.7rem); font-weight: 600; }
-#showScanPanel:fullscreen #scanViewControls { display: flex; flex-wrap: wrap; gap: .5rem; margin-bottom: 1rem; }
-#showScanPanel:fullscreen #scanViewControls .btn, #showScanPanel:fullscreen #showScanForm .form-control,
-#showScanPanel:fullscreen #showScanForm .form-select, #showScanPanel:fullscreen #showScanForm .btn { font-size: clamp(1.1rem,1.8vw,1.7rem); }
-#showScanPanel:fullscreen #scanStatus { margin-bottom: .5rem; }
+#showScanPanel:fullscreen #scanFullscreenHeading { display: block; font-size: clamp(1.5rem,2.1vw,2.25rem); line-height: 1.2; font-weight: 700; margin: 0 0 .35rem; }
+#showScanPanel:fullscreen #scanRevision { font-size: .9rem; margin-bottom: 1rem; }
+#showScanPanel:fullscreen #scanViewControls { display: flex; flex-wrap: wrap; gap: .35rem; margin-bottom: 1rem; }
+#showScanPanel:fullscreen #showScanForm .form-control,
+#showScanPanel:fullscreen #showScanForm .form-select, #showScanPanel:fullscreen #showScanForm .btn { font-size: 1rem; min-height: 2.75rem; }
+#showScanPanel:fullscreen #scanStatus { font-size: 1rem; font-weight: 500; padding: .65rem .85rem; margin-bottom: .75rem; }
 #showScanPanel:fullscreen #scanLiveStatus:not(.scan-live-error) { display: none; }
-#showScanPanel:fullscreen #scanLiveStatus.scan-live-error { font-size: clamp(1.1rem,1.8vw,1.7rem); font-weight: 700; color: #b42318 !important; }
-#showScanPanel:fullscreen #scanGiantFeedback { font-size: clamp(2.5rem,5vw,5rem); }
+#showScanPanel:fullscreen #scanLiveStatus.scan-live-error { font-size: 1rem; font-weight: 600; color: #b42318 !important; }
 #showScanPanel:fullscreen.scan-view-single #scanProductCards { display: none; }
 #showScanPanel:fullscreen.scan-view-single #scanSingleProduct { display: block; }
-#showScanPanel:fullscreen .scan-product { padding: clamp(1.5rem,2.5vw,3rem); }
-#showScanPanel:fullscreen .scan-product h4 { font-size: clamp(1.8rem,3vw,3rem); font-weight: 800; }
-#showScanPanel:fullscreen .scan-product strong { display: block; font-size: clamp(2.5rem,5vw,5rem); line-height: 1.1; }
-#showScanPanel:fullscreen .scan-product p { font-size: clamp(1.1rem,1.6vw,1.6rem); }
-#showScanPanel:fullscreen #scanSingleProduct .scan-product { min-height: 35vh; justify-content: center; }
+#showScanPanel:fullscreen .scan-product { padding: 1.2rem 1.35rem; }
+#showScanPanel:fullscreen .scan-product h4 { font-size: clamp(1.15rem,1.5vw,1.45rem); }
+#showScanPanel:fullscreen .scan-product .scan-count { font-size: clamp(1.6rem,2.4vw,2.25rem); }
+#showScanPanel:fullscreen #scanSingleProduct .scan-product { max-width: 48rem; min-height: 14rem; justify-content: center; }
+#showScanPanel:fullscreen #scanSingleProduct .scan-product h4 { font-size: clamp(1.4rem,2vw,1.9rem); }
 </style>
 <div id="showScanPanel" class="card-body scan-view-single">
     <div class="d-flex flex-wrap align-items-center gap-3 mb-3">
@@ -68,7 +70,6 @@ $canExportReceipts = can('reports.view') && can('reports.export');
     </form>
     <?php else: ?><div class="alert alert-info">Scanning requires operations management permission.</div><?php endif; ?>
     <div class="alert alert-info mt-3" id="scanStatus" role="status" aria-live="assertive">Ready. Choose an operation, then scan.</div>
-    <div id="scanGiantFeedback" aria-hidden="true">⚠</div>
     <p id="scanLiveStatus" class="text-secondary small" role="status">Counters and receipts refresh every five seconds while this page is visible.</p>
     <button type="button" class="btn btn-sm mb-3 scan-normal-only" id="scanFocus">Focus scan box</button>
     <button type="button" class="btn btn-sm mb-3" id="scanRetry" hidden>Retry same operation safely</button>
@@ -113,13 +114,15 @@ $canExportReceipts = can('reports.view') && can('reports.export');
         allComplete=ordered.length>0 && ordered.every(r=>r.color==='green');
         if(!allComplete) finishedComplete=false;
         const makeCard=({p,target,actual,color,warning})=>{
-            const card=document.createElement('div'), title=document.createElement('h4'), category=document.createElement('p'), count=document.createElement('strong'), detail=document.createElement('p');
+            const card=document.createElement('div'), title=document.createElement('h4'), category=document.createElement('p'), identifier=document.createElement('p'), count=document.createElement('strong'), detail=document.createElement('p');
             card.className='card card-body h-100 scan-product scan-product-'+color;
-            title.textContent=(color==='green' ? '✓ ' : color==='yellow' ? '⚠ ' : '✕ ')+p.name;
-            category.className='text-secondary small'; category.textContent=p.category;
+            title.textContent=p.name;
+            category.className='scan-category text-secondary small'; category.textContent=p.category;
+            identifier.className='scan-identifier'; identifier.textContent=p.identifier ? p.identifier.label+': '+p.identifier.value : 'No stock tag or SKU available';
+            count.className='scan-count';
             count.textContent=actual+' / '+target+' scanned';
-            detail.className='small mb-0'; detail.textContent=warning || (color==='green' ? 'Correct'+(target===0 ? ' — no stock at this stage' : '') : actual===0 ? 'Not scanned' : actual<target ? (target-actual)+' remaining' : 'Too many scanned');
-            card.append(title,category,count,detail);
+            detail.className='scan-detail'; detail.textContent=warning || (color==='green' ? '✓ Complete'+(target===0 ? ' — no stock at this stage' : '') : actual===0 ? 'Not scanned' : actual<target ? (target-actual)+' remaining' : 'Too many scanned');
+            card.append(title,category,identifier,count,detail);
             return card;
         };
         cards.replaceChildren();
@@ -140,9 +143,6 @@ $canExportReceipts = can('reports.view') && can('reports.export');
             detail.textContent=finishedComplete ? 'Session finished.' : allComplete && form ? 'Press Enter in the empty scan box to finish this session, or use Finish partial session.' : 'You can finish a partial session when ready.';
             message.append(title,detail); single.append(message);
         }
-        const giant=document.getElementById('scanGiantFeedback');
-        giant.textContent=allComplete ? '✓' : '⚠';
-        giant.className=allComplete ? 'text-success' : 'text-warning';
         document.getElementById('scanClearWarnings').hidden=warnings.size===0;
     }
     const receiptIds = new Set(<?= json_encode(array_map('intval',array_column($operations,'id'))) ?>);
@@ -167,7 +167,6 @@ $canExportReceipts = can('reports.view') && can('reports.export');
     }
     function feedback(level,message) {
         status.className = 'alert mt-3 alert-' + ({success:'success',warning:'warning',error:'danger'}[level] || 'info'); status.textContent = message; tone(level);
-        const giant=document.getElementById('scanGiantFeedback'); giant.textContent=level==='success'?'✓':level==='error'?'✕':'⚠'; giant.className='text-'+({success:'success',warning:'warning',error:'danger'}[level] || 'warning');
     }
     function receipt(result) {
         if(!result.receipt) return;

@@ -37,6 +37,29 @@ function projects_operation_field(string $operation): string
     return ['prep'=>'prepared_quantity','pick'=>'picked_quantity','dispatch'=>'dispatched_quantity','return'=>'returned_quantity','qc'=>'qc_quantity'][$operation];
 }
 
+function projects_operation_identifiers(int $pid): array
+{
+    $rows = DB::all(
+        "SELECT a.asset_type_id, MIN(NULLIF(a.tag,'')) AS tag, COUNT(DISTINCT NULLIF(a.tag,'')) AS tag_count,
+                MIN(NULLIF(b.value,'')) AS sku, COUNT(DISTINCT NULLIF(b.value,'')) AS sku_count
+         FROM assets a LEFT JOIN asset_barcodes b ON b.asset_id=a.id AND b.notes='Inventory CSV SKU alias'
+         WHERE a.deleted_at IS NULL AND (EXISTS (SELECT 1 FROM project_order_lines l WHERE l.project_id=? AND l.asset_type_id=a.asset_type_id)
+             OR EXISTS (SELECT 1 FROM project_assets pa WHERE pa.project_id=? AND pa.asset_id=a.id))
+         GROUP BY a.asset_type_id", [$pid,$pid]
+    );
+    $identifiers = [];
+    foreach ($rows as $row) {
+        $sku = (string)($row['sku'] ?? '');
+        $tag = (string)($row['tag'] ?? '');
+        if ($sku !== '') {
+            $identifiers[(int)$row['asset_type_id']] = ['label'=>(int)$row['sku_count'] > 1 ? 'SKU (one of several)' : 'SKU', 'value'=>$sku];
+        } elseif ($tag !== '') {
+            $identifiers[(int)$row['asset_type_id']] = ['label'=>(int)$row['tag_count'] > 1 ? 'Stock tag (one of several)' : 'Stock tag', 'value'=>$tag];
+        }
+    }
+    return $identifiers;
+}
+
 /** Include unscanned order products, not just rows with a physical allocation. */
 function projects_operation_products(int $pid): array
 {
@@ -52,10 +75,12 @@ function projects_operation_products(int $pid): array
         }
     }
     $categories = projects_order_categories();
+    $identifiers = projects_operation_identifiers($pid);
     foreach ($products as &$product) {
         $product['asset_type_id'] = (int)$product['asset_type_id'];
         $product['expected'] = (int)$product['expected'];
         $product['category'] = $categories[$product['category_id']] ?? 'Uncategorised';
+        $product['identifier'] = $identifiers[$product['asset_type_id']] ?? null;
     }
     return array_values($products);
 }

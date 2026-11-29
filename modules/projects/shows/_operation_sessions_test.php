@@ -80,7 +80,7 @@ try {
     require __DIR__.'/_tab_scan.php';
     $html = ob_get_clean();
     $assert(str_contains($html,'scanProductCards') && str_contains($html,'scanFinish'),'product cards and partial finish render');
-    $assert(str_contains($html,'#showScanPanel:fullscreen #scanGiantFeedback'),'large feedback is fullscreen-only');
+    $assert(!str_contains($html,'scanGiantFeedback') && str_contains($html,'scanStatus'),'scan feedback uses the status message rather than a central icon');
     preg_match_all('/<script[^>]*>(.*?)<\/script>/s',$html,$scripts);
     foreach ($scripts[1] as $source) {
         $process = proc_open(['node','--check'],[0=>['pipe','r'],1=>['pipe','w'],2=>['pipe','w']],$pipes,APP_ROOT);
