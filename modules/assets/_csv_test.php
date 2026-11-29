@@ -124,6 +124,18 @@ $assert($rows[0]['subcategory'] === 'Moving Heads' && $rows[0]['name'] === 'Spot
 $assert($rows[0]['default_note'] === "Notes,\nsecond line", 'multiline quoted notes');
 $assert(!function_exists('assets_barcode_svg'), 'CSV parsing does not load the barcode renderer');
 $assert(!$rows[0]['errors'] && $rows[0]['shop_quantity'] === '0', 'zero stock is valid');
+$zipProbe = tempnam(sys_get_temp_dir(), 'shop-sheet-');
+file_put_contents($zipProbe, "PK\x03\x04test");
+$assert(assets_csv_is_zip_archive($zipProbe), 'ZIP workbook detection uses its file signature');
+file_put_contents($zipProbe, 'not a workbook');
+$assert(!assets_csv_is_zip_archive($zipProbe), 'non-ZIP spreadsheet is not treated as an archive');
+unlink($zipProbe);
+try {
+    assets_csv_read_workbook(__FILE__, 'unsupported');
+    $assert(false, 'unsupported workbook extension');
+} catch (DomainException $error) {
+    $assert(str_contains($error->getMessage(), 'supported spreadsheet'), 'unsupported workbook types are rejected clearly');
+}
 $tabStream = fopen('php://memory', 'r+');
 fwrite($tabStream, "Product Name\tQty\tNotes\nAmp\t2\tChecked\n");
 rewind($tabStream);

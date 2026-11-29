@@ -136,7 +136,7 @@ function assets_csv_read_workbook(string $path, string $extension): array
     if (!isset($types[$extension])) {
         throw new DomainException('Choose a supported spreadsheet: XLSX, XLS, XLSM, ODS, Gnumeric, XML, SYLK, HTML, CSV or TSV.');
     }
-    if (in_array($extension, ['xlsx','xlsm','xltx','xltm','ods'], true)) {
+    if (assets_csv_is_zip_archive($path)) {
         assets_csv_validate_workbook_archive($path);
     }
     $autoload = APP_ROOT . '/vendor/autoload.php';
@@ -144,36 +144,63 @@ function assets_csv_read_workbook(string $path, string $extension): array
         throw new DomainException('Spreadsheet import is unavailable because Composer dependencies are not installed.');
     }
     require_once $autoload;
+    $readerType = 'unknown';
     try {
-        $reader = \PhpOffice\PhpSpreadsheet\IOFactory::createReader($types[$extension]);
+        $readerTypes = [
+            \PhpOffice\PhpSpreadsheet\IOFactory::READER_XLSX,
+            \PhpOffice\PhpSpreadsheet\IOFactory::READER_XLS,
+            \PhpOffice\PhpSpreadsheet\IOFactory::READER_ODS,
+            \PhpOffice\PhpSpreadsheet\IOFactory::READER_GNUMERIC,
+            \PhpOffice\PhpSpreadsheet\IOFactory::READER_XML,
+            \PhpOffice\PhpSpreadsheet\IOFactory::READER_SLK,
+            \PhpOffice\PhpSpreadsheet\IOFactory::READER_HTML,
+        ];
+        $reader = \PhpOffice\PhpSpreadsheet\IOFactory::createReaderForFile($path, $readerTypes);
+        $readerType = (new ReflectionClass($reader))->getShortName();
         $reader->setReadDataOnly(true);
         $reader->setReadEmptyCells(false);
         $reader->setAllowExternalImages(false);
-        $sheets = $reader->listWorksheetInfo($path);
-        if (!$sheets || empty($sheets[0]['worksheetName'])) {
-            throw new DomainException('The spreadsheet has no readable worksheets.');
-        }
-        $info = $sheets[0];
-        if ((int)($info['totalColumns'] ?? 0) > 100) {
-            throw new DomainException('Import at most 100 worksheet columns.');
-        }
-        if ((int)($info['totalRows'] ?? 0) > 1001) {
-            throw new DomainException('Import at most 1,000 product rows plus one header row.');
-        }
-        $sheetName = $info['worksheetName'];
-        $reader->setLoadSheetsOnly($sheetName);
-        $reader->setReadFilter(new class implements \PhpOffice\PhpSpreadsheet\Reader\IReadFilter {
-            public function readCell(string $columnAddress, int $row, string $worksheetName = ''): bool
-            {
-                return $row <= 1001
-                    && \PhpOffice\PhpSpreadsheet\Cell\Coordinate::columnIndexFromString($columnAddress) <= 100;
+        $htmlReader = $reader instanceof \PhpOffice\PhpSpreadsheet\Reader\Html;
+        if ($htmlReader) {
+            $sheetName = null;
+        } else {
+            $sheets = $reader->listWorksheetInfo($path);
+            if (!$sheets || empty($sheets[0]['worksheetName'])) {
+                throw new DomainException('The spreadsheet has no readable worksheets.');
             }
-        });
+            $info = $sheets[0];
+            if ((int)($info['totalColumns'] ?? 0) > 100) {
+                throw new DomainException('Import at most 100 worksheet columns.');
+            }
+            if ((int)($info['totalRows'] ?? 0) > 1001) {
+                throw new DomainException('Import at most 1,000 product rows plus one header row.');
+            }
+            $sheetName = $info['worksheetName'];
+            $reader->setLoadSheetsOnly($sheetName);
+            $reader->setReadFilter(new class implements \PhpOffice\PhpSpreadsheet\Reader\IReadFilter {
+                public function readCell(string $columnAddress, int $row, string $worksheetName = ''): bool
+                {
+                    return $row <= 1001
+                        && \PhpOffice\PhpSpreadsheet\Cell\Coordinate::columnIndexFromString($columnAddress) <= 100;
+                }
+            });
+        }
         $spreadsheet = $reader->load($path);
         try {
-            $sheet = $spreadsheet->getSheetByName($sheetName);
-            $lastRow = min(1001, max(1, $sheet->getHighestDataRow()));
-            $lastColumn = min(100, max(1, \PhpOffice\PhpSpreadsheet\Cell\Coordinate::columnIndexFromString($sheet->getHighestDataColumn())));
+            $sheet = $htmlReader ? $spreadsheet->getSheet(0) : $spreadsheet->getSheetByName($sheetName);
+            if (!$sheet) {
+                throw new DomainException('The spreadsheet has no readable worksheets.');
+            }
+            $highestRow = $sheet->getHighestDataRow();
+            $highestColumn = \PhpOffice\PhpSpreadsheet\Cell\Coordinate::columnIndexFromString($sheet->getHighestDataColumn());
+            if ($highestColumn > 100) {
+                throw new DomainException('Import at most 100 worksheet columns.');
+            }
+            if ($highestRow > 1001) {
+                throw new DomainException('Import at most 1,000 product rows plus one header row.');
+            }
+            $lastRow = max(1, $highestRow);
+            $lastColumn = max(1, $highestColumn);
             $range = 'A1:' . \PhpOffice\PhpSpreadsheet\Cell\Coordinate::stringFromColumnIndex($lastColumn) . $lastRow;
             $matrix = $sheet->rangeToArray($range, null, false, false, false);
         } finally {
@@ -182,7 +209,11 @@ function assets_csv_read_workbook(string $path, string $extension): array
     } catch (DomainException $error) {
         throw $error;
     } catch (Throwable $error) {
-        throw new DomainException('The spreadsheet could not be read. Check the file format and try again.');
+        error_log('Spreadsheet import failed (' . $extension . ', ' . $readerType . '): ' . $error::class . ': ' . $error->getMessage());
+        $message = $readerType === 'unknown'
+            ? 'The file could not be read as a supported spreadsheet.'
+            : 'The ' . $readerType . ' spreadsheet reader could not read this file.';
+        throw new DomainException($message . ' Try saving a fresh copy as XLSX or ODS.');
     }
     if (!$matrix || !isset($matrix[0])) {
         throw new DomainException('The spreadsheet is empty.');
@@ -214,6 +245,18 @@ function assets_csv_read_workbook(string $path, string $extension): array
         throw new DomainException('The spreadsheet contains no product rows.');
     }
     return ['headers'=>$headers,'rows'=>$rows];
+}
+
+function assets_csv_is_zip_archive(string $path): bool
+{
+    $stream = fopen($path, 'rb');
+    if (!$stream) { return false; }
+    try {
+        $signature = fread($stream, 4);
+    } finally {
+        fclose($stream);
+    }
+    return in_array($signature, ["PK\x03\x04", "PK\x05\x06", "PK\x07\x08"], true);
 }
 
 /** Cap the expanded ZIP size before a workbook reader processes untrusted XML. */
