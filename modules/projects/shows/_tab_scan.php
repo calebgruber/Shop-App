@@ -18,15 +18,36 @@ $canExportReceipts = can('reports.view') && can('reports.export');
 .scan-product-green { --scan-color: #2fb344; }
 #scanGiantFeedback { display: none; }
 #showScanPanel:fullscreen #scanGiantFeedback { display: block; font-size: clamp(4rem,12vw,9rem); line-height: 1; text-align: center; }
+#scanFullscreenHeading, #scanViewControls, #scanSingleProduct { display: none; }
+#showScanPanel:fullscreen { overflow: auto; }
+#showScanPanel:fullscreen .scan-normal-only { display: none !important; }
+#showScanPanel:fullscreen #scanFullscreenHeading { display: block; font-size: clamp(2rem,4vw,4rem); line-height: 1.15; font-weight: 800; margin: 0 0 1rem; }
+#showScanPanel:fullscreen #scanViewControls { display: flex; flex-wrap: wrap; gap: .5rem; margin-bottom: 1rem; }
+#showScanPanel:fullscreen #scanViewControls .btn, #showScanPanel:fullscreen #showScanForm .form-control,
+#showScanPanel:fullscreen #showScanForm .form-select, #showScanPanel:fullscreen #showScanForm .btn { font-size: clamp(1.1rem,1.8vw,1.7rem); }
+#showScanPanel:fullscreen #scanStatus { margin-bottom: .5rem; }
+#showScanPanel:fullscreen #scanGiantFeedback { font-size: clamp(2.5rem,5vw,5rem); }
+#showScanPanel:fullscreen.scan-view-single #scanProductCards { display: none; }
+#showScanPanel:fullscreen.scan-view-single #scanSingleProduct { display: block; }
+#showScanPanel:fullscreen .scan-product { padding: clamp(1.5rem,2.5vw,3rem); }
+#showScanPanel:fullscreen .scan-product h4 { font-size: clamp(1.8rem,3vw,3rem); font-weight: 800; }
+#showScanPanel:fullscreen .scan-product strong { display: block; font-size: clamp(2.5rem,5vw,5rem); line-height: 1.1; }
+#showScanPanel:fullscreen .scan-product p { font-size: clamp(1.1rem,1.6vw,1.6rem); }
+#showScanPanel:fullscreen #scanSingleProduct .scan-product { min-height: 35vh; justify-content: center; }
 </style>
-<div id="showScanPanel" class="card-body">
+<div id="showScanPanel" class="card-body scan-view-single">
     <div class="d-flex flex-wrap align-items-center gap-3 mb-3">
-        <h3 class="mb-0">Selected show: <?= e($project['name']) ?></h3>
-        <span class="font-monospace"><?= projects_order_barcode_svg($orderHeader['barcode']) ?><code><?= e($orderHeader['barcode']) ?></code></span>
+        <h3 class="mb-0 scan-normal-only">Selected show: <?= e($project['name']) ?></h3>
+        <span class="font-monospace scan-normal-only"><?= projects_order_barcode_svg($orderHeader['barcode']) ?><code><?= e($orderHeader['barcode']) ?></code></span>
         <button type="button" id="scanFullscreen" class="btn ms-auto">Fullscreen</button>
         <label class="form-check mb-0"><input id="scanAudio" type="checkbox" class="form-check-input" checked><span class="form-check-label">Audio feedback</span></label>
     </div>
-    <p class="text-secondary">Scan a show label to switch shows; item scanners enter a barcode then Enter. Workflow: <?= e(implode(' → ',array_map(fn($step)=>projects_operation_labels()[$step],$enabledSteps))) ?>. Finish any partial session and print its receipt; continue remaining products later. Return releases stock; finishing a session does not. Receipts are immutable.</p>
+    <h2 id="scanFullscreenHeading"><span id="scanFullscreenOperation"><?= e(projects_operation_labels()[$scanOperation]) ?></span> · <?= e($project['name']) ?></h2>
+    <div id="scanViewControls" role="group" aria-label="Fullscreen view">
+        <button type="button" id="scanViewSingle" class="btn btn-primary" aria-pressed="true">One item</button>
+        <button type="button" id="scanViewCards" class="btn" aria-pressed="false">All cards</button>
+    </div>
+    <p class="text-secondary scan-normal-only">Scan a show label to switch shows; item scanners enter a barcode then Enter. Workflow: <?= e(implode(' → ',array_map(fn($step)=>projects_operation_labels()[$step],$enabledSteps))) ?>. Finish any partial session and print its receipt; continue remaining products later. Return releases stock; finishing a session does not. Receipts are immutable.</p>
     <?php if (empty($orderHeader['created_at'])): ?>
         <?php if ((int)$orderHeader['version'] === 0 && DB::value('SELECT 1 FROM project_assets WHERE project_id=? LIMIT 1',[$pid])): ?>
             <div class="alert alert-warning">Legacy show: operations can advance existing allocations only; preparation cannot exceed the quantity already allocated. New stock requires an initial product order on a separate show.</div>
@@ -44,18 +65,19 @@ $canExportReceipts = can('reports.view') && can('reports.export');
     <?php else: ?><div class="alert alert-info">Scanning requires operations management permission.</div><?php endif; ?>
     <div class="alert alert-info mt-3" id="scanStatus" role="status" aria-live="assertive">Ready. Choose an operation, then scan.</div>
     <div id="scanGiantFeedback" aria-hidden="true">⚠</div>
-    <p id="scanLiveStatus" class="text-secondary small" role="status">Counters and receipts refresh every five seconds while this page is visible.</p>
+    <p id="scanLiveStatus" class="text-secondary small scan-normal-only" role="status">Counters and receipts refresh every five seconds while this page is visible.</p>
     <button type="button" class="btn btn-sm mb-3" id="scanFocus">Focus scan box</button>
     <button type="button" class="btn btn-sm mb-3" id="scanRetry" hidden>Retry same operation safely</button>
     <?php if (can('operations.manage')): ?><button type="button" class="btn btn-success mb-3" id="scanFinish">Finish partial session<?= $canExportReceipts ? ' & print receipt' : '' ?></button><a id="scanSessionReceipt" class="btn mb-3" hidden>Print finished session receipt</a><?php endif; ?>
-    <p class="text-secondary small">Red: not scanned · Yellow: partial / warning · Green ✓: correct. Outstanding products stay above completed products. Return targets physically prepared stock; QC targets returned stock.</p>
+    <p class="text-secondary small scan-normal-only">Red: not scanned · Yellow: partial / warning · Green ✓: correct. Outstanding products stay above completed products. Return targets physically prepared stock; QC targets returned stock.</p>
+    <div id="scanSingleProduct" aria-live="polite"></div>
     <div id="scanProductCards" class="row g-3" aria-live="polite"></div>
-    <details class="mt-3"><summary>Physical stock counters</summary><div class="table-responsive"><table class="table table-sm"><thead><tr><th>Item</th><th>Product</th><th>Allocated</th><th>Prepared</th><th>Picked</th><th>Dispatched</th><th>Returned</th><th>QC passed</th></tr></thead><tbody id="scanAllocationRows"><?php foreach($scanLines as $line): ?><tr data-asset="<?= (int)$line['asset_id'] ?>"><td><?= e($line['tag']) ?></td><td><?= e($line['name']) ?></td><?php foreach(['quantity','prepared_quantity','picked_quantity','dispatched_quantity','returned_quantity','qc_quantity'] as $field): ?><td data-counter="<?= e($field) ?>"><?= (int)$line[$field] ?></td><?php endforeach; ?></tr><?php endforeach; ?></tbody></table></div></details>
+    <details class="mt-3 scan-normal-only"><summary>Physical stock counters</summary><div class="table-responsive"><table class="table table-sm"><thead><tr><th>Item</th><th>Product</th><th>Allocated</th><th>Prepared</th><th>Picked</th><th>Dispatched</th><th>Returned</th><th>QC passed</th></tr></thead><tbody id="scanAllocationRows"><?php foreach($scanLines as $line): ?><tr data-asset="<?= (int)$line['asset_id'] ?>"><td><?= e($line['tag']) ?></td><td><?= e($line['name']) ?></td><?php foreach(['quantity','prepared_quantity','picked_quantity','dispatched_quantity','returned_quantity','qc_quantity'] as $field): ?><td data-counter="<?= e($field) ?>"><?= (int)$line[$field] ?></td><?php endforeach; ?></tr><?php endforeach; ?></tbody></table></div></details>
     <?php if ($canExportReceipts): ?>
-    <details class="mt-3"><summary>Finished partial session receipts</summary><ul class="list-group"><?php foreach(DB::all('SELECT id,operation,created_at FROM project_operation_sessions WHERE project_id=? ORDER BY id DESC LIMIT 100',[$pid]) as $session): ?><li class="list-group-item"><a href="<?= e(url('operations/receipts/'.$session['id'])) ?>">#<?= (int)$session['id'] ?> · <?= e($session['operation'].' · '.$session['created_at']) ?></a></li><?php endforeach; ?></ul></details>
+    <details class="mt-3 scan-normal-only"><summary>Finished partial session receipts</summary><ul class="list-group"><?php foreach(DB::all('SELECT id,operation,created_at FROM project_operation_sessions WHERE project_id=? ORDER BY id DESC LIMIT 100',[$pid]) as $session): ?><li class="list-group-item"><a href="<?= e(url('operations/receipts/'.$session['id'])) ?>">#<?= (int)$session['id'] ?> · <?= e($session['operation'].' · '.$session['created_at']) ?></a></li><?php endforeach; ?></ul></details>
     <?php endif; ?>
-    <h4 class="mt-3">Immutable operation receipts (latest 100)</h4>
-    <ol id="scanReceipts" class="list-group list-group-numbered">
+    <h4 class="mt-3 scan-normal-only">Immutable operation receipts (latest 100)</h4>
+    <ol id="scanReceipts" class="list-group list-group-numbered scan-normal-only">
         <?php foreach($operations as $operation): $receipt=projects_order_public_receipt(json_decode($operation['receipt_json'],true)); ?>
         <li class="list-group-item"><details><summary>#<?= (int)$operation['id'] ?> · <?= e($operation['created_at'].' · '.($receipt['operation']??'').' · '.($receipt['tag']??'').' × '.($receipt['quantity']??'')) ?></summary><pre class="mb-0"><?= e(json_encode($receipt,JSON_PRETTY_PRINT|JSON_UNESCAPED_UNICODE)) ?></pre></details><?php if ($canExportReceipts): ?><a class="btn btn-sm mt-2" href="<?= e(url('reports/documents',['project_id'=>$pid,'operation_id'=>$operation['id'],'template'=>'builtin:'.$receipt['operation'].'-receipt'])) ?>">Export receipt</a><?php endif; ?></li>
         <?php endforeach; ?>
@@ -64,7 +86,7 @@ $canExportReceipts = can('reports.view') && can('reports.export');
 <script nonce="<?= e(csp_nonce()) ?>">
 (() => {
     const panel = document.getElementById('showScanPanel'), form = document.getElementById('showScanForm'), box = document.getElementById('scanBarcode'), status = document.getElementById('scanStatus'), retry = document.getElementById('scanRetry');
-    let audio, pending = null, busy = false, polling = false, finishing = false;
+    let audio, pending = null, busy = false, polling = false, finishing = false, allComplete = false;
     const products = new Map(<?= json_encode($scanProducts,JSON_HEX_TAG|JSON_HEX_AMP|JSON_HEX_APOS|JSON_HEX_QUOT) ?>.map(p=>[p.asset_type_id,p]));
     const allocations = new Map(<?= json_encode($scanLines,JSON_HEX_TAG|JSON_HEX_AMP|JSON_HEX_APOS|JSON_HEX_QUOT) ?>.map(a=>[Number(a.asset_id),a]));
     const lookup = <?= json_encode($lookup,JSON_HEX_TAG|JSON_HEX_AMP|JSON_HEX_APOS|JSON_HEX_QUOT) ?>;
@@ -76,25 +98,45 @@ $canExportReceipts = can('reports.view') && can('reports.export');
     const operation = () => document.getElementById('scanOperation')?.value || <?= json_encode($scanOperation) ?>;
     function renderProducts() {
         const op=operation(), cards=document.getElementById('scanProductCards');
-        const ranked=[...products.values()].map(p=>{
+        const ordered=[...products.values()].map(p=>{
             const target=op==='return' ? Number(p.state.prepared_quantity) : op==='qc' ? Number(p.state.returned_quantity) : Number(p.expected);
             const actual=Number(p.state[fields[op]] || 0), warning=warnings.get(p.asset_type_id);
             const color=warning ? 'yellow' : actual===target ? 'green' : actual===0 ? 'red' : 'yellow';
             return {p,target,actual,color,warning};
-        }).sort((a,b)=>({red:0,yellow:1,green:2}[a.color]-{red:0,yellow:1,green:2}[b.color]) || a.p.category.localeCompare(b.p.category) || a.p.name.localeCompare(b.p.name));
-        cards.replaceChildren();
-        ranked.forEach(({p,target,actual,color,warning})=>{
-            const column=document.createElement('div'), card=document.createElement('div'), title=document.createElement('h4'), category=document.createElement('p'), count=document.createElement('strong'), detail=document.createElement('p');
-            column.className='col-md-6 col-xl-4'; card.className='card card-body h-100 scan-product scan-product-'+color;
+        }).sort((a,b)=>a.p.category.localeCompare(b.p.category) || a.p.name.localeCompare(b.p.name) || a.p.asset_type_id-b.p.asset_type_id);
+        const ranked=[...ordered].sort((a,b)=>({red:0,yellow:1,green:2}[a.color]-{red:0,yellow:1,green:2}[b.color]));
+        allComplete=ordered.length>0 && ordered.every(r=>r.color==='green');
+        const makeCard=({p,target,actual,color,warning})=>{
+            const card=document.createElement('div'), title=document.createElement('h4'), category=document.createElement('p'), count=document.createElement('strong'), detail=document.createElement('p');
+            card.className='card card-body h-100 scan-product scan-product-'+color;
             title.textContent=(color==='green' ? '✓ ' : color==='yellow' ? '⚠ ' : '✕ ')+p.name;
             category.className='text-secondary small'; category.textContent=p.category;
-            count.textContent=actual+' / '+target+' · '+op;
+            count.textContent=actual+' / '+target+' scanned';
             detail.className='small mb-0'; detail.textContent=warning || (color==='green' ? 'Correct'+(target===0 ? ' — no stock at this stage' : '') : actual===0 ? 'Not scanned' : actual<target ? (target-actual)+' remaining' : 'Too many scanned');
-            card.append(title,category,count,detail); column.append(card); cards.append(column);
+            card.append(title,category,count,detail);
+            return card;
+        };
+        cards.replaceChildren();
+        ranked.forEach(item=>{
+            const column=document.createElement('div');
+            column.className='col-md-6 col-xl-4'; column.append(makeCard(item)); cards.append(column);
         });
+        const single=document.getElementById('scanSingleProduct');
+        single.replaceChildren();
+        const current=ordered.find(item=>item.color!=='green');
+        if(current) single.append(makeCard(current));
+        else {
+            const message=document.createElement('div');
+            message.className='card card-body scan-product scan-product-'+(allComplete ? 'green' : 'yellow');
+            const title=document.createElement('h4');
+            title.textContent=allComplete ? '✓ All items complete' : 'No items to scan';
+            const detail=document.createElement('p');
+            detail.textContent=allComplete && form ? 'Press Enter in the empty scan box to finish this session, or use Finish partial session.' : 'You can finish a partial session when ready.';
+            message.append(title,detail); single.append(message);
+        }
         const giant=document.getElementById('scanGiantFeedback');
-        giant.textContent=ranked.length && ranked.every(r=>r.color==='green') ? '✓' : '⚠';
-        giant.className=ranked.length && ranked.every(r=>r.color==='green') ? 'text-success' : 'text-warning';
+        giant.textContent=allComplete ? '✓' : '⚠';
+        giant.className=allComplete ? 'text-success' : 'text-warning';
     }
     const receiptIds = new Set(<?= json_encode(array_map('intval',array_column($operations,'id'))) ?>);
     let lastOperation = Math.max(0,...receiptIds);
@@ -196,13 +238,30 @@ $canExportReceipts = can('reports.view') && can('reports.export');
         const bytes = new Uint8Array(16); crypto.getRandomValues(bytes);
         pending = {_csrf:<?= json_encode(csrf_token()) ?>,action:'order_scan',barcode:box.value.trim(),operation:document.getElementById('scanOperation').value,quantity:document.getElementById('scanQuantity').value,request_key:[...bytes].map(x=>x.toString(16).padStart(2,'0')).join('')}; send();
     });
+    box?.addEventListener('keydown',event => {
+        if(event.key !== 'Enter' || event.repeat || event.isComposing || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey
+            || document.fullscreenElement !== panel || !panel.classList.contains('scan-view-single') || !allComplete || box.value.trim()) return;
+        event.preventDefault();
+        document.getElementById('scanFinish')?.click();
+    });
     retry.addEventListener('click',() => { unlockAudio(); send(); }); document.getElementById('scanFocus').addEventListener('click',focus);
     document.getElementById('scanAudio').addEventListener('change',unlockAudio);
     document.getElementById('scanOperation')?.addEventListener('change',event => {
+        document.getElementById('scanFullscreenOperation').textContent=event.target.selectedOptions[0]?.textContent || event.target.value;
         warnings.clear(); renderProducts();
         if(event.target.tomselect) { event.target.tomselect.close(); event.target.tomselect.blur(); }
         requestAnimationFrame(focus);
     });
+    function setScanView(single) {
+        panel.classList.toggle('scan-view-single',single);
+        for(const [id,active] of [['scanViewSingle',single],['scanViewCards',!single]]) {
+            const button=document.getElementById(id);
+            button.setAttribute('aria-pressed',String(active)); button.classList.toggle('btn-primary',active);
+        }
+        focus();
+    }
+    document.getElementById('scanViewSingle').addEventListener('click',()=>setScanView(true));
+    document.getElementById('scanViewCards').addEventListener('click',()=>setScanView(false));
     document.getElementById('scanFinish')?.addEventListener('click',async()=>{
         if(busy || pending || finishing) { feedback('warning','Resolve the pending scan before finishing.'); return; }
         const op=operation();

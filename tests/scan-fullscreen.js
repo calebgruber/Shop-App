@@ -1,0 +1,55 @@
+const fs = require('fs');
+const vm = require('vm');
+const assert = require('assert');
+
+const source = fs.readFileSync(__dirname + '/../modules/projects/shows/_tab_scan.php', 'utf8');
+const renderSource = source.slice(source.indexOf('    function renderProducts() {'), source.indexOf('    const receiptIds ='));
+const keySource = source.slice(source.indexOf("    box?.addEventListener('keydown'"), source.indexOf("    retry.addEventListener"));
+assert(renderSource.includes('function renderProducts()') && keySource.includes("addEventListener('keydown'"));
+
+class Element {
+    constructor() { this.children = []; this.textContent = ''; this.className = ''; }
+    append(...children) { this.children.push(...children); }
+    replaceChildren(...children) { this.children = children; }
+}
+const elements = Object.fromEntries(['scanProductCards', 'scanSingleProduct', 'scanGiantFeedback'].map(id => [id, new Element()]));
+let finishClicks = 0, keyHandler;
+elements.scanFinish = {click() { finishClicks++; }};
+const box = {value: '', addEventListener(name, handler) { keyHandler = handler; }};
+const panel = {classList: {contains(name) { return name === 'scan-view-single'; }}};
+const document = {fullscreenElement: panel, getElementById(id) { return elements[id]; }, createElement() { return new Element(); }};
+const product = (id, name, actual) => ({asset_type_id: id, name, category: 'Audio', expected: 2, state: {picked_quantity: actual}});
+const products = new Map([[2, product(2, 'Beta', 0)], [1, product(1, 'Alpha', 1)]]);
+const warnings = new Map(), fields = {pick: 'picked_quantity'}, operation = () => 'pick', form = {};
+const context = vm.createContext({document, panel, box, products, warnings, fields, operation, form, allComplete: false});
+vm.runInContext(renderSource + '\nthis.renderProducts = renderProducts;', context);
+vm.runInContext(keySource, context);
+
+context.renderProducts();
+assert.match(elements.scanSingleProduct.children[0].children[0].textContent, /Alpha/);
+assert.strictEqual(elements.scanSingleProduct.children[0].children[2].textContent, '1 / 2 scanned');
+assert.match(elements.scanProductCards.children[0].children[0].children[0].textContent, /Beta/);
+products.get(1).state.picked_quantity = 2;
+context.renderProducts();
+assert.match(elements.scanSingleProduct.children[0].children[0].textContent, /Beta/);
+products.get(2).state.picked_quantity = 2;
+context.renderProducts();
+assert.match(elements.scanSingleProduct.children[0].children[0].textContent, /All items complete/);
+const event = {key: 'Enter', preventDefault() { this.prevented = true; }};
+keyHandler(event);
+assert.strictEqual(event.prevented, true);
+assert.strictEqual(finishClicks, 1);
+box.value = 'ITEM-123';
+keyHandler({key: 'Enter', preventDefault() { throw new Error('barcode was intercepted'); }});
+assert.strictEqual(finishClicks, 1);
+box.value = '';
+warnings.set(2, 'Scan warning');
+context.renderProducts();
+keyHandler({key: 'Enter', preventDefault() { throw new Error('warning was ignored'); }});
+assert.match(elements.scanSingleProduct.children[0].children[0].textContent, /Beta/);
+document.fullscreenElement = null;
+warnings.clear();
+context.renderProducts();
+keyHandler({key: 'Enter', preventDefault() { throw new Error('non-fullscreen Enter was intercepted'); }});
+assert.strictEqual(finishClicks, 1);
+console.log('Fullscreen scanner progression and Enter checks passed');
