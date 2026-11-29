@@ -21,8 +21,8 @@ INSERT INTO asset_barcodes VALUES (1,'SKU-1','Inventory CSV SKU alias'), (1,'QR-
 $identifiers = projects_operation_identifiers(1);
 $expected = [
     1 => ['label'=>'SKU', 'value'=>'SKU-1'],
-    2 => ['label'=>'Stock tag (one of several)', 'value'=>'TAG-2'],
-    3 => ['label'=>'SKU (one of several)', 'value'=>'SKU-4'],
+    2 => ['label'=>'Example stock tag (verify stock)', 'value'=>'TAG-2'],
+    3 => ['label'=>'Example SKU (verify stock)', 'value'=>'SKU-4'],
     5 => ['label'=>'Stock tag', 'value'=>'LEGACY'],
 ];
 if ($identifiers !== $expected) {

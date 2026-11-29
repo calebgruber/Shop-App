@@ -40,7 +40,7 @@ function projects_operation_field(string $operation): string
 function projects_operation_identifiers(int $pid): array
 {
     $rows = DB::all(
-        "SELECT a.asset_type_id, MIN(NULLIF(a.tag,'')) AS tag, COUNT(DISTINCT NULLIF(a.tag,'')) AS tag_count,
+        "SELECT a.asset_type_id, COUNT(DISTINCT a.id) AS asset_count, MIN(NULLIF(a.tag,'')) AS tag, COUNT(DISTINCT NULLIF(a.tag,'')) AS tag_count,
                 MIN(NULLIF(b.value,'')) AS sku, COUNT(DISTINCT NULLIF(b.value,'')) AS sku_count
          FROM assets a LEFT JOIN asset_barcodes b ON b.asset_id=a.id AND b.notes='Inventory CSV SKU alias'
          WHERE a.deleted_at IS NULL AND (EXISTS (SELECT 1 FROM project_order_lines l WHERE l.project_id=? AND l.asset_type_id=a.asset_type_id)
@@ -52,9 +52,9 @@ function projects_operation_identifiers(int $pid): array
         $sku = (string)($row['sku'] ?? '');
         $tag = (string)($row['tag'] ?? '');
         if ($sku !== '') {
-            $identifiers[(int)$row['asset_type_id']] = ['label'=>(int)$row['sku_count'] > 1 ? 'SKU (one of several)' : 'SKU', 'value'=>$sku];
+            $identifiers[(int)$row['asset_type_id']] = ['label'=>(int)$row['sku_count'] > 1 || (int)$row['asset_count'] > 1 ? 'Example SKU (verify stock)' : 'SKU', 'value'=>$sku];
         } elseif ($tag !== '') {
-            $identifiers[(int)$row['asset_type_id']] = ['label'=>(int)$row['tag_count'] > 1 ? 'Stock tag (one of several)' : 'Stock tag', 'value'=>$tag];
+            $identifiers[(int)$row['asset_type_id']] = ['label'=>(int)$row['tag_count'] > 1 ? 'Example stock tag (verify stock)' : 'Stock tag', 'value'=>$tag];
         }
     }
     return $identifiers;
