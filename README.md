@@ -64,10 +64,26 @@ with restricted financial predicates cannot run or reveal those predicates until
    Serial stock generates individual items; bulk stock uses quantity-bearing records; untracked products do not
    enforce a finite stock limit. Set the universal barcode format in **Admin › Settings › Business**.
    **Assets › Barcodes** also provides a searchable advanced barcode-type selector when registering a label.
-   **Assets › Products › Import CSV** previews inventory before creating products and stock. CSV SKU values become
-   additional scan aliases, so both the SKU and custom/structured stock tags work. Duplicate SKUs belonging to
-   different products must be corrected rather than silently combined. Two `category` columns represent category
-   and subcategory; `subcategory` is also supported. Zero shop quantities are valid.
+   **Assets › Products › Import CSV** follows **Upload → Map columns → Validated preview → Confirm import**.
+   Upload UTF-8, comma-separated CSV (up to 2 MB, 1,000 products and 100 columns); the first row is recognized as
+   headers. Review the suggested destination for each column, identified by its number, original header and sample
+   values. Common aliases such as `Product Name`, `Qty` and `Notes` are recognized. Unknown, blank or repeated
+   headers are accepted: unknown columns and later duplicate destination suggestions default to **Ignore**.
+   Two `category` headers suggest category and subcategory; an explicit `subcategory` takes precedence.
+   Destinations are `category`, `subcategory`, `name`, `sku`, `shop_quantity`, `unit`, `default_note`, `description`
+   and `tag`, or **Ignore**. Each destination can be used only once; one column must map to `name` and every product
+   row needs a nonblank name. Ignored values are not field-validated. Blank optional cells and repeated category
+   values across products are allowed. Unmapped or blank `shop_quantity` defaults to **0**; mapped nonblank stock
+   must be a whole number from 0 to 1,000,000. Missing trailing cells are blank; extra cells or malformed quoting
+   produce errors. Quoted commas and multiline text are supported.
+   Remap and preview again without reuploading for 30 minutes after upload. Submitting any mapping or a new upload
+   invalidates the previous confirmation. No inventory is written until confirmation; invalid rows must be corrected
+   or explicitly skipped. Each row creates a new bulk product and stock record; existing products are never updated,
+   and product rows are never combined. CSV SKU values become additional scan aliases, so both the SKU and
+   custom/structured stock tags work. Duplicate nonempty SKUs belonging to different products must be corrected to
+   avoid ambiguous scans, or map SKU to **Ignore** if those scan aliases are not needed. Unit becomes a custom field,
+   `default_note` becomes stock notes, and `description` becomes product text. Optional `tag` supplies a custom stock
+   tag only when structured tagging is off; structured imports require categories and generate their stock tags.
 2. Arrange categories and subcategories with drag-and-drop. Each category/subcategory and each product has an editable
    **tag**: 1–30 ASCII letters/digits, normalised to uppercase; blank generates a safe abbreviation (Unicode-only names
    get a safe fallback). Product headers, catalogue/search and order rows show

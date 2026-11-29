@@ -32,11 +32,17 @@ $assert = function (bool $ok, string $label) use (&$checks): void {
     if (!$ok) { throw new RuntimeException('FAIL: ' . $label); }
     $checks++;
 };
-$parse = function (string $csv): array {
+$read = function (string $csv): array {
     $stream = fopen('php://memory', 'r+');
     fwrite($stream, $csv);
     rewind($stream);
-    try { return assets_csv_parse($stream); } finally { fclose($stream); }
+    try { return assets_csv_read($stream); } finally { fclose($stream); }
+};
+$parse = function (string $csv, ?array $mapping = null): array {
+    $stream = fopen('php://memory', 'r+');
+    fwrite($stream, $csv);
+    rewind($stream);
+    try { return assets_csv_parse($stream, $mapping); } finally { fclose($stream); }
 };
 $header = "category,category,name,sku,shop_quantity,unit,default_note,description\n";
 $rows = $parse("\xEF\xBB\xBF" . $header . "Lighting,Moving Heads,\"Spot, \"\"Pro\"\"\",SKU-1,0,each,\"Notes,\nsecond line\",\"Quoted description\"\nLighting,Cables,Cable,SKU-2,5,m,Keep dry,Useful\n");
@@ -51,16 +57,39 @@ $preview = assets_csv_preview($duplicates);
 $assert(str_contains(implode(' ', $preview[0]['errors']), 'rows 2, 3') && $preview[1]['errors'] && !$preview[2]['errors'], 'all duplicate SKU products rejected with row numbers; independent row valid');
 $invalid = $parse($header . ",Child,,BAD,-1,ea,,\nLighting,,Bad2,BAD2,1.5,ea,,\nLighting,,Bad3,BAD3,1000001,ea,,\n");
 $assert(count($invalid[0]['errors']) === 3 && $invalid[1]['errors'] && $invalid[2]['errors'], 'names, parent and stock validation');
-foreach (["name,name,shop_quantity\nA,B,1\n", "name,unexpected,shop_quantity\nA,B,1\n", "category,name\nA,B\n"] as $csv) {
-    try { $parse($csv); $assert(false, 'invalid headers'); }
-    catch (DomainException) { $assert(true, 'invalid headers rejected'); }
+$raw = $read("Product Name,Odd,Odd,,Qty,category,category,SKU,SKU\nMapped,a,b,c,,Lighting,Heads,ALIAS,unused\n");
+$assert($raw['headers'] === ['Product Name', 'Odd', 'Odd', '', 'Qty', 'category', 'category', 'SKU', 'SKU'], 'original unknown, blank and duplicate headers retained by position');
+$mapping = assets_csv_detect_mapping($raw['headers']);
+$assert($mapping === ['name', '', '', '', 'shop_quantity', 'category', 'subcategory', 'sku', ''], 'aliases suggested, unknown and later duplicate destinations ignored');
+$mapped = assets_csv_map($raw, $mapping);
+$assert(!$mapped[0]['errors'] && $mapped[0]['shop_quantity'] === '0' && $mapped[0]['subcategory'] === 'Heads', 'positional automatic mapping defaults blank stock to zero');
+$assert(assets_csv_detect_mapping(['category', 'category', 'subcategory', 'name']) === ['category', '', 'subcategory', 'name'], 'explicit subcategory wins over repeated category suggestion');
+$reordered = $parse("Notes,Stock Qty,SKU,Item Name,Sub Category,Parent Category,Unit of Measure,Product Description,Asset Tag\nKeep,7,ORDER-SKU,Ordered,Child,Parent,each,Text,ORDER-TAG\n");
+$assert(!$reordered[0]['errors'] && $reordered[0]['name'] === 'Ordered' && $reordered[0]['shop_quantity'] === '7' && $reordered[0]['default_note'] === 'Keep' && $reordered[0]['tag'] === 'ORDER-TAG', 'reordered aliases cover all nine destinations');
+$manual = $parse("Odd,Odd,,Quantity\nManual,Other,SKU-DROP,not a number\n", ['name', 'description', '', '']);
+$assert(!$manual[0]['errors'] && $manual[0]['name'] === 'Manual' && $manual[0]['description'] === 'Other' && $manual[0]['sku'] === '' && $manual[0]['shop_quantity'] === '0', 'arbitrary duplicate headers can be mapped and ignored invalid stock is not validated');
+$ignored = $parse("name,unknown,sku,shop_quantity\nIgnored,\"" . str_repeat('X', 6000) . "\xFF\x01\",\"SKU\nBAD\",invalid\n", ['name', '', '', '']);
+$assert(!$ignored[0]['errors'], 'ignored UTF-8, length, control character and SKU/quantity validation skipped');
+$empty = $parse("name,category,subcategory,sku,shop_quantity,unit,default_note,description,tag\nOptional,,,,,,,,\n");
+$assert(!$empty[0]['errors'] && $empty[0]['shop_quantity'] === '0', 'all optional cells may be empty');
+$assert(!$parse("category,name\nShared,First\nShared,Second\n")[1]['errors'], 'name is the only required mapping and categories may repeat');
+$assert($parse("name,shop_quantity\n,0\n")[0]['errors'] === ['Product name is required.'], 'blank mapped name remains a row error');
+foreach ([null, 'name', [], ['name'], [1 => 'name', 0 => ''], ['name', ['sku']], ['name', 1], ['name', 'unknown'], ['name', 'name'], ['', 'sku']] as $badMap) {
+    try { assets_csv_map($read("A,B\nFirst,Second\n"), $badMap); $assert(false, 'invalid mapping'); }
+    catch (DomainException) { $assert(true, 'malformed, duplicate, unknown or missing name mappings rejected'); }
+}
+foreach (["unexpected,blank\nA,B\n", str_repeat('unknown,', 100) . "name\nA\n", "name\n" . str_repeat("Product\n", 1001), "\"name\nUnclosed"] as $csv) {
+    try { $parse($csv); $assert(false, 'invalid file'); }
+    catch (DomainException) { $assert(true, 'missing name destination, column/row limits and malformed header rejected'); }
 }
 $short = $parse("name,shop_quantity\nOnlyName\n");
-$assert($short[0]['errors'] !== [], 'wrong column counts rejected');
+$assert(!$short[0]['errors'] && $short[0]['shop_quantity'] === '0', 'missing trailing cells treated as blank');
+$assert($parse("name\nExtra,cell\n")[0]['errors'] !== [], 'extra cells rejected');
 $badQuote = $parse("name,shop_quantity,description\nBroken,1,\"Unclosed\n");
 $assert(str_contains(implode(' ', $badQuote[0]['errors']), 'Malformed CSV quoting'), 'unclosed quotes rejected without silently swallowing rows');
 $badSku = $parse("name,sku,shop_quantity\nControl,\"SKU\nCODE\",1\n");
 $assert($badSku[0]['errors'] !== [], 'SKU barcode payload rejects newlines without invoking a renderer');
+$assert($parse("name,sku\nIgnored,\"Unclosed\n", ['name', ''])[0]['errors'] !== [], 'malformed quoting still rejected in ignored columns');
 $assert(assets_csv_import($rows) === 2, 'import creates products');
 $stock = DB::one('SELECT * FROM assets WHERE id=1');
 $assert((int) $stock['quantity'] === 0 && $stock['notes'] === "Notes,\nsecond line", 'zero quantity and notes persisted');

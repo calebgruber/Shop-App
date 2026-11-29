@@ -5,27 +5,49 @@ require_once __DIR__ . '/../_csv.php';
 
 $error = '';
 $preview = null;
+foreach (['assets_csv_upload', 'assets_csv_preview'] as $key) {
+    if (isset($_SESSION[$key]) && !assets_csv_session_valid($_SESSION[$key], $_SESSION[$key]['token'] ?? null)) {
+        unset($_SESSION[$key]);
+    }
+}
 if (is_post()) {
     if (!csrf_valid()) { abort(419); }
     try {
         if (input('action') === 'import') {
             $saved = $_SESSION['assets_csv_preview'] ?? null;
-            if (!$saved || !is_string(input('preview_token')) || !hash_equals($saved['token'], input('preview_token'))
-                || $saved['expires'] < time()) {
-                throw new DomainException('The preview expired. Upload your CSV again.');
+            $upload = $_SESSION['assets_csv_upload'] ?? null;
+            if (!assets_csv_session_valid($saved, input('preview_token'))
+                || !assets_csv_session_valid($upload, $saved['upload_token'] ?? null)) {
+                throw new DomainException('The preview expired or changed. Map your columns and preview again, or upload your CSV again.');
             }
             $preview = assets_csv_preview($saved['rows']);
             $valid = array_values(array_filter($preview, fn ($row) => !$row['errors']));
             if (count($valid) !== count($preview) && input('skip_invalid') !== '1') {
                 throw new DomainException('Correct the errors, or explicitly choose to import only valid rows.');
             }
-            if (!$valid) { throw new DomainException('No valid rows to import. Correct the CSV and upload it again.'); }
+            if (!$valid) { throw new DomainException('No valid rows to import. Remap the columns or correct the CSV and upload it again.'); }
             $count = assets_csv_import($valid);
-            unset($_SESSION['assets_csv_preview']);
+            unset($_SESSION['assets_csv_preview'], $_SESSION['assets_csv_upload']);
             flash('success', "$count products and quantity stock records imported. Existing products were not changed.");
             redirect('assets/types');
-        } else {
+        } elseif (input('action') === 'map') {
+            $saved = $_SESSION['assets_csv_upload'] ?? null;
+            if (!assets_csv_session_valid($saved, input('upload_token'))) {
+                throw new DomainException('The upload expired or changed. Upload your CSV again.');
+            }
             unset($_SESSION['assets_csv_preview']);
+            $mapping = assets_csv_validate_mapping(input('mapping'), count($saved['raw']['headers']));
+            // Rotate the upload token too: an older mapping form cannot replace this preview.
+            $_SESSION['assets_csv_upload']['mapping'] = $mapping;
+            $_SESSION['assets_csv_upload']['token'] = bin2hex(random_bytes(24));
+            $rows = assets_csv_map($saved['raw'], $mapping);
+            $preview = assets_csv_preview($rows);
+            $_SESSION['assets_csv_preview'] = [
+                'rows' => $rows, 'token' => bin2hex(random_bytes(24)), 'expires' => $saved['expires'],
+                'upload_token' => $_SESSION['assets_csv_upload']['token'],
+            ];
+        } elseif (input('action') === 'upload') {
+            unset($_SESSION['assets_csv_preview'], $_SESSION['assets_csv_upload']);
             $file = $_FILES['csv'] ?? [];
             if (($file['error'] ?? UPLOAD_ERR_NO_FILE) !== UPLOAD_ERR_OK || !is_uploaded_file($file['tmp_name'] ?? '')) {
                 throw new DomainException('Choose a CSV file that uploaded successfully.');
@@ -33,9 +55,13 @@ if (is_post()) {
             if (($file['size'] ?? 0) > 2 * 1024 * 1024) { throw new DomainException('The file must be at most 2 MB.'); }
             $stream = fopen($file['tmp_name'], 'rb');
             if (!$stream) { throw new DomainException('The uploaded CSV could not be read.'); }
-            try { $rows = assets_csv_parse($stream); } finally { fclose($stream); }
-            $preview = assets_csv_preview($rows);
-            $_SESSION['assets_csv_preview'] = ['rows' => $rows, 'token' => bin2hex(random_bytes(24)), 'expires' => time() + 1800];
+            try { $raw = assets_csv_read($stream); } finally { fclose($stream); }
+            $_SESSION['assets_csv_upload'] = [
+                'raw' => $raw, 'mapping' => assets_csv_detect_mapping($raw['headers']),
+                'token' => bin2hex(random_bytes(24)), 'expires' => time() + 1800,
+            ];
+        } else {
+            throw new DomainException('Choose upload, map columns or confirm import.');
         }
     } catch (DomainException $ex) {
         $error = $ex->getMessage();
@@ -46,36 +72,77 @@ page(['title' => 'Import inventory CSV', 'back' => url('assets/types'), 'menu' =
 <?php if ($error !== ''): ?><div class="alert alert-danger" role="alert"><?= e($error) ?></div><?php endif; ?>
 <div class="card mb-3"><div class="card-body">
     <h2 class="card-title">Create products from CSV</h2>
-    <p id="csv-help">UTF-8, comma-separated CSV, up to 2 MB / 1,000 products. Header example:<br>
+    <p id="csv-help">UTF-8, comma-separated CSV, up to 2 MB / 1,000 products / 100 columns. The first row is recognized as headers. Header example:<br>
         <code>category,category,name,sku,shop_quantity,unit,default_note,description</code></p>
-    <p>Two category columns mean parent category and subcategory (or use <code>category,subcategory</code>).
-        Only <code>name</code> and <code>shop_quantity</code> are required. Quoted commas and multiline text are supported.
+    <p>After uploading, review the suggested mapping for every column. Common aliases such as <code>Product Name</code>,
+        <code>Qty</code> and <code>Notes</code> are recognized; unknown columns default to Ignore.
+        Two category columns suggest parent category and subcategory (or use <code>category,subcategory</code>).
+        Only the <code>name</code> mapping is required, and every product row must have a name.
+        Unmapped or blank <code>shop_quantity</code> defaults to zero. Blank optional cells and repeated category values are allowed.
+        Missing trailing cells are blank; extra cells are errors. Quoted commas and multiline text are supported.
         Each row creates a new bulk product and one stock record, including zero stock. Unit is saved as a custom field,
         default_note as stock notes, and SKU as a scannable QR-code alias alongside the generated stock barcode.
-        Existing products are never updated; repeated SKUs are errors, not merges.</p>
+        Existing products are never updated; repeated nonempty SKUs are errors, not merges.
+        Correct duplicate SKUs or map the SKU column to Ignore if scan aliases are not needed. Product rows are never combined.</p>
     <p>Optional <code>tag</code> supplies a custom stock tag when structured tagging is off.
         With structured tagging on, categories are required and stock tags are generated from numeric category/product tags;
         existing category tags must already be valid.</p>
     <form method="post" enctype="multipart/form-data">
-        <?= csrf_field() ?><input type="hidden" name="action" value="preview">
+        <?= csrf_field() ?><input type="hidden" name="action" value="upload">
         <label class="form-label" for="inventory-csv">Inventory CSV file</label>
         <input class="form-control mb-3" type="file" id="inventory-csv" name="csv" accept=".csv,text/csv" required aria-describedby="csv-help">
-        <button class="btn btn-primary" type="submit">Preview CSV</button>
+        <button class="btn btn-primary" type="submit">Upload and map columns</button>
     </form>
 </div></div>
+<?php if (isset($_SESSION['assets_csv_upload'])):
+    $upload = $_SESSION['assets_csv_upload'];
+    $labels = ['category' => 'Category (parent)', 'subcategory' => 'Subcategory', 'name' => 'Product name (required)',
+        'sku' => 'SKU scan alias', 'shop_quantity' => 'Shop quantity (blank = 0)', 'unit' => 'Unit',
+        'default_note' => 'Default stock note', 'description' => 'Description', 'tag' => 'Custom stock tag'];
+?>
+<div class="card mb-3"><div class="card-body">
+    <h2 class="card-title">Map CSV columns</h2>
+    <p>The first record is the header, not a product. Mappings apply by column number, so repeated or blank headers are distinct.
+        Each destination can be selected only once; Ignore can be used for any number of columns.
+        Ignored values are not imported or field-validated. Sample values below are from the first three product rows.</p>
+    <p>Shop quantity defaults to <strong>0</strong> when ignored, unmapped or blank.
+        You can remap without uploading again for 30 minutes after upload. Submitting a mapping or a new upload invalidates any previous confirmation.</p>
+    <form method="post">
+        <?= csrf_field() ?><input type="hidden" name="action" value="map">
+        <input type="hidden" name="upload_token" value="<?= e($upload['token']) ?>">
+        <div class="table-responsive"><table class="table">
+            <caption class="visually-hidden">Column numbers, original headers, sample values and import destinations</caption>
+            <thead><tr><th scope="col">Column</th><th scope="col">Original header</th><th scope="col">Sample values</th><th scope="col">Destination</th></tr></thead>
+            <tbody><?php foreach ($upload['raw']['headers'] as $i => $header): ?><tr>
+                <th scope="row"><?= $i + 1 ?></th><td><?= $header === '' ? '(blank header)' : e($header) ?></td>
+                <td><?php foreach (array_slice($upload['raw']['rows'], 0, 3) as $sample):
+                    $value = (string) ($sample['cells'][$i] ?? '');
+                ?><div><?= $value === '' ? '(blank)' : e(mb_substr($value, 0, 160)) ?></div><?php endforeach; ?></td>
+                <td><label class="visually-hidden" for="csv-map-<?= $i ?>">Destination for column <?= $i + 1 ?></label>
+                    <select class="form-select" id="csv-map-<?= $i ?>" name="mapping[<?= $i ?>]">
+                        <option value=""<?= $upload['mapping'][$i] === '' ? ' selected' : '' ?>>Ignore</option>
+                        <?php foreach ($labels as $field => $label): ?><option value="<?= e($field) ?>"<?= $upload['mapping'][$i] === $field ? ' selected' : '' ?>><?= e($label) ?> (<?= e($field) ?>)</option><?php endforeach; ?>
+                    </select>
+                </td>
+            </tr><?php endforeach; ?></tbody>
+        </table></div>
+        <button class="btn btn-primary" type="submit">Validate mapping and preview</button>
+    </form>
+</div></div>
+<?php endif; ?>
 <?php if ($preview !== null):
     $validCount = count(array_filter($preview, fn ($row) => !$row['errors']));
     $invalidCount = count($preview) - $validCount;
 ?>
 <div class="card"><div class="card-body">
     <h2 class="card-title">Preview: <?= $validCount ?> valid, <?= $invalidCount ?> invalid rows</h2>
-    <p>No inventory has been written. Correct invalid rows in your CSV and upload again, or explicitly skip them below.</p>
+    <p>No inventory has been written. Remap columns above, correct invalid rows in your CSV and upload again, or explicitly skip them below.</p>
     <div class="table-responsive"><table class="table">
         <caption class="visually-hidden">CSV rows and validation errors</caption>
         <thead><tr><th scope="col">CSV row</th><th scope="col">Category</th><th scope="col">Product</th><th scope="col">SKU</th><th scope="col">Stock</th><th scope="col">Result</th></tr></thead>
         <tbody><?php foreach ($preview as $row): ?><tr>
             <th scope="row"><?= (int) $row['row'] ?></th>
-            <td><?= e(implode(' / ', array_filter([$row['category'], $row['subcategory']]))) ?></td>
+            <td><?= e(implode(' / ', array_filter([$row['category'], $row['subcategory']], fn ($s) => $s !== ''))) ?></td>
             <td><?= e($row['name']) ?></td><td><?= e($row['sku']) ?></td><td><?= e($row['shop_quantity']) ?> <?= e($row['unit']) ?></td>
             <td><?php if ($row['errors']): ?><ul class="mb-0 text-danger"><?php foreach ($row['errors'] as $message): ?><li><?= e($message) ?></li><?php endforeach; ?></ul><?php else: ?>Ready to create<?php endif; ?></td>
         </tr><?php endforeach; ?></tbody>

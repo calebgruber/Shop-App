@@ -3,8 +3,51 @@ defined('APP_ROOT') || exit;
 require_once __DIR__ . '/_lib.php';
 require_once __DIR__ . '/_tag_rebuild.php';
 
-/** Parse by column position: repeated category headers describe a hierarchy. */
-function assets_csv_parse($stream): array
+function assets_csv_fields(): array
+{
+    return ['category', 'subcategory', 'name', 'sku', 'shop_quantity', 'unit', 'default_note', 'description', 'tag'];
+}
+
+/** Suggest destinations without ever using a header as a row key. */
+function assets_csv_detect_mapping(array $headers): array
+{
+    $aliases = [
+        'category' => ['category', 'parent_category', 'main_category', 'department'],
+        'subcategory' => ['subcategory', 'sub_category', 'child_category'],
+        'name' => ['name', 'product', 'product_name', 'item', 'item_name', 'asset_name'],
+        'sku' => ['sku', 'product_sku', 'item_code', 'product_code', 'stock_code'],
+        'shop_quantity' => ['shop_quantity', 'quantity', 'qty', 'stock', 'stock_quantity', 'stock_qty', 'shop_qty'],
+        'unit' => ['unit', 'units', 'uom', 'unit_of_measure'],
+        'default_note' => ['default_note', 'default_notes', 'note', 'notes', 'stock_notes'],
+        'description' => ['description', 'product_description', 'item_description'],
+        'tag' => ['tag', 'stock_tag', 'asset_tag'],
+    ];
+    $mapping = [];
+    $used = [];
+    // An explicit subcategory takes precedence over a second category header.
+    $hasSubcategory = false;
+    foreach ($headers as $header) {
+        $normalized = preg_replace('/[\s-]+/u', '_', mb_strtolower(trim((string) $header)));
+        if (in_array($normalized, $aliases['subcategory'], true)) { $hasSubcategory = true; }
+    }
+    foreach ($headers as $header) {
+        $normalized = preg_replace('/[\s-]+/u', '_', mb_strtolower(trim((string) $header)));
+        $target = '';
+        foreach ($aliases as $field => $names) {
+            if (in_array($normalized, $names, true)) { $target = $field; break; }
+        }
+        if ($target === 'category' && isset($used['category']) && !$hasSubcategory && !isset($used['subcategory'])) {
+            $target = 'subcategory';
+        }
+        if ($target !== '' && isset($used[$target])) { $target = ''; }
+        $mapping[] = $target;
+        if ($target !== '') { $used[$target] = true; }
+    }
+    return $mapping;
+}
+
+/** Read the first record as headers, preserving unknown/blank/repeated labels. */
+function assets_csv_read($stream): array
 {
     $start = ftell($stream);
     if (fread($stream, 3) !== "\xEF\xBB\xBF") { fseek($stream, $start); }
@@ -13,19 +56,8 @@ function assets_csv_parse($stream): array
     if (!$headers) { throw new DomainException('The CSV is empty.'); }
     if (!assets_csv_record_valid($stream, $start)) { throw new DomainException('The CSV header has malformed quoting.'); }
     $headers[0] = preg_replace('/^\xEF\xBB\xBF/', '', (string) $headers[0]);
-    $headers = array_map(fn ($s) => strtolower(trim((string) $s)), $headers);
-    $allowed = ['category', 'subcategory', 'name', 'sku', 'shop_quantity', 'unit', 'default_note', 'description', 'tag'];
-    foreach (array_count_values($headers) as $header => $count) {
-        if (!in_array($header, $allowed, true) || $count > ($header === 'category' ? 2 : 1)) {
-            throw new DomainException('Unknown or repeated column: ' . $header . '.');
-        }
-    }
-    if (!in_array('name', $headers, true) || !in_array('shop_quantity', $headers, true)) {
-        throw new DomainException('Required columns: name and shop_quantity.');
-    }
-    if (count(array_keys($headers, 'category', true)) === 2 && in_array('subcategory', $headers, true)) {
-        throw new DomainException('Use two category columns or category/subcategory, not both.');
-    }
+    $headers = array_map(fn ($s) => (string) $s, $headers);
+    if (count($headers) > 100) { throw new DomainException('Import at most 100 columns per file.'); }
     $rows = [];
     $record = 1;
     while (true) {
@@ -35,19 +67,45 @@ function assets_csv_parse($stream): array
         $record++;
         if ($cells === [null]) { continue; }
         if (count($rows) >= 1000) { throw new DomainException('Import at most 1,000 rows per file.'); }
-        $row = array_fill_keys($allowed, '');
-        $row['row'] = $record;
-        $row['errors'] = [];
+        $row = ['row' => $record, 'cells' => $cells, 'errors' => []];
         if (!assets_csv_record_valid($stream, $start)) { $row['errors'][] = 'Malformed CSV quoting; double embedded quotes inside quoted fields.'; }
-        if (count($cells) !== count($headers)) { $row['errors'][] = 'Column count does not match the header.'; }
-        $categorySeen = false;
-        foreach ($headers as $i => $header) {
-            if ($header === 'category') {
-                $header = $categorySeen ? 'subcategory' : 'category';
-                $categorySeen = true;
-            }
-            $row[$header] = trim((string) ($cells[$i] ?? ''));
+        if (count($cells) > count($headers)) { $row['errors'][] = 'Column count exceeds the header.'; }
+        $rows[] = $row;
+    }
+    if (!$rows) { throw new DomainException('The CSV contains no product rows.'); }
+    return ['headers' => $headers, 'rows' => $rows];
+}
+
+function assets_csv_validate_mapping($mapping, int $columns): array
+{
+    if (!is_array($mapping) || array_keys($mapping) !== range(0, $columns - 1)) {
+        throw new DomainException('Choose one destination for every CSV column.');
+    }
+    $used = [];
+    foreach ($mapping as $target) {
+        if (!is_string($target) || ($target !== '' && !in_array($target, assets_csv_fields(), true))) {
+            throw new DomainException('Each column must map to a supported field or Ignore.');
         }
+        if ($target === '') { continue; }
+        if (isset($used[$target])) { throw new DomainException('Map each field only once; category and subcategory are separate fields.'); }
+        $used[$target] = true;
+    }
+    if (!isset($used['name'])) { throw new DomainException('Map one column to name. Every product row needs a name.'); }
+    return $mapping;
+}
+
+function assets_csv_map(array $raw, $mapping): array
+{
+    $mapping = assets_csv_validate_mapping($mapping, count($raw['headers']));
+    $rows = [];
+    foreach ($raw['rows'] as $record) {
+        $row = array_fill_keys(assets_csv_fields(), '');
+        $row['row'] = $record['row'];
+        $row['errors'] = $record['errors'];
+        foreach ($mapping as $i => $target) {
+            if ($target !== '') { $row[$target] = trim((string) ($record['cells'][$i] ?? '')); }
+        }
+        if ($row['shop_quantity'] === '') { $row['shop_quantity'] = '0'; }
         foreach (['category' => 120, 'subcategory' => 120, 'name' => 190, 'sku' => 190, 'unit' => 255, 'default_note' => 5000, 'description' => 5000, 'tag' => 60] as $key => $limit) {
             if (!mb_check_encoding($row[$key], 'UTF-8') || mb_strlen($row[$key]) > $limit
                 || preg_match(in_array($key, ['sku', 'tag'], true) ? '/[\x00-\x1F\x7F]/' : '/[\x00-\x08\x0B\x0C\x0E-\x1F\x7F]/', $row[$key])) {
@@ -61,8 +119,21 @@ function assets_csv_parse($stream): array
         }
         $rows[] = $row;
     }
-    if (!$rows) { throw new DomainException('The CSV contains no product rows.'); }
     return $rows;
+}
+
+/** Existing callers get automatic positional mapping; the UI can override it. */
+function assets_csv_parse($stream, ?array $mapping = null): array
+{
+    $raw = assets_csv_read($stream);
+    return assets_csv_map($raw, $mapping ?? assets_csv_detect_mapping($raw['headers']));
+}
+
+function assets_csv_session_valid($saved, $token): bool
+{
+    return is_array($saved) && isset($saved['token'], $saved['expires'])
+        && is_string($saved['token']) && is_string($token)
+        && hash_equals($saved['token'], $token) && $saved['expires'] >= time();
 }
 
 function assets_csv_record_valid($stream, int $start): bool
@@ -109,7 +180,7 @@ function assets_csv_preview(array $rows): array
         if (count($entries) < 2) { continue; }
         $numbers = implode(', ', array_map(fn ($entry) => $rows[$entry[0]]['row'], $entries));
         foreach ($entries as [$i, $field]) {
-            $rows[$i]['errors'][] = "Duplicate SKU/tag identifier \"{$rows[$i][$field]}\" in CSV rows $numbers. Correct each conflicting row; no products will be merged.";
+            $rows[$i]['errors'][] = "Duplicate SKU/tag identifier \"{$rows[$i][$field]}\" in CSV rows $numbers. Correct each conflicting row, or map SKU to Ignore if SKU aliases are not needed. No products will be merged.";
         }
     }
     return $rows;
@@ -153,13 +224,13 @@ function assets_csv_import(array $rows): int
             if ($row['subcategory'] !== '') { $category = assets_csv_category($row['subcategory'], $category); }
             $typeId = DB::insert('asset_types', [
                 'name' => $row['name'], 'category_id' => $category, 'tracking_mode' => 'bulk',
-                'description' => $row['description'] ?: null, 'custom_fields' => '["Unit","SKU"]',
+                'description' => $row['description'] !== '' ? $row['description'] : null, 'custom_fields' => '["Unit","SKU"]',
             ]);
             DB::update('asset_types', ['tag' => (string) $typeId], ['id' => $typeId]);
             $id = DB::insert('assets', [
                 'asset_type_id' => $typeId, 'quantity' => (int) $row['shop_quantity'],
-                'tag' => $row['tag'] ?: 'pending-' . bin2hex(random_bytes(16)),
-                'notes' => $row['default_note'] ?: null,
+                'tag' => $row['tag'] !== '' ? $row['tag'] : 'pending-' . bin2hex(random_bytes(16)),
+                'notes' => $row['default_note'] !== '' ? $row['default_note'] : null,
                 'custom_values' => json_encode(['Unit' => $row['unit'], 'SKU' => $row['sku']], JSON_UNESCAPED_UNICODE),
             ]);
             if ($row['sku'] !== '') {
