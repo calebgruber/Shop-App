@@ -50,7 +50,7 @@ $save = function (int $pid,string $action,int $version,array $lines,array $extra
     $post = $extra + ['action'=>$action,'version'=>(string)$version,'lines'=>json_encode($lines),'_csrf'=>'regression-token'];
     $endpoint = in_array($action, ['live','items'], true) ? APP_ROOT.'/modules/operations/_workflow.php' : __DIR__.'/_order_actions.php';
     $request = in_array($action, ['live','items'], true)
-        ? '$_POST=[];$_GET='.var_export(['show_id'=>$pid,'operations_api'=>$action,'after_id'=>(int)($extra['after_id'] ?? 0),'q'=>$extra['q'] ?? ''],true).';$scanOperation="prep";'
+        ? '$_POST=[];$_GET='.var_export(['show_id'=>$pid,'operations_api'=>$action,'after_id'=>(int)($extra['after_id'] ?? 0),'q'=>$extra['q'] ?? '','offset'=>(int)($extra['offset'] ?? 0)],true).';$scanOperation="prep";'
         : '$_POST='.var_export($post,true).';';
     $code = 'require '.var_export(APP_ROOT.'/app/bootstrap.php',true).';require '.var_export(__DIR__.'/../_lib.php',true).';'
         .'$u=DB::one("SELECT id,password_hash FROM users WHERE id=?",['.(int)$asUser['id'].']);'
@@ -225,6 +225,10 @@ try {
     DB::insert('project_order_lines',['project_id'=>$manualShow,'asset_type_id'=>$manualType,'required_quantity'=>4]);
     $search = $save($manualShow,'items',0,[],['q'=>$manualTag]);
     $assert(count($search['items'])===2 && array_column($search['items'],'id')===[$manualA,$manualB],'search returns distinct batches for a shared tag');
+    $later = $save($manualShow,'items',0,[],['q'=>$manualTag,'offset'=>1]);
+    $assert(array_column($later['items'],'id')===[$manualB], 'search pagination returns the next stock record');
+    $byId = $save($manualShow,'items',0,[],['q'=>(string)$manualB]);
+    $assert(in_array($manualB,array_column($byId['items'],'id'),true),'stock ID can find a specific shared-tag batch');
     $assert($save($manualShow,'items',0,[],['q'=>'not-present-'.bin2hex(random_bytes(8))])['items']===[],'search excludes unrelated stock');
     $manualKey = bin2hex(random_bytes(16));
     $_POST=['asset_id'=>(string)$manualB,'operation'=>'prep','quantity'=>'2','request_key'=>$manualKey];

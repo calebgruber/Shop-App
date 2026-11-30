@@ -141,7 +141,9 @@ with restricted financial predicates cannot run or reveal those predicates until
    **Admin › Settings › Business** to match your company. Existing show client names are migrated into this field.
    The location field has a create button that opens a modal and selects the new location without leaving the form.
 5. Open **Operations** and scan or select the show **before** choosing prep, pick, dispatch, return or QC, then scan
-   stock using a keyboard-wedge scanner or enter its tag/serial/barcode manually. Product cards have red borders for
+   stock using a keyboard-wedge scanner, enter its tag/serial/barcode manually, or search for a product and select
+   the specific stock item to record with the chosen operation and quantity. Search shows stock on the order or
+   already allocated to the show; eligibility is checked again when recorded. Product cards have red borders for
    unscanned stock, yellow for partial quantities/warnings, and green checks for correct quantities; outstanding
    products sort above completed ones. Fullscreen offers a one-item-at-a-time view and an all-cards view; switch
    between them without interrupting scans. Once all items are correct in the one-item view, press Enter in the

@@ -23,14 +23,15 @@ if (query('operations_api') === 'items') {
         json_response(['error'=>'Select a valid show first.'],422);
     }
     $term = str_in('q', 100, 'get');
+    $offset = max(0, min(100000, int_in('offset', 0, 'get')));
     $items = DB::all('SELECT a.id,a.tag,a.serial,a.archived,t.name,t.tracking_mode
         FROM assets a JOIN asset_types t ON t.id=a.asset_type_id
         WHERE a.deleted_at IS NULL
           AND (EXISTS (SELECT 1 FROM project_order_lines l WHERE l.project_id=? AND l.asset_type_id=a.asset_type_id)
             OR EXISTS (SELECT 1 FROM project_assets pa WHERE pa.project_id=? AND pa.asset_id=a.id))
-          AND (INSTR(LOWER(t.name),LOWER(?))>0 OR INSTR(LOWER(a.tag),LOWER(?))>0 OR INSTR(LOWER(COALESCE(a.serial,\'\')),LOWER(?))>0
+          AND (INSTR(LOWER(t.name),LOWER(?))>0 OR INSTR(LOWER(a.tag),LOWER(?))>0 OR INSTR(LOWER(COALESCE(a.serial,\'\')),LOWER(?))>0 OR CAST(a.id AS CHAR)=?
             OR EXISTS (SELECT 1 FROM asset_barcodes b WHERE b.asset_id=a.id AND INSTR(LOWER(b.value),LOWER(?))>0))
-        ORDER BY t.name,a.tag,a.id LIMIT 51', [$pid,$pid,...array_fill(0,4,$term)]);
+        ORDER BY t.name,a.tag,a.id LIMIT 51 OFFSET ?', [$pid,$pid,...array_fill(0,5,$term),$offset]);
     $more = count($items) > 50;
     json_response(['items'=>array_slice($items,0,50),'more'=>$more]);
 }

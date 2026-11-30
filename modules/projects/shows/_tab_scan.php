@@ -161,7 +161,7 @@ html[data-bs-theme="dark"] #showScanPanel:fullscreen #scanSingleProduct .scan-si
         <div class="col-md-2"><button class="btn btn-primary w-100" id="scanSubmit" type="submit">Record operation</button></div>
     </form>
     <div class="mt-3">
-        <label for="scanItemSearch" class="form-label">Search stock by product, tag, serial or barcode</label>
+        <label for="scanItemSearch" class="form-label">Search stock by product, tag, serial, barcode or stock ID</label>
         <input id="scanItemSearch" type="search" class="form-control" maxlength="100" autocomplete="off" placeholder="Search items on this show">
         <div id="scanItemResults" class="list-group mt-2" aria-label="Matching stock items"></div>
         <p id="scanItemSearchStatus" class="text-secondary small mt-1" role="status">Search to select a physical stock item.</p>
@@ -382,13 +382,13 @@ html[data-bs-theme="dark"] #showScanPanel:fullscreen #scanSingleProduct .scan-si
     });
     const search = document.getElementById('scanItemSearch'), results = document.getElementById('scanItemResults');
     let selectedItem = null, searchTimer, searchSequence = 0;
-    async function searchItems() {
+    async function searchItems(offset = 0) {
         const sequence = ++searchSequence;
         const message = document.getElementById('scanItemSearchStatus');
         message.textContent = 'Searching…';
         try {
             const endpoint = <?= json_encode($endpoint,JSON_HEX_TAG) ?>;
-            const response = await fetch(endpoint+(endpoint.includes('?')?'&':'?')+new URLSearchParams({operations_api:'items',q:search.value.trim()}),{headers:{Accept:'application/json'},cache:'no-store'});
+            const response = await fetch(endpoint+(endpoint.includes('?')?'&':'?')+new URLSearchParams({operations_api:'items',q:search.value.trim(),offset:String(offset)}),{headers:{Accept:'application/json'},cache:'no-store'});
             if (!response.ok) throw new Error('Search unavailable. Try again.');
             const data = await response.json();
             if (sequence !== searchSequence) return;
@@ -396,7 +396,7 @@ html[data-bs-theme="dark"] #showScanPanel:fullscreen #scanSingleProduct .scan-si
             data.items.forEach(item => {
                 const button = document.createElement('button');
                 button.type = 'button'; button.className = 'list-group-item list-group-item-action';
-                button.textContent = item.name+' · '+item.tag+(item.serial ? ' · Serial: '+item.serial : '')+' · '+item.tracking_mode+(Number(item.archived) ? ' · Archived' : '');
+                button.textContent = item.name+' · '+item.tag+(item.serial ? ' · Serial: '+item.serial : '')+' · '+item.tracking_mode+' · Stock #'+item.id+(Number(item.archived) ? ' · Archived' : '');
                 button.addEventListener('click',() => {
                     searchSequence++;
                     selectedItem = item;
@@ -407,7 +407,21 @@ html[data-bs-theme="dark"] #showScanPanel:fullscreen #scanSingleProduct .scan-si
                 });
                 results.append(button);
             });
-            message.textContent = data.items.length ? (data.more ? 'Showing 50 results; refine your search for more.' : 'Select a stock item.') : 'No matching stock on this show.';
+            if (offset > 0) {
+                const previous = document.createElement('button');
+                previous.type = 'button'; previous.className = 'list-group-item list-group-item-action';
+                previous.textContent = 'Previous results';
+                previous.addEventListener('click',() => searchItems(Math.max(0,offset-50)));
+                results.append(previous);
+            }
+            if (data.more && offset < 100000) {
+                const next = document.createElement('button');
+                next.type = 'button'; next.className = 'list-group-item list-group-item-action';
+                next.textContent = 'Next results';
+                next.addEventListener('click',() => searchItems(offset+50));
+                results.append(next);
+            }
+            message.textContent = data.items.length ? 'Select a stock item.' : 'No matching stock on this show.';
         } catch(error) {
             if (sequence === searchSequence) { results.replaceChildren(); message.textContent = 'Search unavailable. Try again.'; }
         }
