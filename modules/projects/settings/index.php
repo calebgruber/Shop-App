@@ -2,8 +2,35 @@
 defined('APP_ROOT') || exit;
 require_once __DIR__ . '/../_lib.php';
 require_perm('projects.settings');
+require_once APP_ROOT . '/modules/projects/shows/_operation_sessions.php';
 
-$tab = enum_in('tab', ['statuses', 'types'], 'statuses', 'get');
+$tab = enum_in('tab', ['statuses', 'types', 'operations'], 'statuses', 'get');
+
+if (is_post() && input('action') === 'operation_status_save') {
+    if (!csrf_valid()) {
+        abort(419);
+    }
+    try {
+        DB::transaction(function () {
+            $statuses = DB::all('SELECT id,name,is_cancelled FROM project_statuses FOR UPDATE');
+            $rules = projects_operation_status_validate_rules(input('rules'), $statuses);
+            DB::run('DELETE FROM project_operation_status_rules');
+            $names = array_column($statuses, 'name', 'id');
+            $logged = [];
+            foreach ($rules as $operation => $triggers) {
+                foreach ($triggers as $trigger => $statusId) {
+                    DB::insert('project_operation_status_rules', ['operation' => $operation, 'trigger_event' => $trigger, 'status_id' => $statusId]);
+                    $logged[$operation . '.' . $trigger] = $names[$statusId];
+                }
+            }
+            audit('project_settings.operation_status', 'project_settings', null, $logged);
+        });
+        flash('success', 'Operation status rules saved.');
+    } catch (InvalidArgumentException $e) {
+        flash('danger', $e->getMessage());
+    }
+    redirect('projects/settings', ['tab' => 'operations']);
+}
 
 if (is_post()) {
     $action = enum_in('action', ['status_save', 'status_delete', 'type_save', 'type_delete']) ?? abort(400);
@@ -55,6 +82,10 @@ if (is_post()) {
     }
     if ($row) {
         DB::update($table, $data, ['id' => $row['id']]);
+        if ($isStatus && $data['is_cancelled']) {
+            // Operations must never move a show into a cancelled status.
+            DB::delete('project_operation_status_rules', ['status_id' => $row['id']]);
+        }
         audit($entity . '.update', $entity, (int) $row['id'], $data);
         flash('success', '“' . $data['name'] . '” saved.');
     } else {
@@ -70,6 +101,8 @@ $statuses = DB::all('SELECT s.*, (SELECT COUNT(*) FROM projects p WHERE p.status
 $types = DB::all('SELECT t.*, (SELECT COUNT(*) FROM projects p WHERE p.type_id = t.id) AS used FROM project_types t ORDER BY t.sort_order, t.name');
 
 $isStatusTab = $tab === 'statuses';
+$isOperationsTab = $tab === 'operations';
+$operationRules = $isOperationsTab ? projects_operation_status_rules() : [];
 $modal = $isStatusTab ? '#statusModal' : '#typeModal';
 $blank = $isStatusTab
     ? ['id' => '', 'name' => '', 'color' => '#066fd1', 'description' => '', 'assets_released' => 0, 'is_cancelled' => 0]
@@ -80,8 +113,8 @@ if (!values_enabled()) {
 
 page([
     'title'    => 'Project settings',
-    'subtitle' => 'Statuses and types used by projects',
-    'actions'  => '<button type="button" class="btn btn-primary" ' . projects_fill_attrs($modal, $blank, $isStatusTab ? 'New status' : 'New type') . '>'
+    'subtitle' => 'Statuses, types and operation status rules used by projects',
+    'actions'  => $isOperationsTab ? '' : '<button type="button" class="btn btn-primary" ' . projects_fill_attrs($modal, $blank, $isStatusTab ? 'New status' : 'New type') . '>'
         . icon('plus') . ' ' . ($isStatusTab ? 'New status' : 'New type') . '</button>',
 ]);
 $sortAttrs = fn (string $t) => 'data-sortable data-sort-url="' . e(url('sort')) . '" data-sort-table="' . $t . '"';
@@ -94,9 +127,43 @@ $flag = fn ($on, string $label, string $ic) => $on
         <?= tabs([
             'statuses' => ['label' => 'Statuses', 'url' => url('projects/settings'), 'icon' => 'flag', 'badge' => count($statuses)],
             'types'    => ['label' => 'Types', 'url' => url('projects/settings', ['tab' => 'types']), 'icon' => 'category', 'badge' => count($types)],
+            'operations' => ['label' => 'Operation status', 'url' => url('projects/settings', ['tab' => 'operations']), 'icon' => 'barcode'],
         ], $tab) ?>
     </div>
-    <?php if ($isStatusTab): ?>
+    <?php if ($isOperationsTab):
+        $choosable = array_values(array_filter($statuses, fn ($s) => !$s['is_cancelled']));
+    ?>
+        <div class="card-body border-bottom text-secondary small"><?= icon('info-circle') ?> Optionally change a show’s status automatically as operations run.
+            <strong>When started</strong> applies on the first scan of that operation; <strong>When finished / complete</strong> applies once every product has completed the step
+            (checked on each scan and when an operator finishes a session). Leave a rule on <em>No change</em> to keep the status as it is.
+            Automatic changes only move a show forward in the status order from the Statuses tab, never touch a cancelled show, never choose a cancelled status,
+            and never release stock that is still out. Each change is recorded in the show’s log.</div>
+        <form method="post" action="<?= e(url('projects/settings', ['tab' => 'operations'])) ?>">
+            <?= csrf_field() ?>
+            <input type="hidden" name="action" value="operation_status_save">
+            <div class="table-responsive">
+                <table class="table table-vcenter card-table">
+                    <caption class="visually-hidden">Automatic show status per operation</caption>
+                    <thead><tr><th scope="col">Operation</th><?php foreach (projects_operation_status_triggers() as $label): ?><th scope="col"><?= e($label) ?></th><?php endforeach; ?></tr></thead>
+                    <tbody>
+                    <?php foreach (projects_operation_labels() as $operation => $operationLabel): ?>
+                        <tr>
+                            <th scope="row"><?= e($operationLabel) ?></th>
+                            <?php foreach (projects_operation_status_triggers() as $trigger => $triggerLabel): $selected = $operationRules[$operation][$trigger] ?? 0; ?>
+                                <td><label class="visually-hidden" for="rule-<?= e($operation . '-' . $trigger) ?>"><?= e($operationLabel . ': ' . $triggerLabel) ?></label>
+                                    <select class="form-select" id="rule-<?= e($operation . '-' . $trigger) ?>" name="rules[<?= e($operation) ?>][<?= e($trigger) ?>]">
+                                        <option value="">No change</option>
+                                        <?php foreach ($choosable as $s): ?><option value="<?= (int) $s['id'] ?>"<?= (int) $s['id'] === $selected ? ' selected' : '' ?>><?= e($s['name']) ?></option><?php endforeach; ?>
+                                    </select></td>
+                            <?php endforeach; ?>
+                        </tr>
+                    <?php endforeach; ?>
+                    </tbody>
+                </table>
+            </div>
+            <div class="card-footer text-end"><button type="submit" class="btn btn-primary"><?= icon('device-floppy') ?> Save rules</button></div>
+        </form>
+    <?php elseif ($isStatusTab): ?>
         <div class="card-body border-bottom text-secondary small"><?= icon('info-circle') ?> Drag rows to set the order statuses appear in pickers. <strong>Assets released</strong> means kit on projects in that status is free for other bookings; <strong>cancelled</strong> statuses are excluded from totals and the overview.</div>
         <div class="table-responsive">
             <table class="table table-vcenter card-table">
@@ -165,7 +232,8 @@ $flag = fn ($on, string $label, string $ic) => $on
     <?php endif; ?>
 </div>
 
-<?php if ($isStatusTab): ?>
+<?php if ($isOperationsTab): ?>
+<?php elseif ($isStatusTab): ?>
     <div class="modal modal-blur fade" id="statusModal" tabindex="-1" aria-hidden="true" data-fill-modal>
         <div class="modal-dialog modal-dialog-centered">
             <form method="post" action="<?= e(url('projects/settings', ['tab' => 'statuses'])) ?>" class="modal-content">

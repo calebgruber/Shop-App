@@ -37,6 +37,21 @@ if (is_post() && in_array(input('action'), ['component_save', 'component_remove'
     redirect('assets/types/' . $typeId, ['tab' => 'components']);
 }
 
+if (is_post() && input('action') === 'barcode_type') {
+    require_perm('assets.edit');
+    $posted = input('barcode_type', '');
+    try {
+        if (!is_string($posted) || ($posted !== '' && !isset(assets_barcode_types()[$posted]))) {
+            throw new DomainException('Choose a valid barcode type.');
+        }
+        $result = assets_change_product_barcode_type($typeId, $posted === '' ? null : $posted);
+        flash('success', 'Barcode type set to ' . assets_barcode_types()[$result['to']] . '; ' . $result['barcodes'] . ' stock barcode' . ($result['barcodes'] === 1 ? '' : 's') . ' updated.');
+    } catch (DomainException $ex) {
+        flash('danger', $ex->getMessage());
+    }
+    redirect('assets/types/' . $typeId);
+}
+
 if (is_post() && input('action') === 'delete') {
     require_perm('assets.delete');
     $error = DB::transaction(function () use ($typeId, $type) {
@@ -126,6 +141,8 @@ $c = hex_color($type['color'], '#868e96');
                     <div class="datagrid-item"><div class="datagrid-title">Week rate</div><div class="datagrid-content"><?= e(money($type['week_rate'])) ?></div></div>
                     <div class="datagrid-item"><div class="datagrid-title">Value</div><div class="datagrid-content"><?= e(money($type['value'])) ?></div></div>
                     <?php endif; ?>
+                    <div class="datagrid-item"><div class="datagrid-title">Barcode type</div><div class="datagrid-content">
+                        <?= e(assets_barcode_types()[assets_effective_barcode_format($type['barcode_type'] ?? null, assets_barcode_format())]) ?><?php if (($type['barcode_type'] ?? null) === null): ?> <span class="text-secondary small">(default)</span><?php endif; ?></div></div>
                     <div class="datagrid-item"><div class="datagrid-title">Mass</div><div class="datagrid-content"><?= e(rtrim(rtrim(number_format((float) $type['mass_kg'], 3), '0'), '.')) ?> kg</div></div>
                     <div class="datagrid-item"><div class="datagrid-title">Manufacturer</div><div class="datagrid-content">
                         <?php if ($type['man_website']): ?><a href="<?= e($type['man_website']) ?>" target="_blank" rel="noopener"><?= e($type['man']) ?></a><?php else: ?><?= e($type['man'] ?? '—') ?><?php endif; ?></div></div>
@@ -136,6 +153,13 @@ $c = hex_color($type['color'], '#868e96');
                     <div class="datagrid-item"><div class="datagrid-title">Added</div><div class="datagrid-content"><?= e(fmt_date($type['created_at'])) ?></div></div>
                 </div>
             </div>
+            <?php if (can('assets.edit')): ?>
+            <form method="post" class="card-body border-top">
+                <?= csrf_field() ?><input type="hidden" name="action" value="barcode_type">
+                <?= form_select('barcode_type', 'Stock barcode type', assets_barcode_types(), $type['barcode_type'] ?? null, ['empty' => 'Organisation default (' . assets_barcode_types()[assets_barcode_format()] . ')', 'hint' => 'Retypes this product\'s generated stock barcodes after checking every value; SKU aliases are unchanged.']) ?>
+                <button type="submit" class="btn btn-outline-primary btn-sm"><?= icon('barcode', 'me-1') ?>Change barcode type</button>
+            </form>
+            <?php endif; ?>
             <?php if ($type['description']): ?><div class="card-body border-top text-secondary"><?= nl2br_e($type['description']) ?></div><?php endif; ?>
         </div>
     </div>

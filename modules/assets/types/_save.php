@@ -22,8 +22,15 @@ function asset_type_form_data(?array $existing = null): array
         'value'        => values_enabled() ? dec_in('value', 0.0) : ($existing['value'] ?? 0.0),
         'mass_kg'      => dec_in('mass_kg', 0.0),
         'custom_fields'=> $fields ? json_encode(array_slice($fields, 0, 30), JSON_UNESCAPED_UNICODE) : null,
+        'barcode_type' => null,
     ];
     $errors = [];
+    $barcodeType = input('barcode_type', $existing['barcode_type'] ?? '');
+    if (is_string($barcodeType) && $barcodeType !== '' && isset(assets_barcode_types()[$barcodeType])) {
+        $data['barcode_type'] = $barcodeType;
+    } elseif ($barcodeType !== '' && $barcodeType !== null) {
+        $errors['barcode_type'] = 'Choose a valid barcode type.';
+    }
     try {
         $data['tag'] = assets_tag_input(input('tag', ''), $data['name'], 'PRODUCT' . (int) ($existing['id'] ?? 0));
     } catch (DomainException $ex) {

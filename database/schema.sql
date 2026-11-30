@@ -199,6 +199,20 @@ CREATE TABLE IF NOT EXISTS projects (
   CONSTRAINT fk_projects_status   FOREIGN KEY (status_id)   REFERENCES project_statuses (id) ON DELETE SET NULL
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
+CREATE TABLE IF NOT EXISTS project_dates (
+  id          INT UNSIGNED NOT NULL AUTO_INCREMENT,
+  project_id  INT UNSIGNED NOT NULL,
+  label       VARCHAR(100) NOT NULL,
+  start_at    DATETIME     NOT NULL,
+  end_at      DATETIME     NOT NULL,
+  notes       VARCHAR(500) NULL,
+  created_at  DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  PRIMARY KEY (id),
+  KEY idx_project_dates_range (start_at, end_at),
+  KEY idx_project_dates_project (project_id, start_at),
+  CONSTRAINT fk_project_dates_project FOREIGN KEY (project_id) REFERENCES projects (id) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
 CREATE TABLE IF NOT EXISTS project_notes (
   id          INT UNSIGNED NOT NULL AUTO_INCREMENT,
   project_id  INT UNSIGNED NOT NULL,
@@ -264,6 +278,7 @@ CREATE TABLE IF NOT EXISTS asset_types (
   value            DECIMAL(12,2) NOT NULL DEFAULT 0,
   mass_kg          DECIMAL(10,3) NOT NULL DEFAULT 0,
   custom_fields    TEXT         NULL COMMENT 'JSON array of field labels each asset can fill in',
+  barcode_type     VARCHAR(30)  NULL COMMENT 'Generated stock barcode symbology; NULL = organisation default',
   created_at       DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP,
   PRIMARY KEY (id),
   CONSTRAINT fk_atypes_cat FOREIGN KEY (category_id)     REFERENCES asset_categories (id) ON DELETE SET NULL,
@@ -457,6 +472,14 @@ CREATE TABLE IF NOT EXISTS document_templates (
   KEY idx_document_templates_kind (kind)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
+CREATE TABLE IF NOT EXISTS document_template_defaults (
+  kind VARCHAR(40) NOT NULL,
+  template_key VARCHAR(40) NOT NULL,
+  updated_by INT UNSIGNED NULL,
+  updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+  PRIMARY KEY (kind)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
 -- ===== Maintenance module ==================================================
 
 CREATE TABLE IF NOT EXISTS maintenance_statuses (
@@ -547,5 +570,23 @@ CREATE TABLE IF NOT EXISTS project_operation_session_scans (
     FOREIGN KEY (operation_id) REFERENCES project_asset_operations(id) ON DELETE RESTRICT,
     FOREIGN KEY (session_id) REFERENCES project_operation_sessions(id) ON DELETE CASCADE
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS project_operation_status_rules (
+    operation ENUM('prep','pick','dispatch','return','qc') NOT NULL,
+    trigger_event ENUM('start','finish') NOT NULL,
+    status_id INT UNSIGNED NOT NULL,
+    PRIMARY KEY (operation, trigger_event),
+    CONSTRAINT fk_operation_status_rule_status FOREIGN KEY (status_id) REFERENCES project_statuses (id) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+INSERT IGNORE INTO project_operation_status_rules (operation, trigger_event, status_id)
+SELECT 'prep', 'start', id FROM project_statuses
+ WHERE name IN ('Prepping', 'Prepped', 'In prep') AND is_cancelled = 0 ORDER BY sort_order, id LIMIT 1;
+INSERT IGNORE INTO project_operation_status_rules (operation, trigger_event, status_id)
+SELECT 'dispatch', 'start', id FROM project_statuses
+ WHERE name IN ('Dispatched', 'Out') AND is_cancelled = 0 ORDER BY sort_order, id LIMIT 1;
+INSERT IGNORE INTO project_operation_status_rules (operation, trigger_event, status_id)
+SELECT 'return', 'finish', id FROM project_statuses
+ WHERE name IN ('Returned', 'Back') AND is_cancelled = 0 ORDER BY sort_order, id LIMIT 1;
 
 SET FOREIGN_KEY_CHECKS = 1;

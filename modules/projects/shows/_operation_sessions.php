@@ -1,5 +1,6 @@
 <?php
 defined('APP_ROOT') || exit;
+require_once __DIR__ . '/_operation_status.php';
 
 function projects_operation_labels(): array
 {
@@ -146,6 +147,9 @@ function projects_operation_finish(array $project): array
             DB::insert('project_operation_session_scans',['session_id'=>$id,'operation_id'=>$operationId]);
         }
         audit('project.operation_finish','project',$pid,['session_id'=>$id,'scans'=>count($ids)]);
-        return ['session_id'=>$id,'receipt_url'=>url('operations/receipts/'.$id),'message'=>'Session finished. Remaining products can be processed later.'];
+        $statusChange = projects_operation_is_complete(projects_operation_products($pid),$operation)
+            ? projects_operation_apply_status($pid,$operation,'finish') : null;
+        return ['session_id'=>$id,'receipt_url'=>url('operations/receipts/'.$id),'message'=>'Session finished. Remaining products can be processed later.'
+            .($statusChange ? ' Show status changed to '.$statusChange['to'].'.' : ''),'status_change'=>$statusChange];
     });
 }

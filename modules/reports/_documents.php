@@ -163,6 +163,9 @@ function document_definition(mixed $data): array
             document_bounds($sizing, 'min_height', 'max_height');
             $clean['sizing'] = $sizing;
         }
+        if (array_key_exists('layout', $block)) {
+            $clean['layout'] = document_element_layout($block['type'], $block['layout']);
+        }
         $blocks[] = $clean;
     }
     if ($items !== 1) {
@@ -173,6 +176,7 @@ function document_definition(mixed $data): array
 
 function document_template(string $key): array
 {
+    $key = document_resolve_key($key);
     if (str_starts_with($key, 'builtin:')) {
         $kind = substr($key, 8);
         if (!isset(document_kinds()[$kind])) {
@@ -189,6 +193,202 @@ function document_template(string $key): array
     }
     $row['definition'] = document_definition(json_decode($row['definition_json'], true));
     return $row;
+}
+
+/** Configured default template key for a kind; stale or mismatched settings fall back to the built-in. */
+function document_default_key(string $kind): string
+{
+    $builtin = 'builtin:' . $kind;
+    if (!isset(document_kinds()[$kind])) {
+        return $builtin;
+    }
+    try {
+        $key = DB::value('SELECT template_key FROM document_template_defaults WHERE kind=?', [$kind]);
+    } catch (PDOException) {
+        return $builtin;
+    }
+    if (!is_string($key) || !ctype_digit($key) || (int) $key < 1) {
+        return $builtin;
+    }
+    $row = DB::one('SELECT id,kind FROM document_templates WHERE id=?', [(int) $key]);
+    return $row && $row['kind'] === $kind ? (string) (int) $row['id'] : $builtin;
+}
+
+/** @return array<string,string> kind => configured template key (built-in when unset). */
+function document_default_keys(): array
+{
+    $out = [];
+    foreach (array_keys(document_kinds()) as $kind) {
+        $out[$kind] = document_default_key($kind);
+    }
+    return $out;
+}
+
+/** Maps "default:<kind>" to the configured template; other keys are returned unchanged. */
+function document_resolve_key(string $key): string
+{
+    if (str_starts_with($key, 'default:')) {
+        $kind = substr($key, 8);
+        if (!isset(document_kinds()[$kind])) {
+            abort(404);
+        }
+        return document_default_key($kind);
+    }
+    return $key;
+}
+
+function document_set_default(string $kind, string $key, ?int $userId = null): void
+{
+    if (!isset(document_kinds()[$kind])) {
+        throw new InvalidArgumentException('Unsupported document type.');
+    }
+    if ($key !== 'builtin:' . $kind) {
+        if (!ctype_digit($key) || (int) $key < 1) {
+            throw new InvalidArgumentException('Choose a built-in or saved template.');
+        }
+        $row = DB::one('SELECT id,kind FROM document_templates WHERE id=?', [(int) $key]);
+        if (!$row || $row['kind'] !== $kind) {
+            throw new InvalidArgumentException('The default template must be the same document type.');
+        }
+        $key = (string) (int) $row['id'];
+    }
+    DB::delete('document_template_defaults', ['kind' => $kind]);
+    if ($key !== 'builtin:' . $kind) {
+        DB::insert('document_template_defaults', ['kind' => $kind, 'template_key' => $key, 'updated_by' => $userId]);
+    }
+}
+
+/** Short category code along the ancestor chain, e.g. CONSOLE-DIGITAL. */
+function document_category_code(array $categories, int $id): string
+{
+    $codes = [];
+    $seen = [];
+    while ($id > 0 && isset($categories[$id]) && !isset($seen[$id])) {
+        $seen[$id] = true;
+        $short = trim((string) ($categories[$id]['short_name'] ?? ''));
+        array_unshift($codes, $short !== '' ? $short : trim((string) ($categories[$id]['name'] ?? '')));
+        $id = (int) ($categories[$id]['parent_id'] ?? 0);
+    }
+    return implode('-', array_filter($codes, fn ($code) => $code !== ''));
+}
+
+/** Description lines: category code first (when known), then included/linked equipment. */
+function document_row_details(array $row): array
+{
+    $code = (string) ($row['category_code'] ?? '');
+    return array_merge($code !== '' ? [$code] : [], array_map('strval', $row['details'] ?? []));
+}
+
+function document_element_keys(): array
+{
+    return [
+        'heading' => ['business' => 'Business name', 'address' => 'Business address', 'show' => 'Show name', 'title' => 'Document title',
+            'contact' => 'Contact', 'dates' => 'Dates', 'reference' => 'Reference', 'total_quantity' => 'Total quantity', 'line_total' => 'Line total'],
+        'details' => ['business' => 'Business name', 'show' => 'Show name', 'contact' => 'Contact', 'dates' => 'Dates', 'reference' => 'Reference'],
+        'totals' => ['total_quantity' => 'Total quantity', 'line_total' => 'Line total'],
+        'text' => ['text' => 'Text'],
+        'signature' => ['text' => 'Signature line'],
+        'barcode' => ['label' => 'Label', 'image' => 'Barcode image', 'value' => 'Barcode value'],
+    ];
+}
+
+/** Starting positions offered when a block switches to individually positioned elements. */
+function document_element_defaults(string $type): ?array
+{
+    $el = static fn (string $key, int $x, int $y, int $w, string $align = 'left', int $size = 0, bool $bold = false, bool $hidden = false)
+        => ['key' => $key, 'x' => $x, 'y' => $y, 'w' => $w, 'align' => $align, 'size' => $size, 'bold' => $bold, 'hidden' => $hidden];
+    return match ($type) {
+        'heading' => ['height' => 100, 'elements' => [
+            $el('business', 0, 0, 33, 'left', 0, true), $el('address', 0, 18, 33), $el('show', 34, 0, 32, 'center', 0, true),
+            $el('contact', 34, 25, 32, 'center'), $el('dates', 34, 45, 32, 'center'), $el('title', 67, 0, 33, 'right', 16, true),
+            $el('total_quantity', 67, 30, 33, 'right'), $el('line_total', 67, 48, 33, 'right'), $el('reference', 0, 75, 66, 'left', 0, false, true)]],
+        'details' => ['height' => 60, 'elements' => [
+            $el('business', 0, 0, 50, 'left', 0, true), $el('show', 50, 0, 50), $el('contact', 0, 35, 50), $el('dates', 50, 35, 50), $el('reference', 0, 70, 100)]],
+        'totals' => ['height' => 30, 'elements' => [$el('total_quantity', 0, 0, 50, 'left', 0, true), $el('line_total', 50, 0, 50, 'left', 0, true)]],
+        'text' => ['height' => 40, 'elements' => [$el('text', 0, 0, 100)]],
+        'signature' => ['height' => 40, 'elements' => [$el('text', 0, 0, 100)]],
+        'barcode' => ['height' => 150, 'elements' => [$el('label', 0, 0, 50, 'left', 0, true), $el('image', 0, 15, 50), $el('value', 0, 85, 50)]],
+        default => null,
+    };
+}
+
+/** Strict allowlist validation: only known keys, enumerated alignments and bounded integers survive. */
+function document_element_layout(string $type, mixed $layout): array
+{
+    $keys = document_element_keys()[$type] ?? null;
+    if ($keys === null || !is_array($layout) || !is_array($layout['elements'] ?? null) || !array_is_list($layout['elements'])) {
+        throw new InvalidArgumentException('This block does not support element positioning.');
+    }
+    $height = document_number($layout['height'] ?? null, 20, 1200);
+    if (count($layout['elements']) > count($keys)) {
+        throw new InvalidArgumentException('Too many positioned elements.');
+    }
+    $elements = [];
+    foreach ($layout['elements'] as $element) {
+        if (!is_array($element) || !is_string($element['key'] ?? null) || !isset($keys[$element['key']]) || isset($elements[$element['key']])) {
+            throw new InvalidArgumentException('Unsupported or repeated positioned element.');
+        }
+        $x = document_number($element['x'] ?? null, 0, 99);
+        $y = document_number($element['y'] ?? null, 0, 99);
+        $w = document_number($element['w'] ?? null, 1, 100);
+        $size = document_number($element['size'] ?? 0, 0, 48);
+        $align = $element['align'] ?? 'left';
+        $bold = $element['bold'] ?? false;
+        $hidden = $element['hidden'] ?? false;
+        if ($x + $w > 100 || ($size > 0 && $size < 6) || !in_array($align, ['left', 'center', 'right'], true) || !is_bool($bold) || !is_bool($hidden)) {
+            throw new InvalidArgumentException('Element positions must stay on the page; size is 0 or 6–48 pt.');
+        }
+        $elements[$element['key']] = ['key' => $element['key'], 'x' => $x, 'y' => $y, 'w' => $w, 'align' => $align, 'size' => $size, 'bold' => $bold, 'hidden' => $hidden];
+    }
+    return ['height' => $height, 'elements' => array_values($elements)];
+}
+
+/** Escaped HTML for each positioned element. Empty strings are omitted. */
+function document_element_values(array $b, array $data, array $s, int $quantity, float $total, float $font): array
+{
+    $text = e(document_text($b['text'], $data));
+    $contact = '<strong>' . e($data['contact_label'] ?? ProductionContact::label()) . ':</strong> ' . e($data['contact'] ?? $data['client'] ?? '');
+    $values = match ($b['type']) {
+        'heading', 'details' => ['business' => e($data['business'] ?? ''), 'address' => nl2br(e($data['business_address'] ?? '')), 'show' => e($data['show'] ?? ''),
+            'title' => $text, 'contact' => $contact, 'dates' => e($data['dates'] ?? ''), 'reference' => e($data['reference'] ?? '')],
+        'text' => ['text' => nl2br($text)],
+        'signature' => ['text' => $text . ' __________________________________'],
+        'barcode' => (function () use ($data, $text, $s, $b, $font): array {
+            $value = (string) ($data['barcode'] ?? '');
+            $uri = document_barcode_uri($value);
+            $height = $s['layout'] === 'reference' ? 45 : 100;
+            $height = max(1, min($height, ($b['layout']['height'] ?? 150) - $font * 4 / 3 * 2.4));
+            return ['label' => $text, 'image' => $uri !== '' ? '<img src="' . e($uri) . '" alt="' . e('PDF417 show barcode ' . $value) . '" style="max-width:100%;height:' . $height . 'px">'
+                : ($value === '' ? 'Show barcode is not assigned.' : 'PDF417 is unavailable. Install the locked Composer dependencies.'), 'value' => e($value)];
+        })(),
+        default => [],
+    };
+    if (in_array($b['type'], ['heading', 'totals'], true)) {
+        $values['total_quantity'] = 'Total quantity: ' . $quantity;
+        $values['line_total'] = !empty($data['finance']) ? 'Line total: ' . e(money($total)) : '';
+    }
+    return $values;
+}
+
+function document_element_render(array $b, array $data, array $s, int $quantity, float $total, float $font): string
+{
+    $layout = $b['layout'];
+    $values = document_element_values($b, $data, $s, $quantity, $total, $font);
+    $box = '';
+    if ($b['type'] === 'heading') {
+        $box = 'color:' . $s['header_color'] . ';' . ($s['header_box'] ? 'background:' . $s['header_background'] . ';border:1px solid ' . $s['accent'] . ';' : '');
+    }
+    $html = '<div class="document-element-layout" style="position:relative;height:' . $layout['height'] . 'px;' . $box . '">';
+    foreach ($layout['elements'] as $el) {
+        if ($el['hidden'] || ($values[$el['key']] ?? '') === '') {
+            continue;
+        }
+        $top = round($el['y'] * $layout['height'] / 100, 2);
+        $html .= '<div class="document-element document-element-' . $el['key'] . '" style="position:absolute;left:' . $el['x'] . '%;top:' . $top . 'px;width:' . $el['w']
+            . '%;text-align:' . $el['align'] . ';line-height:1.2;' . ($el['size'] ? 'font-size:' . $el['size'] . 'pt;' : '') . ($el['bold'] ? 'font-weight:bold;' : '') . '">'
+            . $values[$el['key']] . '</div>';
+    }
+    return $html . '</div>';
 }
 
 function document_categories(array $categories, int $id): string
@@ -214,10 +414,15 @@ function document_rows(array $rows, array $categories, bool $finance): array
         $category = array_key_exists('category_name', $r)
             ? ((string) $r['category_name'] ?: 'Uncategorised')
             : document_categories($categories, (int) ($r['category_id'] ?? 0));
+        // Frozen snapshots only show a code they recorded themselves; live rows derive it from the hierarchy.
+        $code = array_key_exists('category_name', $r) || array_key_exists('category_code', $r)
+            ? (is_string($r['category_code'] ?? null) ? $r['category_code'] : '')
+            : document_category_code($categories, (int) ($r['category_id'] ?? 0));
         $cost = $finance ? max(0, (float) ($r['unit_cost'] ?? 0)) : null;
         $key = json_encode([$category, (int) $r['asset_type_id'], $cost]);
         if (!isset($grouped[$key])) {
             $grouped[$key] = ['category' => $category, 'name' => (string) $r['name'], 'quantity' => 0, 'details' => []]
+                + ($code !== '' ? ['category_code' => $code] : [])
                 + ($finance ? ['unit_cost' => $cost] : []);
         }
         $grouped[$key]['quantity'] += $quantity;
@@ -301,6 +506,9 @@ function document_data(int $projectId, string $kind, int $revisionId = 0, int $o
             if (is_array($receipt) && array_key_exists('category_name', $receipt)) {
                 $row['category_name'] = $receipt['category_name'];
             }
+            if (is_array($receipt) && array_key_exists('category_code', $receipt)) {
+                $row['category_code'] = $receipt['category_code'];
+            }
             if ($operationId && isset($receipt['show_name'])) {
                 $project['name'] = $receipt['show_name'];
             }
@@ -337,6 +545,9 @@ function document_data(int $projectId, string $kind, int $revisionId = 0, int $o
             $type['name'] = $line['name'] ?? $type['name'];
             if (array_key_exists('category_name', $line)) {
                 $type['category_name'] = $line['category_name'];
+            }
+            if (array_key_exists('category_code', $line)) {
+                $type['category_code'] = $line['category_code'];
             }
             $rows[] = $type + ['quantity' => (int) ($line['required_quantity'] ?? 0) + (int) ($line['spare_quantity'] ?? 0), 'unit_cost' => $line['rental_price'] ?? 0,
                 'components' => $line['components'] ?? [], 'linked_accessories' => $line['linked_accessories'] ?? []];
@@ -468,7 +679,7 @@ function document_item_fragments(array $row, array $s, array $block): array
         }
         return $parts ?: [''];
     };
-    $details = implode("\n", $row['details'] ?? []);
+    $details = implode("\n", document_row_details($row));
     $names = $split($reference ? (string) $row['name'] : $row['name'] . ($details !== '' ? "\n" . $details : ''), $reference ? 1 : 0);
     $descriptions = $reference ? $split($details, 2) : [''];
     $out = [];
@@ -499,6 +710,10 @@ function document_render(array $definition, array $data): string
         $html .= '<div class="document-content-block document-block-' . $b['type'] . '" style="' . document_block_style($b, $s) . '">';
         $font = $b['sizing']['text_size'] ?? 0;
         $font = $font ?: $s['size'];
+        if (isset($b['layout'])) {
+            $html .= document_element_render($b, $data, $s, $quantity, (float) $total, $font) . '</div>';
+            continue;
+        }
         switch ($b['type']) {
             case 'heading':
                 if ($reference) {
@@ -562,7 +777,8 @@ function document_render(array $definition, array $data): string
                         : [nl2br(e($fragment['name'])), $continuation ? '' : (string) $r['quantity'], $continuation ? '' : ($restricted ? 'Restricted' : e(money($r['unit_cost']))), $continuation ? '' : ($restricted ? 'Restricted' : e(money($r['unit_cost'] * $r['quantity'])))];
                     $values = array_slice($values, 0, $count);
                     if (!$reference && count($fragments) === 1) {
-                        $values[0] = e($r['name']) . (empty($r['details']) ? '' : '<br><small>' . implode('<br>', array_map('e', $r['details'])) . '</small>');
+                        $lines = document_row_details($r);
+                        $values[0] = e($r['name']) . (!$lines ? '' : '<br><small>' . implode('<br>', array_map('e', $lines)) . '</small>');
                     }
                     foreach ($values as $value) {
                         $html .= '<td style="' . $cell . 'background:' . $background . '">' . $value . '</td>';
@@ -660,7 +876,8 @@ function document_csv(array $data, string $name): never
     $finance = !empty($data['finance']) && values_enabled() && can('projects.finance');
     fputcsv($out, array_merge(['Category', 'Equipment', 'Total quantity'], $finance ? ['Unit cost', 'Line total'] : []));
     foreach ($data['rows'] as $r) {
-        $name = $r['name'] . (empty($r['details']) ? '' : ' · ' . implode('; ', $r['details']));
+        $lines = document_row_details($r);
+        $name = $r['name'] . (!$lines ? '' : ' · ' . implode('; ', $lines));
         fputcsv($out, array_merge([$safe($r['category']), $safe($name), $r['quantity']],
             $finance ? [$r['unit_cost'] ?? '', ($r['unit_cost'] ?? null) === null ? '' : round($r['quantity'] * $r['unit_cost'], 2)] : []));
     }

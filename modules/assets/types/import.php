@@ -25,7 +25,20 @@ if (is_post()) {
                 || !assets_csv_session_valid($upload, $saved['upload_token'] ?? null)) {
                 throw new DomainException('The preview expired or changed. Map your columns and preview again, or upload your CSV again.');
             }
-            $preview = assets_csv_preview($saved['rows']);
+            // The posted tracking choices are part of the confirmation: exact row keys, allowlisted values.
+            $rows = assets_csv_apply_tracking($saved['rows'], input('tracking'));
+            $before = assets_csv_preview($saved['rows']);
+            $preview = assets_csv_preview($rows);
+            $newErrors = false;
+            foreach ($preview as $i => $row) {
+                if ($row['errors'] && !$before[$i]['errors']) { $newErrors = true; }
+            }
+            if ($newErrors) {
+                // Never skip rows that only became invalid through an unconfirmed selection.
+                $_SESSION['assets_csv_preview']['rows'] = $rows;
+                $_SESSION['assets_csv_preview']['token'] = bin2hex(random_bytes(24));
+                throw new DomainException('The selected tracking makes some rows invalid. Review the preview and confirm again.');
+            }
             $valid = array_values(array_filter($preview, fn ($row) => !$row['errors']));
             if (count($valid) !== count($preview) && input('skip_invalid') !== '1') {
                 throw new DomainException('Correct the errors, or explicitly choose to import only valid rows.');
@@ -33,7 +46,10 @@ if (is_post()) {
             if (!$valid) { throw new DomainException('No valid rows to import. Remap the columns or correct the CSV and upload it again.'); }
             $count = assets_csv_import($valid);
             unset($_SESSION['assets_csv_preview'], $_SESSION['assets_csv_upload']);
-            flash('success', "$count products and quantity stock records imported. Existing products were not changed.");
+            $byMode = array_count_values(array_column($valid, 'tracking'));
+            $summary = implode(', ', array_map(fn ($mode, $n) => $n . ' ' . $mode, array_keys($byMode), $byMode));
+            $units = array_sum(array_map(fn ($row) => $row['tracking'] === 'serial' ? (int) $row['shop_quantity'] : 0, $valid));
+            flash('success', "$count products imported ($summary)" . ($units ? "; $units serial units created" : '') . '. Existing products were not changed.');
             redirect('assets/types');
         } elseif (input('action') === 'map') {
             $saved = $_SESSION['assets_csv_upload'] ?? null;
@@ -47,6 +63,7 @@ if (is_post()) {
             $_SESSION['assets_csv_upload']['token'] = bin2hex(random_bytes(24));
             $rows = assets_csv_map($saved['raw'], $mapping);
             $preview = assets_csv_preview($rows);
+            // Rows keep their tracking choice (mapped or default bulk); confirmation may override it per row.
             $_SESSION['assets_csv_preview'] = [
                 'rows' => $rows, 'token' => bin2hex(random_bytes(24)), 'expires' => $saved['expires'],
                 'upload_token' => $_SESSION['assets_csv_upload']['token'],
@@ -79,6 +96,10 @@ if (is_post()) {
         }
     } catch (DomainException $ex) {
         $error = $ex->getMessage();
+        if (input('action') === 'import' && isset($_SESSION['assets_csv_preview'], $_SESSION['assets_csv_upload'])
+            && assets_csv_session_valid($_SESSION['assets_csv_preview'], $_SESSION['assets_csv_preview']['token'])) {
+            $preview = assets_csv_preview($_SESSION['assets_csv_preview']['rows']);
+        }
     }
 }
 page(['title' => 'Import inventory CSV', 'back' => url('assets/types'), 'menu' => 'types']);
@@ -95,7 +116,11 @@ page(['title' => 'Import inventory CSV', 'back' => url('assets/types'), 'menu' =
         Only the <code>name</code> mapping is required, and every product row must have a name.
         Unmapped or blank <code>shop_quantity</code> defaults to zero. Blank optional cells and repeated category values are allowed.
         Missing trailing cells are blank; extra cells are errors. Quoted commas and multiline text are supported.
-        Each row creates a new bulk product and one stock record, including zero stock. Unit is saved as a custom field,
+        Each row creates a new product. Choose its tracking in the preview (default bulk), or map an optional
+        <code>tracking</code> column with <code>bulk</code>, <code>serial</code>, <code>untracked</code> or <code>none</code> (case-insensitive).
+        Bulk creates one stock record with the quantity, including zero stock. Serial creates one stock unit per item
+        (at most <?= number_format(assets_csv_serial_limit()) ?> per row), each with its own tag and barcode.
+        Untracked creates no stock record unless a SKU or tag needs an informational record to hold it. Unit is saved as a custom field,
         default_note as stock notes, and SKU as a scannable QR-code alias alongside the generated stock barcode.
         Existing products are never updated; repeated nonempty SKUs are errors, not merges.
         Correct duplicate SKUs or map the SKU column to Ignore if scan aliases are not needed. Product rows are never combined.</p>
@@ -113,7 +138,7 @@ page(['title' => 'Import inventory CSV', 'back' => url('assets/types'), 'menu' =
     $upload = $_SESSION['assets_csv_upload'];
     $labels = ['category' => 'Category (parent)', 'subcategory' => 'Subcategory', 'name' => 'Product name (required)',
         'sku' => 'SKU scan alias', 'shop_quantity' => 'Shop quantity (blank = 0)', 'unit' => 'Unit',
-        'default_note' => 'Default stock note', 'description' => 'Description', 'tag' => 'Custom stock tag'];
+        'default_note' => 'Default stock note', 'description' => 'Description', 'tag' => 'Custom stock tag', 'tracking' => 'Tracking mode'];
 ?>
 <div class="card mb-3"><div class="card-body">
     <h2 class="card-title">Map CSV columns</h2>
@@ -149,27 +174,45 @@ page(['title' => 'Import inventory CSV', 'back' => url('assets/types'), 'menu' =
 <?php if ($preview !== null):
     $validCount = count(array_filter($preview, fn ($row) => !$row['errors']));
     $invalidCount = count($preview) - $validCount;
+    $canImport = $validCount && isset($_SESSION['assets_csv_preview']);
 ?>
 <div class="card"><div class="card-body">
     <h2 class="card-title">Preview: <?= $validCount ?> valid, <?= $invalidCount ?> invalid rows</h2>
     <p>No inventory has been written. Remap columns above, correct invalid rows in your CSV and upload again, or explicitly skip them below.</p>
     <div class="table-responsive"><table class="table">
         <caption class="visually-hidden">CSV rows and validation errors</caption>
-        <thead><tr><th scope="col">CSV row</th><th scope="col">Category</th><th scope="col">Product</th><th scope="col">SKU</th><th scope="col">Stock</th><th scope="col">Result</th></tr></thead>
-        <tbody><?php foreach ($preview as $row): ?><tr>
+        <thead><tr><th scope="col">CSV row</th><th scope="col">Category</th><th scope="col">Product</th><th scope="col">SKU</th><th scope="col">Stock</th><th scope="col">Tracking</th><th scope="col">Result</th></tr></thead>
+        <tbody><?php foreach ($preview as $i => $row): ?><tr>
             <th scope="row"><?= (int) $row['row'] ?></th>
             <td><?= e(implode(' / ', array_filter([$row['category'], $row['subcategory']], fn ($s) => $s !== ''))) ?></td>
             <td><?= e($row['name']) ?></td><td><?= e($row['sku']) ?></td><td><?= e($row['shop_quantity']) ?> <?= e($row['unit']) ?></td>
+            <td><?php if (!$canImport): ?><?= e(assets_csv_tracking_modes()[$row['tracking'] ?? 'bulk'] ?? 'Bulk quantity') ?><?php else: ?><label class="visually-hidden" for="csv-tracking-<?= (int) $i ?>">Tracking for CSV row <?= (int) $row['row'] ?></label>
+                <select class="form-select form-select-sm" id="csv-tracking-<?= (int) $i ?>" name="tracking[<?= (int) $i ?>]" form="csv-import-form" data-csv-tracking>
+                    <?php foreach (assets_csv_tracking_modes() as $mode => $label): ?><option value="<?= e($mode) ?>"<?= ($row['tracking'] ?? 'bulk') === $mode ? ' selected' : '' ?>><?= e($label) ?></option><?php endforeach; ?>
+                </select><?php endif; ?></td>
             <td><?php if ($row['errors']): ?><ul class="mb-0 text-danger"><?php foreach ($row['errors'] as $message): ?><li><?= e($message) ?></li><?php endforeach; ?></ul><?php else: ?>Ready to create<?php endif; ?></td>
         </tr><?php endforeach; ?></tbody>
     </table></div>
-    <?php if ($validCount && isset($_SESSION['assets_csv_preview'])): ?>
-    <form method="post">
+    <?php if ($canImport): ?>
+    <form method="post" id="csv-import-form">
         <?= csrf_field() ?><input type="hidden" name="action" value="import">
+        <div class="row g-2 align-items-end mb-3">
+            <div class="col-auto"><label class="form-label" for="csv-tracking-all">Set tracking for all rows</label>
+                <select class="form-select" id="csv-tracking-all">
+                    <?php foreach (assets_csv_tracking_modes() as $mode => $label): ?><option value="<?= e($mode) ?>"><?= e($label) ?></option><?php endforeach; ?>
+                </select></div>
+            <div class="col-auto"><button class="btn" type="button" id="csv-tracking-apply">Apply to all rows</button></div>
+        </div>
         <input type="hidden" name="preview_token" value="<?= e($_SESSION['assets_csv_preview']['token']) ?>">
         <?php if ($invalidCount): ?><label class="form-check mb-3"><input class="form-check-input" type="checkbox" name="skip_invalid" value="1" required><span class="form-check-label">Import only <?= $validCount ?> valid rows; skip all <?= $invalidCount ?> invalid rows.</span></label><?php endif; ?>
         <button type="submit" class="btn btn-primary">Confirm import of <?= $validCount ?> products</button>
     </form>
+    <script nonce="<?= e(csp_nonce()) ?>">
+    document.getElementById('csv-tracking-apply').addEventListener('click', function () {
+        var mode = document.getElementById('csv-tracking-all').value;
+        document.querySelectorAll('[data-csv-tracking]').forEach(function (select) { select.value = mode; });
+    });
+    </script>
     <?php endif; ?>
 </div></div>
 <?php endif; ?>

@@ -20,7 +20,7 @@ $pdo = new AssetsCsvTestPdo('sqlite::memory:', null, null, [PDO::ATTR_ERRMODE =>
 DB::setPdo($pdo);
 $pdo->exec('CREATE TABLE settings (`key` TEXT PRIMARY KEY, `value` TEXT);
 CREATE TABLE asset_categories (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT, parent_id INTEGER, tag TEXT);
-CREATE TABLE asset_types (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT, category_id INTEGER, tag TEXT, tracking_mode TEXT, description TEXT, custom_fields TEXT);
+CREATE TABLE asset_types (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT, category_id INTEGER, tag TEXT, tracking_mode TEXT, description TEXT, custom_fields TEXT, barcode_type TEXT);
 CREATE TABLE assets (id INTEGER PRIMARY KEY AUTOINCREMENT, asset_type_id INTEGER, tag TEXT, serial TEXT, quantity INTEGER, notes TEXT, custom_values TEXT, deleted_at TEXT, archived INTEGER DEFAULT 0);
 CREATE TABLE asset_barcodes (id INTEGER PRIMARY KEY AUTOINCREMENT, asset_id INTEGER, location_id INTEGER, value TEXT, type TEXT, notes TEXT);
 CREATE TABLE project_orders (project_id INTEGER, barcode TEXT);
@@ -78,7 +78,7 @@ if (in_array($argv[1] ?? '', ['--ui', '--ui-denied'], true)) {
     $assert(isset($_SESSION['assets_csv_preview']) && count($_SESSION['assets_csv_preview']['rows']) === 2, 'map POST saves validated rows without writing inventory');
     $assert((int) DB::value('SELECT COUNT(*) FROM assets') === 0 && str_contains($html, 'Duplicate SKU/tag') && str_contains($html, 'Ignore'), 'duplicate SKUs warned in preview, no automatic combining');
     $assert(str_contains($html, '&lt;script&gt;header&lt;/script&gt;') && str_contains($html, '&lt;img src=x onerror=alert(1)&gt;') && !str_contains($html, '<script>header'), 'original headers and samples rendered with escaping');
-    $assert(substr_count($html, '<select ') === 6 && substr_count($html, '<option ') === 60 && str_contains($html, '(blank header)'), 'one positional selector per column with all nine fields plus Ignore');
+    $assert(substr_count($html, '<select ') === 6 && substr_count($html, '<option ') === 66 && str_contains($html, '(blank header)'), 'one positional selector per column with all ten fields plus Ignore');
     $assert(str_contains($html, '<td>0</td>'), 'literal zero category is visible in preview');
     $oldPreview = $_SESSION['assets_csv_preview']['token'];
     $uploadToken = $_SESSION['assets_csv_upload']['token'];
@@ -115,6 +115,27 @@ if (in_array($argv[1] ?? '', ['--ui', '--ui-denied'], true)) {
     $assert(str_contains($html, 'upload expired or changed'), 'mapping from before a fresh visit is rejected');
     [, $html] = $request(['action' => 'import', '_csrf' => 'csv-test-csrf', 'preview_token' => $oldPreview]);
     $assert(str_contains($html, 'preview expired or changed') && (int) DB::value('SELECT COUNT(*) FROM assets') === 0, 'preview from before a fresh visit cannot import');
+    $raw = $read("name,shop_quantity,tracking\nCam,2,SERIAL\nSvc,5,none\nBig,1001,\n");
+    $_SESSION['assets_csv_upload'] = ['raw' => $raw, 'mapping' => assets_csv_detect_mapping($raw['headers']), 'token' => 'upload-tracking', 'expires' => time() + 1800];
+    $assert($_SESSION['assets_csv_upload']['mapping'] === ['name', 'shop_quantity', 'tracking'], 'tracking header suggested as tracking destination');
+    [, $html] = $request(['action' => 'map', '_csrf' => 'csv-test-csrf', 'upload_token' => 'upload-tracking', 'mapping' => ['name', 'shop_quantity', 'tracking']]);
+    $assert(array_column($_SESSION['assets_csv_preview']['rows'], 'tracking') === ['serial', 'untracked', 'bulk'], 'mapped tracking column pre-fills rows bound to the preview session');
+    $assert(str_contains($html, 'name="tracking[0]"') && str_contains($html, 'name="tracking[2]"') && str_contains($html, '<option value="serial" selected>') && str_contains($html, '<option value="untracked" selected>'), 'per-row tracking selectors rendered with mapped defaults');
+    $assert(str_contains($html, 'id="csv-tracking-all"') && str_contains($html, 'Apply to all rows') && str_contains($html, 'nonce='), 'set-all tracking control rendered with CSP nonce');
+    $trackingPreview = $_SESSION['assets_csv_preview']['token'];
+    [, $html] = $request(['action' => 'import', '_csrf' => 'csv-test-csrf', 'preview_token' => $trackingPreview, 'tracking' => ['serial', 'deleted', 'bulk']]);
+    $assert(str_contains($html, 'Choose bulk, serial or untracked') && (int) DB::value('SELECT COUNT(*) FROM asset_types') === 0, 'tampered tracking value rejected without writing');
+    [, $html] = $request(['action' => 'import', '_csrf' => 'csv-test-csrf', 'preview_token' => $trackingPreview, 'tracking' => ['serial']]);
+    $assert(str_contains($html, 'tracking mode for every previewed row') && (int) DB::value('SELECT COUNT(*) FROM asset_types') === 0, 'missing tracking rows rejected');
+    [, $html] = $request(['action' => 'import', '_csrf' => 'csv-test-csrf', 'preview_token' => $trackingPreview, 'tracking' => ['serial', 'untracked', 'bulk', 'serial']]);
+    $assert(str_contains($html, 'tracking mode for every previewed row') && (int) DB::value('SELECT COUNT(*) FROM asset_types') === 0, 'extra tracking rows rejected');
+    [, $html] = $request(['action' => 'import', '_csrf' => 'csv-test-csrf', 'preview_token' => $trackingPreview, 'tracking' => [['serial'], 'untracked', 'bulk']]);
+    $assert(str_contains($html, 'Choose bulk, serial or untracked') && (int) DB::value('SELECT COUNT(*) FROM asset_types') === 0, 'nested tracking value fails safely');
+    [, $html] = $request(['action' => 'import', '_csrf' => 'csv-test-csrf', 'preview_token' => $trackingPreview, 'tracking' => ['serial', 'untracked', 'serial'], 'skip_invalid' => '1']);
+    $assert(str_contains($html, 'makes some rows invalid') && str_contains($html, 'at most 1,000 serial units') && $_SESSION['assets_csv_preview']['token'] !== $trackingPreview
+        && (int) DB::value('SELECT COUNT(*) FROM asset_types') === 0, 'selection that invalidates rows requires a fresh confirmation instead of skipping');
+    [, $html] = $request(['action' => 'import', '_csrf' => 'csv-test-csrf', 'preview_token' => $trackingPreview, 'tracking' => ['serial', 'untracked', 'bulk']]);
+    $assert(str_contains($html, 'preview expired or changed') && (int) DB::value('SELECT COUNT(*) FROM asset_types') === 0, 'superseded tracking confirmation cannot import');
     echo "$checks CSV POST checks passed\n";
     exit;
 }
@@ -241,6 +262,106 @@ $zeroText = DB::one("SELECT a.quantity, a.notes, t.description FROM assets a JOI
 $assert((int) $zeroText['quantity'] === 0 && $zeroText['notes'] === '0' && $zeroText['description'] === '0', 'literal zero optional text persisted rather than discarded');
 $zeroTag = $parse("name,tag\nZero tag,0\n");
 $assert(assets_csv_import($zeroTag) === 1 && DB::value("SELECT tag FROM assets WHERE tag='0'") === '0', 'literal zero stock tag preserved');
+
+// Import tracking modes.
+$assert(assets_csv_tracking_value(' SERIAL ') === 'serial' && assets_csv_tracking_value('None') === 'untracked' && assets_csv_tracking_value('') === 'bulk'
+    && assets_csv_tracking_value('Untracked') === 'untracked' && assets_csv_tracking_value('serialised') === null, 'tracking values are case-insensitive and allowlisted');
+$assert(assets_csv_detect_mapping(['Item Name', 'Tracking Mode']) === ['name', 'tracking'], 'tracking column alias detected');
+$tracked = $parse("name,shop_quantity,tracking\nT serial,2,Serial\nT none,1,NONE\nT bad,1,weird\nT blank,3,\n");
+$assert(array_column($tracked, 'tracking') === ['serial', 'untracked', 'bulk', 'bulk'] && !$tracked[0]['errors'] && !$tracked[1]['errors'] && !$tracked[3]['errors']
+    && str_contains(implode(' ', $tracked[2]['errors']), 'tracking must be bulk, serial, untracked or none'), 'tracking column normalised with invalid values reported');
+$assert(array_column($parse("name\nNo tracking\n"), 'tracking') === ['bulk'], 'unmapped tracking defaults to bulk');
+$cap = assets_csv_preview(assets_csv_apply_tracking($parse("name,shop_quantity\nCap ok,1000\nCap over,1001\nCap bulk,1001\n"), ['serial', 'serial', 'bulk']));
+$assert(!$cap[0]['errors'] && str_contains(implode(' ', $cap[1]['errors']), 'at most 1,000 serial units') && !$cap[2]['errors'], 'serial units capped per row; bulk unaffected');
+$zeroSerial = assets_csv_preview(assets_csv_apply_tracking($parse("name,sku,shop_quantity\nZero serial,ZERO-SKU,0\n"), ['serial']));
+$assert(str_contains(implode(' ', $zeroSerial[0]['errors']), 'at least 1'), 'serial SKU alias needs a unit to hold it');
+$assert(str_contains(implode(' ', assets_csv_preview([['tracking' => 'evil'] + $tracked[0]])[0]['errors']), 'tracking must be'), 'preview rejects tampered tracking rows');
+foreach ([null, 'serial', ['serial'], ['serial', 'bulk', 'bulk', 'bulk', 'bulk'], ['serial', 'bulk', 'bulk', 'nope'], [1 => 'bulk', 2 => 'bulk', 3 => 'bulk', 4 => 'bulk'], ['serial', 'bulk', ['bulk'], 'bulk']] as $badSelection) {
+    try { assets_csv_apply_tracking($tracked, $badSelection); $assert(false, 'invalid tracking selection'); }
+    catch (DomainException) { $assert(true, 'tracking selection must cover exactly the preview rows with allowlisted values'); }
+}
+$assert(array_column(assets_csv_apply_tracking($tracked, [3 => 'bulk', 2 => 'untracked', 1 => 'serial', 0 => 'bulk']), 'tracking') === ['bulk', 'serial', 'untracked', 'bulk'], 'selection overrides mapped tracking');
+$beforeAssets = (int) DB::value('SELECT COUNT(*) FROM assets');
+$serialRows = assets_csv_apply_tracking($parse("name,sku,shop_quantity,tag\nSerial cam,CAM-SKU,3,\nSerial tagged,,3,CAM-0001\nUntracked service,,4,\nUntracked alias,SERVICE-SKU,2,\n"), ['serial', 'serial', 'untracked', 'untracked']);
+$assert(assets_csv_import($serialRows) === 4, 'import returns products created across tracking modes');
+$cam = (int) DB::value("SELECT id FROM asset_types WHERE name='Serial cam'");
+$camStock = DB::all('SELECT id, tag, serial, quantity FROM assets WHERE asset_type_id=? ORDER BY id', [$cam]);
+$assert(DB::value('SELECT tracking_mode FROM asset_types WHERE id=?', [$cam]) === 'serial' && count($camStock) === 3
+    && array_sum(array_column($camStock, 'quantity')) === 3 && count(array_unique(array_column($camStock, 'tag'))) === 3, 'serial row creates one unit per quantity with distinct tags');
+$assert(array_column($camStock, 'serial') === array_column($camStock, 'tag'), 'serial units default serial to their tag like manual creation');
+$generated = (int) DB::value('SELECT COUNT(*) FROM asset_barcodes b JOIN assets a ON a.id=b.asset_id WHERE a.asset_type_id=? AND b.notes IS NULL', [$cam]);
+$assert($generated === 3 && (int) DB::value("SELECT asset_id FROM asset_barcodes WHERE value='CAM-SKU' AND notes='Inventory CSV SKU alias'") === (int) $camStock[0]['id']
+    && (int) DB::value("SELECT COUNT(*) FROM asset_barcodes WHERE value='CAM-SKU'") === 1, 'each serial unit gets a generated barcode; SKU alias kept once');
+$taggedStock = array_column(DB::all("SELECT a.tag FROM assets a JOIN asset_types t ON t.id=a.asset_type_id WHERE t.name='Serial tagged' ORDER BY a.id"), 'tag');
+$assert($taggedStock === ['CAM-0001', 'CAM-0002', 'CAM-0003'], 'custom tag starts a serial sequence');
+$service = DB::one("SELECT id, tracking_mode FROM asset_types WHERE name='Untracked service'");
+$assert($service['tracking_mode'] === 'untracked' && !DB::value('SELECT 1 FROM assets WHERE asset_type_id=?', [$service['id']]), 'untracked row creates the product without stock rows');
+$alias = DB::one("SELECT t.tracking_mode, a.id, a.quantity FROM asset_types t JOIN assets a ON a.asset_type_id=t.id WHERE t.name='Untracked alias'");
+$assert($alias['tracking_mode'] === 'untracked' && (int) $alias['quantity'] === 2 && DB::value("SELECT asset_id FROM asset_barcodes WHERE value='SERVICE-SKU'") == $alias['id'], 'untracked SKU alias kept on one informational record');
+$assert((int) DB::value('SELECT COUNT(*) FROM assets') === $beforeAssets + 7, 'serial, untracked and alias rows create exactly the expected stock');
+
+// Product barcode type.
+$assert(assets_barcode_value_problem('4006381333931', 'EAN_13') === null && assets_barcode_value_problem('400638133393', 'EAN_13') !== null
+    && str_contains((string) assets_barcode_value_problem('4006381333932', 'EAN_13'), 'check digit'), 'EAN-13 length and check digit validated');
+$assert(assets_barcode_value_problem('ABC-1 $', 'CODE_39') === null && assets_barcode_value_problem('abc', 'CODE_39') !== null, 'Code 39 character set validated');
+$assert(assets_barcode_value_problem('1234', 'ITF') === null && assets_barcode_value_problem('12345', 'ITF') !== null, 'ITF needs an even digit count');
+$assert(assets_barcode_value_problem('A123B', 'CODABAR') === null && assets_barcode_value_problem('A12X', 'CODABAR') !== null, 'Codabar character set validated');
+$assert(assets_barcode_value_problem("caf\u{e9}", 'CODE_128') !== null && assets_barcode_value_problem("caf\u{e9}", 'QR_CODE') === null && assets_barcode_value_problem('x', 'NOPE') !== null, 'Code 128 ASCII and unknown types handled');
+$assert(assets_barcode_value_problem('01234565', 'UPC_E') === null && assets_barcode_value_problem('02345673', 'UPC_E') === null && assets_barcode_value_problem('21234565', 'UPC_E') !== null, 'UPC-E canonical form validated');
+$camBarcodes = fn () => DB::all('SELECT b.type, b.notes FROM asset_barcodes b JOIN assets a ON a.id=b.asset_id WHERE a.asset_type_id=? ORDER BY b.id', [$cam]);
+$beforeType = $camBarcodes();
+try { assets_change_product_barcode_type($cam, 'EAN_13'); $assert(false, 'incompatible product barcode type'); }
+catch (DomainException $ex) { $assert(str_contains($ex->getMessage(), 'not valid EAN-13') && $camBarcodes() === $beforeType && DB::value('SELECT barcode_type FROM asset_types WHERE id=?', [$cam]) === null, 'incompatible symbology rejected with a clear message and no changes'); }
+try { assets_change_product_barcode_type($cam, 'BOGUS'); $assert(false, 'unknown product barcode type'); }
+catch (DomainException) { $assert(DB::value('SELECT barcode_type FROM asset_types WHERE id=?', [$cam]) === null, 'unknown symbology rejected'); }
+$result = assets_change_product_barcode_type($cam, 'CODE_39');
+$types = $camBarcodes();
+$assert($result === ['from' => 'CODE_128', 'to' => 'CODE_39', 'barcodes' => 3] && DB::value('SELECT barcode_type FROM asset_types WHERE id=?', [$cam]) === 'CODE_39'
+    && count(array_filter($types, fn ($b) => $b['notes'] === null && $b['type'] === 'CODE_39')) === 3, 'product type change retypes generated stock barcodes');
+$assert(DB::value("SELECT type FROM asset_barcodes WHERE value='CAM-SKU'") === 'QR_CODE', 'SKU alias type untouched by product type change');
+$assert(DB::value("SELECT action FROM audit_log WHERE action='asset_type.barcode_type' AND entity_id=?", [$cam]) === 'asset_type.barcode_type', 'product barcode type change audited');
+$otherBefore = DB::all("SELECT b.type FROM asset_barcodes b JOIN assets a ON a.id=b.asset_id JOIN asset_types t ON t.id=a.asset_type_id WHERE t.name='Serial tagged'");
+$assert(array_unique(array_column($otherBefore, 'type')) === ['CODE_128'], 'other products keep their barcode type');
+assets_attach_generated_barcode((int) $camStock[1]['id']);
+$assert(DB::value('SELECT type FROM asset_barcodes WHERE asset_id=? ORDER BY id DESC LIMIT 1', [$camStock[1]['id']]) === 'CODE_39', 'new generated barcodes use the product type');
+$assert(assets_type_barcode_format($cam) === 'CODE_39' && assets_asset_barcode_format((int) $camStock[0]['id']) === 'CODE_39' && assets_type_barcode_format((int) $service['id']) === 'CODE_128', 'effective product format falls back to the organisation default');
+DB::run("DELETE FROM asset_barcodes WHERE asset_id=? AND notes IS NULL AND id=(SELECT MAX(id) FROM asset_barcodes WHERE asset_id=?)", [$camStock[1]['id'], $camStock[1]['id']]);
+$dupeValue = DB::value('SELECT value FROM asset_barcodes WHERE asset_id=? AND notes IS NULL', [$camStock[0]['id']]);
+DB::insert('asset_barcodes', ['asset_id' => $camStock[0]['id'], 'value' => $dupeValue, 'type' => 'DATA_MATRIX', 'notes' => 'Manual label']);
+try { assets_change_product_barcode_type($cam, 'DATA_MATRIX'); $assert(false, 'duplicate asset/value/type'); }
+catch (DomainException $ex) { $assert(str_contains($ex->getMessage(), 'same value') && DB::value('SELECT barcode_type FROM asset_types WHERE id=?', [$cam]) === 'CODE_39', 'asset/value/type uniqueness respected'); }
+$result = assets_change_product_barcode_type($cam, null);
+$assert($result['to'] === 'CODE_128' && $result['barcodes'] === 3 && DB::value('SELECT barcode_type FROM asset_types WHERE id=?', [$cam]) === null
+    && DB::value("SELECT type FROM asset_barcodes WHERE notes='Manual label'") === 'DATA_MATRIX', 'reset to organisation default retypes only generated barcodes');
+$retail = DB::insert('asset_types', ['name' => 'Retail', 'tracking_mode' => 'bulk']);
+$retailStock = DB::insert('assets', ['asset_type_id' => $retail, 'tag' => 'RETAIL-1', 'quantity' => 1]);
+DB::insert('asset_barcodes', ['asset_id' => $retailStock, 'value' => '4006381333931', 'type' => 'CODE_128']);
+DB::insert('asset_barcodes', ['asset_id' => $retailStock, 'value' => 'RETAIL-SKU', 'type' => 'CODE_128', 'notes' => 'Inventory CSV SKU alias']);
+$assert(assets_change_product_barcode_type($retail, 'EAN_13')['barcodes'] === 1 && DB::value("SELECT type FROM asset_barcodes WHERE value='4006381333931'") === 'EAN_13'
+    && DB::value("SELECT type FROM asset_barcodes WHERE value='RETAIL-SKU'") === 'CODE_128', 'valid EAN-13 values retyped while a non-EAN SKU alias is skipped');
+$assert(assets_change_product_barcode_type($retail, 'EAN_13')['barcodes'] === 0, 'unchanged product type is a no-op');
+$typeUi = file_get_contents(__DIR__ . '/types/view.php') . file_get_contents(__DIR__ . '/types/edit.php') . file_get_contents(__DIR__ . '/barcodes/index.php');
+$assert(substr_count($typeUi, "require_perm('assets.edit')") >= 4 && str_contains($typeUi, 'assets_change_product_barcode_type(') && str_contains($typeUi, 'assets_apply_product_barcode_type('), 'product barcode type UI requires assets.edit');
+
+// Structured tags use each product's barcode type.
+$pdo->exec('DELETE FROM assets; DELETE FROM asset_barcodes; DELETE FROM asset_types; DELETE FROM asset_categories;
+INSERT OR REPLACE INTO settings VALUES ("assets.structured_tags","1");');
+$structuredSerial = assets_csv_apply_tracking($parse("category,name,sku,shop_quantity\nLighting,Struct serial,STRUCT-SERIAL,2\nLighting,Struct bulk,,4\n"), ['serial', 'bulk']);
+$assert(assets_csv_import($structuredSerial) === 2, 'structured import creates serial and bulk products');
+$serialType = (int) DB::value("SELECT id FROM asset_types WHERE name='Struct serial'");
+$units = DB::all('SELECT id, tag FROM assets WHERE asset_type_id=? ORDER BY id', [$serialType]);
+$assert(count($units) === 2 && $units[0]['tag'] !== $units[1]['tag'] && ctype_digit($units[0]['tag'])
+    && (int) DB::value('SELECT COUNT(*) FROM asset_barcodes b JOIN assets a ON a.id=b.asset_id WHERE a.asset_type_id=? AND b.notes IS NULL AND b.value=a.tag', [$serialType]) === 2, 'structured serial units get sequence tags and matching barcodes');
+try { assets_change_product_barcode_type($serialType, 'EAN_8'); $assert(false, 'structured EAN-8'); }
+catch (DomainException $ex) { $assert(str_contains($ex->getMessage(), 'EAN-8'), 'structured tags incompatible with EAN-8 rejected'); }
+assets_change_product_barcode_type($serialType, 'QR_CODE');
+DB::run('DELETE FROM asset_barcodes WHERE asset_id=? AND notes IS NULL', [$units[1]['id']]);
+assets_rebuild_tags();
+$assert(DB::value('SELECT type FROM asset_barcodes WHERE asset_id=? AND notes IS NULL', [$units[1]['id']]) === 'QR_CODE'
+    && DB::value('SELECT type FROM asset_barcodes WHERE asset_id=? AND notes IS NULL', [$units[0]['id']]) === 'QR_CODE', 'tag regeneration inserts missing barcodes in the product type');
+$assert(DB::value("SELECT type FROM asset_barcodes b JOIN assets a ON a.id=b.asset_id JOIN asset_types t ON t.id=a.asset_type_id WHERE t.name='Struct bulk' AND b.notes IS NULL") === 'CODE_128'
+    && DB::value("SELECT value FROM asset_barcodes WHERE notes='Inventory CSV SKU alias'") === 'STRUCT-SERIAL', 'other products keep the default and SKU alias survives regeneration');
+$pdo->exec('INSERT OR REPLACE INTO settings VALUES ("assets.structured_tags","0");');
 
 $route = Router::resolve('/assets/types/import');
 $assert($route['file'] === __DIR__ . '/types/import.php', 'import UI is routable');

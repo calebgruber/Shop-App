@@ -409,7 +409,7 @@ if (document_pdf_available()) {
     $boundedPdf = document_pdf_bytes($bounded, $boundedData);
     doc_check('oversized descriptions render as multi-page PDF continuation rows', str_starts_with($boundedPdf, '%PDF-') && preg_match('/\/Count\s+([2-9]|\d{2,})\b/', $boundedPdf) === 1);
     $fragments = document_item_fragments($boundedData['rows'][1], $bounded['styles'], $bounded['blocks'][3]);
-    doc_check('continuations preserve every description character exactly', implode('', array_column($fragments, 'description')) === $boundedData['rows'][1]['details'][0] && count($fragments) > 1);
+    doc_check('continuations preserve every description character exactly', implode('', array_column($fragments, 'description')) === implode('', document_row_details($boundedData['rows'][1])) && count($fragments) > 1);
     $pdfText = '';
     preg_match_all('/stream\r?\n(.*?)\r?\nendstream/s', $boundedPdf, $streams);
     foreach ($streams[1] as $stream) {
@@ -509,5 +509,142 @@ require APP_ROOT . '/modules/projects/shows/_physical_pick_list.php';
 $physicalCustomHtml = ob_get_clean();
 doc_check('physical custom style applies block sizing without grouping away allocations', str_contains($physicalCustomHtml, 'width:75%;min-height:0px;') && str_contains($physicalCustomHtml, 'font-size:10pt') && str_contains($physicalCustomHtml, 'Wash light × 2'));
 doc_check('assets print link opens physical paperwork instead of printing live financial UI', str_contains(file_get_contents(APP_ROOT . '/modules/projects/shows/_tab_assets.php'), "['pick_list' => 1]") && !str_contains(file_get_contents(APP_ROOT . '/modules/projects/shows/_tab_assets.php'), 'data-print'));
+
+// Category short codes: SHORT-SUBSHORT-SUBSUBSHORT with name fallback.
+$codeCategories = [1 => ['name' => 'Control', 'short_name' => 'CONSOLE', 'parent_id' => null], 2 => ['name' => 'Digital', 'short_name' => 'DIGITAL', 'parent_id' => 1],
+    3 => ['name' => 'Large frame', 'short_name' => '', 'parent_id' => 2], 4 => ['name' => 'Loose', 'parent_id' => null]];
+doc_check('category code uses short names along ancestor chain', document_category_code($codeCategories, 2) === 'CONSOLE-DIGITAL');
+doc_check('category code falls back to name when short name is empty or missing', document_category_code($codeCategories, 3) === 'CONSOLE-DIGITAL-Large frame' && document_category_code($codeCategories, 4) === 'Loose');
+doc_check('category code is blank for uncategorised products', document_category_code($codeCategories, 0) === '' && document_category_code($codeCategories, 99) === '');
+$codeCategories[1]['parent_id'] = 2;
+doc_check('category code cycle terminates', document_category_code($codeCategories, 2) === 'CONSOLE-DIGITAL');
+$codeCategories[1]['parent_id'] = null;
+$codeRows = document_rows([['asset_type_id' => 5, 'name' => 'Desk', 'category_id' => 2, 'quantity' => 1, 'components' => [['name' => 'PSU', 'quantity' => 1]]]], $codeCategories, false);
+doc_check('live rows carry category code separately from included details', $codeRows[0]['category_code'] === 'CONSOLE-DIGITAL' && $codeRows[0]['details'] === ['Includes 1 × PSU']
+    && document_row_details($codeRows[0]) === ['CONSOLE-DIGITAL', 'Includes 1 × PSU']);
+$frozenRows = document_rows([['asset_type_id' => 5, 'name' => 'Desk', 'category_id' => 2, 'category_name' => 'Frozen', 'quantity' => 1]], $codeCategories, false);
+doc_check('frozen snapshot without recorded code leaves code blank', !isset($frozenRows[0]['category_code']) && document_row_details($frozenRows[0]) === []);
+$recordedRows = document_rows([['asset_type_id' => 5, 'name' => 'Desk', 'category_id' => 2, 'category_name' => 'Frozen', 'category_code' => 'OLD-CODE', 'quantity' => 1]], $codeCategories, false);
+doc_check('frozen snapshot keeps its own recorded code', $recordedRows[0]['category_code'] === 'OLD-CODE');
+$codeData = ['show' => 'S', 'contact' => '', 'contact_label' => 'Contact', 'business' => 'B', 'business_address' => '', 'dates' => 'D', 'reference' => 'R', 'barcode' => '', 'finance' => false, 'rows' => $codeRows];
+$referenceCodeHtml = document_render(document_defaults('pick-receipt'), $codeData);
+$legacyCodeDefinition = document_defaults('pick-receipt');
+$legacyCodeDefinition['styles']['layout'] = 'legacy';
+$legacyCodeHtml = document_render($legacyCodeDefinition, $codeData);
+doc_check('reference description column shows category code before includes', str_contains($referenceCodeHtml, 'CONSOLE-DIGITAL<br />' . "\n" . 'Includes 1 × PSU'));
+doc_check('legacy description line shows category code before includes', str_contains($legacyCodeHtml, 'Desk<br><small>CONSOLE-DIGITAL<br>Includes 1 × PSU</small>'));
+$pdo->exec("ALTER TABLE asset_categories ADD COLUMN short_name TEXT");
+DB::update('asset_categories', ['short_name' => 'LX'], ['id' => 1]);
+DB::update('asset_categories', ['short_name' => 'FIX'], ['id' => 2]);
+DB::insert('project_asset_operations', ['id' => 71, 'project_id' => 1, 'asset_id' => 1, 'operation' => 'qc', 'quantity' => 1, 'receipt_json' => json_encode(['product' => 'Live category item'])]);
+$liveCodeData = document_data(1, 'qc-receipt', 0, 71);
+doc_check('live document data derives category code from the database hierarchy', ($liveCodeData['rows'][0]['category_code'] ?? '') === 'LX-FIX-LED');
+doc_check('historical revision snapshot does not break or gain a live code', !isset(document_data(1, 'shop-order', 10)['rows'][0]['category_code']));
+
+// Default template per action.
+DB::insert('document_templates', ['id' => 60, 'name' => 'Branded pick', 'kind' => 'pick-receipt', 'definition_json' => json_encode(document_defaults('pick-receipt')), 'version' => 1]);
+DB::insert('document_templates', ['id' => 61, 'name' => 'Other return', 'kind' => 'return-receipt', 'definition_json' => json_encode(document_defaults('return-receipt')), 'version' => 1]);
+doc_check('missing defaults table falls back to built-in', document_default_key('pick-receipt') === 'builtin:pick-receipt');
+$pdo->exec("CREATE TABLE document_template_defaults(kind TEXT PRIMARY KEY, template_key TEXT NOT NULL, updated_by INTEGER, updated_at TEXT)");
+doc_check('unset default is built-in', document_default_key('pick-receipt') === 'builtin:pick-receipt' && document_resolve_key('default:pick-receipt') === 'builtin:pick-receipt');
+document_set_default('pick-receipt', '60', 1);
+doc_check('configured custom default resolves', document_default_key('pick-receipt') === '60' && document_template('default:pick-receipt')['name'] === 'Branded pick');
+doc_check('explicit template still wins over the default', document_template('builtin:pick-receipt')['id'] === 0);
+foreach ([['pick-receipt', '61'], ['pick-receipt', '999'], ['pick-receipt', 'builtin:return-receipt'], ['pick-receipt', '60 OR 1=1'], ['unknown-kind', 'builtin:unknown-kind']] as [$kind, $key]) {
+    try {
+        document_set_default($kind, $key);
+        doc_check('reject mismatched default ' . $kind . ' ' . $key, false);
+    } catch (InvalidArgumentException) {
+        doc_check('reject mismatched default ' . $kind . ' ' . $key, document_default_key('pick-receipt') === '60');
+    }
+}
+try {
+    document_resolve_key('default:not-a-kind');
+    doc_check('unknown default kind is 404', false);
+} catch (HttpException $ex) {
+    doc_check('unknown default kind is 404', $ex->status === 404);
+}
+DB::update('document_templates', ['kind' => 'return-receipt'], ['id' => 60]);
+doc_check('stale default whose template changed kind falls back to built-in', document_default_key('pick-receipt') === 'builtin:pick-receipt');
+DB::update('document_templates', ['kind' => 'pick-receipt'], ['id' => 60]);
+DB::insert('project_asset_operations', ['id' => 70, 'project_id' => 1, 'asset_id' => 1, 'operation' => 'pick', 'quantity' => 1, 'receipt_json' => json_encode(['product' => 'Default picked'])]);
+$_SERVER['REQUEST_METHOD'] = 'GET';
+$_GET = ['template' => 'default:pick-receipt', 'project_id' => 1, 'operation_id' => 70];
+ob_start();
+require __DIR__ . '/documents/index.php';
+$defaultRouteHtml = ob_get_clean();
+doc_check('receipt link without explicit template uses configured default', str_contains($defaultRouteHtml, '<option value="60" selected>') && str_contains($defaultRouteHtml, 'Default picked'));
+document_set_default('pick-receipt', 'builtin:pick-receipt');
+doc_check('choosing built-in clears the stored default', DB::value('SELECT COUNT(*) FROM document_template_defaults') == 0);
+document_set_default('pick-receipt', '60');
+$_GET = [];
+$pdo->exec("ALTER TABLE document_templates ADD COLUMN updated_at TEXT");
+ob_start();
+require __DIR__ . '/templates/index.php';
+$templatesHtml = ob_get_clean();
+doc_check('templates list offers per-action defaults with same-kind options only', str_contains($templatesHtml, 'name="defaults[pick-receipt]"') && str_contains($templatesHtml, '<option value="60" selected>Branded pick</option>')
+    && preg_match('/name="defaults\[pick-receipt\]">(.*?)<\/select>/s', $templatesHtml, $pickSelect) === 1 && !str_contains($pickSelect[1], 'value="61"')
+    && str_contains($templatesHtml, 'Default</span>'));
+doc_check('receipt links resolve the default template', str_contains(file_get_contents(APP_ROOT . '/modules/projects/shows/_tab_scan.php'), "'template'=>'default:'.\$receipt['operation'].'-receipt'"));
+
+// Individually positioned elements.
+foreach (array_keys(document_element_keys()) as $type) {
+    $layoutDefinition = document_defaults('pull-sheet');
+    $layoutDefinition['blocks'][] = ['type' => $type, 'text' => 'Positioned', 'layout' => document_element_defaults($type)];
+    doc_check('default element layout validates ' . $type, document_definition($layoutDefinition)['blocks'][7]['layout'] === document_element_defaults($type));
+}
+$badLayouts = [
+    'items block' => ['type' => 'items', 'layout' => ['height' => 50, 'elements' => []]],
+    'unknown key' => ['type' => 'heading', 'layout' => ['height' => 50, 'elements' => [['key' => 'script', 'x' => 0, 'y' => 0, 'w' => 10]]]],
+    'key from other block' => ['type' => 'totals', 'layout' => ['height' => 50, 'elements' => [['key' => 'business', 'x' => 0, 'y' => 0, 'w' => 10]]]],
+    'duplicate key' => ['type' => 'totals', 'layout' => ['height' => 50, 'elements' => [['key' => 'total_quantity', 'x' => 0, 'y' => 0, 'w' => 10], ['key' => 'total_quantity', 'x' => 5, 'y' => 0, 'w' => 10]]]],
+    'off page' => ['type' => 'totals', 'layout' => ['height' => 50, 'elements' => [['key' => 'total_quantity', 'x' => 60, 'y' => 0, 'w' => 50]]]],
+    'negative' => ['type' => 'totals', 'layout' => ['height' => 50, 'elements' => [['key' => 'total_quantity', 'x' => -1, 'y' => 0, 'w' => 10]]]],
+    'fraction' => ['type' => 'totals', 'layout' => ['height' => 50, 'elements' => [['key' => 'total_quantity', 'x' => 1.5, 'y' => 0, 'w' => 10]]]],
+    'css injection align' => ['type' => 'totals', 'layout' => ['height' => 50, 'elements' => [['key' => 'total_quantity', 'x' => 0, 'y' => 0, 'w' => 10, 'align' => 'left;background:url(x)']]]],
+    'tiny size' => ['type' => 'totals', 'layout' => ['height' => 50, 'elements' => [['key' => 'total_quantity', 'x' => 0, 'y' => 0, 'w' => 10, 'size' => 3]]]],
+    'string bool' => ['type' => 'totals', 'layout' => ['height' => 50, 'elements' => [['key' => 'total_quantity', 'x' => 0, 'y' => 0, 'w' => 10, 'bold' => 'yes']]]],
+    'huge height' => ['type' => 'totals', 'layout' => ['height' => 5000, 'elements' => []]],
+    'missing height' => ['type' => 'totals', 'layout' => ['elements' => []]],
+    'object elements' => ['type' => 'totals', 'layout' => ['height' => 50, 'elements' => ['a' => ['key' => 'total_quantity', 'x' => 0, 'y' => 0, 'w' => 10]]]],
+];
+foreach ($badLayouts as $label => $block) {
+    $invalid = document_defaults('pull-sheet');
+    if ($block['type'] === 'items') {
+        $invalid['blocks'][3]['layout'] = $block['layout'];
+    } else {
+        $invalid['blocks'][] = ['type' => $block['type'], 'text' => '', 'layout' => $block['layout']];
+    }
+    try {
+        document_definition($invalid);
+        doc_check('reject element layout ' . $label, false);
+    } catch (InvalidArgumentException) {
+        doc_check('reject element layout ' . $label, true);
+    }
+}
+$stripped = document_defaults('pull-sheet');
+$stripped['blocks'][0]['layout'] = ['height' => 60, 'extra' => '<b>', 'elements' => [['key' => 'business', 'x' => 2, 'y' => 3, 'w' => 40, 'style' => 'color:red', 'onclick' => 'x()']]];
+$normalizedLayout = document_definition($stripped)['blocks'][0]['layout'];
+doc_check('unknown element fields are dropped and defaults filled', $normalizedLayout === ['height' => 60, 'elements' => [['key' => 'business', 'x' => 2, 'y' => 3, 'w' => 40, 'align' => 'left', 'size' => 0, 'bold' => false, 'hidden' => false]]]);
+$positioned = document_defaults('pull-sheet');
+$positioned['blocks'][0]['layout'] = document_element_defaults('heading');
+$positionedData = $codeData + [];
+$positionedData['business'] = 'Evil <script>alert(1)</script> Co';
+$positionedData['business_address'] = "1 Road\nTown";
+$positionedHtml = document_render($positioned, $positionedData);
+doc_check('positioned heading elements render absolutely on the grid', str_contains($positionedHtml, 'class="document-element-layout" style="position:relative;height:100px;')
+    && str_contains($positionedHtml, 'class="document-element document-element-business" style="position:absolute;left:0%;top:0px;width:33%;text-align:left;line-height:1.2;font-weight:bold;"')
+    && str_contains($positionedHtml, 'document-element-show" style="position:absolute;left:34%;top:0px;width:32%;text-align:center;')
+    && str_contains($positionedHtml, 'document-element-address" style="position:absolute;left:0%;top:18px;'));
+doc_check('positioned heading replaces legacy three-column header for that block only', !str_contains($positionedHtml, 'document-business-header') && str_contains($positionedHtml, '>Description</th>'));
+doc_check('positioned element text is escaped', str_contains($positionedHtml, 'Evil &lt;script&gt;') && !str_contains($positionedHtml, '<script>') && str_contains($positionedHtml, '1 Road<br />'));
+doc_check('hidden and finance-only elements are omitted', !str_contains($positionedHtml, 'document-element-reference') && !str_contains($positionedHtml, 'document-element-line_total'));
+doc_check('legacy templates without element layouts never emit positioned markup', !str_contains($referenceCodeHtml, 'document-element') && !str_contains($legacyCodeHtml, 'position:absolute'));
+$positioned['blocks'][] = ['type' => 'totals', 'text' => '', 'layout' => ['height' => 30, 'elements' => [['key' => 'total_quantity', 'x' => 50, 'y' => 10, 'w' => 50, 'align' => 'right', 'size' => 14, 'bold' => false, 'hidden' => false]]]];
+doc_check('per-element size and alignment honoured', str_contains(document_render($positioned, $positionedData), 'left:50%;top:3px;width:50%;text-align:right;line-height:1.2;font-size:14pt;">Total quantity: 1</div>'));
+if (document_pdf_available()) {
+    $positionedPdf = document_pdf_bytes($positioned, $positionedData);
+    doc_check('positioned layout produces real PDF', str_starts_with($positionedPdf, '%PDF-') && strlen($positionedPdf) > 1000);
+}
 echo "$checks checks, $fail failures\n";
 exit($fail ? 1 : 0);

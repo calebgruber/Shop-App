@@ -207,7 +207,23 @@ with restricted financial predicates cannot run or reveal those predicates until
    Preview, HTML/browser print and PDF use the same sizing rules without flex/grid.
    Starter templates cover pull sheets, shop orders, operation receipts, invoices and rental receipts.
    Customer-facing quantities combine required and spare, grouped by category with unit prices and totals.
-7. **Projects › Calendar** supports fullscreen viewing and refreshes events while the page is visible.
+   **Reports › Templates** sets a default template per action (for example pick or return receipts); receipts use it
+   unless a template is chosen explicitly, falling back to the built-in. Header and text blocks can optionally use a
+   free layout: drag (or arrow-key nudge) each element such as business name, show, dates and contact, and resize its width.
+   Equipment descriptions start with the category code built from short names, e.g. `CONSOLE-DIGITAL`.
+7. **Projects › Calendar** supports fullscreen viewing, a 3-month view, and refreshes events while the page is visible.
+   Events show the assigned manager. Additional dates (load-in, rehearsal, pickup…) are added on the show page and
+   appear as separate events. A production calendar (PDF or image) uploaded under **Admin › Settings › Business**
+   is previewed on the dashboard.
+8. **Show status automation** — **Projects › Settings › Operation status** maps each operation's start and finish to a
+   show status. Rules only move a show forward, never into or out of a cancelled status.
+9. **Product orders** are grouped by category with divider rows. A status bar shows whether you are editing the current
+   draft (which autosaves) or viewing a read-only revision; **Save as new revision** freezes a copy.
+   **Import spreadsheet** on the order tab maps columns (SKU/barcode, name, category, quantity, price, notes), previews
+   matches and then replaces or adds to the draft quantities.
+10. **Inventory import** lets each previewed row be bulk, serial (one tagged unit per quantity, max 1,000) or untracked,
+   optionally pre-filled from a `tracking` column. A product's barcode type can be changed from the product page or the
+   Barcodes page; generated stock barcodes are re-typed after validation, SKU aliases are left unchanged.
 
 ## Security
 * All SQL goes through PDO prepared statements, with native prepares and no emulation.
@@ -347,6 +363,10 @@ php modules/assets/_inventory_test.php              # inventory/barcode/category
 php modules/projects/shows/_order_test.php           # order/scan/revision checks
 php modules/reports/_documents_test.php              # safe templates and document checks
 php tests/documents-editor.php                        # editor sizing/pair correction/Sortable checks (requires Node)
+php tests/calendar-production.php                    # project dates, calendar feed and production calendar upload
+php tests/operation-status.php                       # automatic show status rules
+php tests/order-import.php                           # product order spreadsheet import
+node tests/order-tab-dividers.js                     # order tab category dividers
 ```
 
 On an installed **disposable MySQL sandbox**, `php modules/projects/shows/_order_db_test.php` additionally checks

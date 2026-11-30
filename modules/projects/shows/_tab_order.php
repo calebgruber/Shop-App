@@ -10,6 +10,7 @@ $canOrder = can('projects.assets');
 $canPrice = can('projects.finance');
 $legacyBlock = (int)$orderHeader['version'] === 0 && (bool)DB::value('SELECT 1 FROM project_assets WHERE project_id=? LIMIT 1', [$pid]);
 $packages = projects_order_packages();
+$latestRevision = $orderHeader['latest_revision_id'] ? DB::one('SELECT id,revision_number,created_at FROM project_order_revisions WHERE id=? AND project_id=?', [$orderHeader['latest_revision_id'], $pid]) : ($revisions[0] ?? null);
 $importShows = $canOrder && can('projects.view') ? DB::all(
     'SELECT p.id,p.name FROM projects p LEFT JOIN project_types t ON t.id=p.type_id WHERE p.id<>? AND p.deleted_at IS NULL AND COALESCE(t.uses_assets,1)=1 ORDER BY p.name,p.id', [$pid]
 ) : [];
@@ -20,23 +21,31 @@ $importShows = $canOrder && can('projects.view') ? DB::all(
         ? 'Saving an order would replace legacy allocation hire charges. Retain this show for finance and receipts and duplicate it to create a new product order. Historical receipts and prices are not converted.'
         : 'Saving an order would replace legacy allocations. Retain this show for historical receipts and duplicate it to create a new product order.' ?></div>
     <?php endif; ?>
+    <div class="alert alert-info d-flex flex-wrap align-items-center gap-2 mb-3" id="orderModeBar">
+        <span class="badge bg-blue text-blue-fg" id="orderModeBadge">Editing</span>
+        <strong id="orderModeText" aria-live="polite"><?php if ($latestRevision): ?>Editing: Current draft (based on Revision <?= (int)$latestRevision['revision_number'] ?>, saved <?= e($latestRevision['created_at']) ?>)<?php elseif ($orderHeader['created_at']): ?>Editing: Current draft<?php else: ?>Editing: Current draft (no revision saved yet)<?php endif; ?></strong>
+        <span class="ms-auto d-flex align-items-center gap-2"><label class="small text-nowrap" for="orderRevision">Working on</label><select id="orderRevision" class="form-select form-select-sm w-auto"><option value="">Current draft (editable)</option><?php foreach ($revisions as $revision): ?><option value="<?= (int)$revision['id'] ?>">Revision <?= (int)$revision['revision_number'] ?> · <?= e($revision['created_at']) ?> (read-only)</option><?php endforeach; ?></select></span>
+        <span class="badge bg-green-lt" id="orderAutosave" data-state="saved" role="status" aria-live="polite" title="Draft autosave state">Saved</span>
+        <button class="btn btn-sm btn-outline-secondary d-none" id="orderBackToDraft" type="button">Back to current draft</button>
+    </div>
     <div class="row g-2 align-items-end">
         <div class="col-md-5"><label class="form-label" for="orderSearch">Search products</label><input class="form-control" id="orderSearch" type="search" placeholder="Product code, name or description"></div>
         <div class="col-md-4"><label class="form-label" for="orderCategory">Category / subcategory</label><select id="orderCategory" class="form-select"><option value="">All categories</option><?php foreach ($orderCategories as $category): ?><option value="<?= e($category ?? '') ?>"><?= e($category ?: 'Uncategorised') ?></option><?php endforeach; ?></select></div>
-        <div class="col-md-3"><span id="orderSaveStatus" role="status" aria-live="polite"><?= $orderHeader['created_at'] ? 'Order created · Draft saved' : 'Draft only · Create initial order when ready' ?></span></div>
+        <div class="col-md-3"><span id="orderSaveStatus" class="text-secondary small" aria-live="polite"><?= $orderHeader['created_at'] ? 'Order created' : 'Draft only · Save as a revision when ready' ?></span></div>
     </div>
     <div class="d-flex flex-wrap gap-2 mt-3 align-items-center">
-        <?php if ($canOrder): ?><button class="btn btn-primary btn-sm" id="orderSnapshot" type="button" <?= $legacyBlock ? 'disabled' : '' ?>><?= $orderHeader['created_at'] ? 'Create revision snapshot' : 'Create initial order' ?></button><?php endif; ?>
-        <span class="text-secondary small">Quantities autosave to the draft.</span>
+        <?php if ($canOrder): ?>
+        <button class="btn btn-sm" id="orderSave" type="button" <?= $legacyBlock ? 'disabled' : '' ?>>Save draft</button>
+        <button class="btn btn-primary btn-sm" id="orderSnapshot" type="button" <?= $legacyBlock ? 'disabled' : '' ?>><?= $orderHeader['created_at'] ? 'Save as new revision' : 'Create initial order (Revision 1)' ?></button>
+        <?php if (!$legacyBlock): ?><a class="btn btn-sm" href="<?= e(url('projects/shows/'.$pid.'/order-import')) ?>">Import from spreadsheet…</a><?php endif; ?>
+        <span class="text-secondary small">Drafts autosave as you type. A revision is a frozen, read-only copy of the draft at that moment.</span>
+        <?php endif; ?>
         <?php if ($canPrice): ?><strong class="ms-auto" id="orderRentalTotal"></strong><?php endif; ?>
     </div>
     <details class="mt-3">
-        <summary>Advanced tools &amp; saved revisions</summary>
+        <summary>Advanced tools</summary>
         <div class="d-flex flex-wrap gap-2 mt-2 align-items-center">
         <label for="orderScope">Show</label><select id="orderScope" class="form-select w-auto"><option value="all">All products</option><option value="order">On this order</option><option value="available">Available stock</option></select>
-        <label for="orderRevision">View saved revision</label>
-        <select id="orderRevision" class="form-select w-auto"><option value="">Current editable draft</option><?php foreach ($revisions as $revision): ?><option value="<?= (int)$revision['id'] ?>">Revision <?= (int)$revision['revision_number'] ?> · <?= e($revision['created_at']) ?></option><?php endforeach; ?></select>
-        <?php if ($canOrder): ?><button class="btn btn-sm" id="orderSave" type="button" <?= $legacyBlock ? 'disabled' : '' ?>>Save draft now</button><?php endif; ?>
         <button class="btn btn-sm" id="orderExport" type="button">Download displayed order JSON</button>
         <a class="btn btn-sm" href="<?= e(url('projects/shows/'.$pid,['tab'=>'order'])) ?>">Reload latest</a>
         <?php if (can('projects.view')): ?><a class="btn btn-sm" href="<?= e(url('projects/shows/'.$pid,['pick_list'=>1])) ?>">Physical allocation pick list</a><?php endif; ?>
@@ -69,6 +78,9 @@ $importShows = $canOrder && can('projects.view') ? DB::all(
     <p class="text-secondary small mb-0 mt-2">Edits autosave only the draft. Explicitly create the initial order before revisions or processing new stock. Version-zero legacy shows may process existing allocations without increasing them. Only the manual revision button captures a new immutable snapshot of the current draft; initial and historical snapshots never change. Availability is advisory until physical preparation. Return releases stock; QC records a post-return check.<?php if ($canPrice): ?> Rental is the unit price for the entire show period.<?php endif; ?> Accessories multiply required/spare quantities; packages add declared contents × count.</p>
     </details>
 </div>
+<style>
+#productOrder .order-category-divider th { position: sticky; top: 0; z-index: 1; background: var(--tblr-bg-surface-secondary, #f6f8fb); text-transform: none; font-size: .875rem; letter-spacing: normal; border-top: 2px solid var(--tblr-border-color, #dce1e7); }
+</style>
 <div class="table-responsive">
     <table class="table table-vcenter" id="productOrder"><thead><tr><th>Include</th><th>Product / description</th><th>Shop total</th><th>Available</th><th>Required</th><th>Spare</th><th>Total</th><?php if ($canPrice): ?><th>Unit rental</th><th>Line rental</th><?php endif; ?><th>Notes</th></tr></thead><tbody></tbody></table>
 </div>
@@ -81,7 +93,27 @@ $importShows = $canOrder && can('projects.view') ? DB::all(
     const endpoint = <?= json_encode(url('projects/shows/'.$pid), JSON_HEX_TAG) ?>, csrf = <?= json_encode(csrf_token()) ?>;
     let displayedProject = initial.project, displayedNumber = null, created = <?= $orderHeader['created_at'] ? 'true' : 'false' ?>, version = <?= (int)$orderHeader['version'] ?>, draft = initial.lines, latest = structuredClone(draft), timer, dirty = false, busy = false, conflict = false, generation = 0, historical = false, revisionLoading = false, revisionRequest = 0, displayedRevision = '';
     const status = document.getElementById('orderSaveStatus'), body = document.querySelector('#productOrder tbody'), revision = document.getElementById('orderRevision');
-    const msg = (text, error = false) => { status.textContent = text; status.className = error ? 'text-danger' : 'text-secondary'; };
+    let latestRevision = <?= json_encode($latestRevision ? ['number'=>(int)$latestRevision['revision_number'],'created_at'=>$latestRevision['created_at']] : null, JSON_HEX_TAG|JSON_HEX_AMP) ?>, saveError = false, savedAt = '';
+    const modeBar = document.getElementById('orderModeBar'), modeText = document.getElementById('orderModeText'), modeBadge = document.getElementById('orderModeBadge'), autosave = document.getElementById('orderAutosave'), backToDraft = document.getElementById('orderBackToDraft');
+    function updateState() {
+        modeBar.className = 'alert d-flex flex-wrap align-items-center gap-2 mb-3 ' + (historical ? 'alert-warning' : 'alert-info');
+        modeBadge.className = 'badge ' + (historical ? 'bg-yellow text-yellow-fg' : 'bg-blue text-blue-fg');
+        modeBadge.textContent = historical ? 'Read-only' : (canEdit ? 'Editing' : 'Viewing');
+        modeText.textContent = historical
+            ? 'Viewing Revision ' + displayedNumber + ' (read-only)' + (canEdit ? ' · switch back to the current draft to edit' : '')
+            : (canEdit ? 'Editing: ' : 'Viewing: ') + 'Current draft' + (latestRevision ? ' (based on Revision ' + latestRevision.number + ', saved ' + latestRevision.created_at + ')' : ' (no revision saved yet)');
+        backToDraft.classList.toggle('d-none', !historical);
+        const [state, label, css] = historical ? ['readonly', 'Read-only', 'bg-secondary-lt']
+            : !canEdit ? ['readonly', 'View only', 'bg-secondary-lt']
+            : saveError || conflict ? ['error', 'Error · not saved', 'bg-red text-red-fg']
+            : busy ? ['saving', 'Saving…', 'bg-blue-lt']
+            : dirty ? ['dirty', 'Unsaved changes', 'bg-yellow text-yellow-fg']
+            : ['saved', savedAt ? 'Saved ' + savedAt : 'Saved', 'bg-green-lt'];
+        autosave.dataset.state = state; autosave.textContent = label; autosave.className = 'badge ' + css;
+        const saveButton = document.getElementById('orderSave');
+        if(saveButton) saveButton.disabled = !canEdit || historical || revisionLoading || conflict || busy || (!dirty && !saveError);
+    }
+    const msg = (text, error = false) => { status.textContent = text; status.className = 'small ' + (error ? 'text-danger' : 'text-secondary'); updateState(); };
     function selectRevision(value) {
         if(revision.tomselect) revision.tomselect.setValue(value,true); else revision.value=value;
     }
@@ -92,12 +124,23 @@ $importShows = $canOrder && can('projects.view') ? DB::all(
     }
     function filter() {
         const q = document.getElementById('orderSearch').value.toLowerCase(), cat = document.getElementById('orderCategory').value, scope = document.getElementById('orderScope').value;
-        body.querySelectorAll('tr').forEach(row => {
+        body.querySelectorAll('tr[data-id]').forEach(row => {
             row.hidden = !row.dataset.search.includes(q) || (cat && row.dataset.category !== cat) || (scope === 'order' && !row.querySelector('[data-field=include]').checked) || (scope === 'available' && row.dataset.untracked !== '1' && Number(row.dataset.available) < 1);
+        });
+        // Category dividers only show when at least one of their products is visible.
+        body.querySelectorAll('tr[data-divider]').forEach(divider => {
+            let shown = 0, onOrder = 0, total = 0;
+            for(let row = divider.nextElementSibling; row && !row.dataset.divider; row = row.nextElementSibling) {
+                total++;
+                if(!row.hidden) shown++;
+                if(row.querySelector('[data-field=include]').checked) onOrder++;
+            }
+            divider.hidden = shown === 0;
+            divider.querySelector('[data-count]').textContent = (shown === total ? total + (total === 1 ? ' product' : ' products') : shown + ' of ' + total + ' products') + ' · ' + onOrder + ' on order';
         });
     }
     function collect() {
-        return [...body.querySelectorAll('tr')].filter(r => r.querySelector('[data-field=include]').checked).map(r => {
+        return [...body.querySelectorAll('tr[data-id]')].filter(r => r.querySelector('[data-field=include]').checked).map(r => {
             const line = {asset_type_id: Number(r.dataset.id)};
             r.querySelectorAll('[data-field]').forEach(el => { if (el.dataset.field !== 'include') line[el.dataset.field] = el.value; });
             return line;
@@ -105,7 +148,7 @@ $importShows = $canOrder && can('projects.view') ? DB::all(
     }
     function totals() {
         let total = 0;
-        body.querySelectorAll('tr').forEach(r => {
+        body.querySelectorAll('tr[data-id]').forEach(r => {
             const qty = Number(r.querySelector('[data-field=required_quantity]').value) + Number(r.querySelector('[data-field=spare_quantity]').value);
             r.querySelector('[data-total]').textContent = String(qty);
             r.querySelector('[data-total]').className = r.dataset.untracked !== '1' && qty > Number(r.dataset.available) ? 'text-warning fw-bold' : '';
@@ -127,12 +170,23 @@ $importShows = $canOrder && can('projects.view') ? DB::all(
             product_code:line.product_code || '',
             components:line.components || [],linked_accessories:line.linked_accessories || []
         })) : catalog;
+        const columns = document.querySelectorAll('#productOrder thead th').length;
+        let lastCategory = null;
         // Sort a display copy: historical snapshot order and export data stay untouched.
         [...products].sort((a, b) =>
             (a.category_name || '').localeCompare(b.category_name || '', undefined, {numeric:true, sensitivity:'base'}) ||
             (selected.get(Number(a.id))?.name || a.name || '').localeCompare(selected.get(Number(b.id))?.name || b.name || '', undefined, {numeric:true, sensitivity:'base'}) ||
             Number(a.id) - Number(b.id)
         ).forEach(product => {
+            const categoryName = product.category_name || '';
+            if(categoryName !== lastCategory || !body.lastElementChild) {
+                lastCategory = categoryName;
+                const divider = document.createElement('tr'), th = document.createElement('th'), count = document.createElement('span');
+                divider.className = 'order-category-divider'; divider.dataset.divider = '1'; divider.dataset.category = categoryName;
+                th.colSpan = columns; th.scope = 'colgroup'; th.textContent = categoryName || 'Uncategorised';
+                count.className = 'ms-2 fw-normal text-secondary small'; count.dataset.count = '';
+                th.append(count); divider.append(th); body.append(divider);
+            }
             const line = selected.get(Number(product.id)), row = document.createElement('tr');
             row.dataset.id = product.id; row.dataset.category = product.category_name || ''; row.dataset.available = product.available;
             row.dataset.untracked = product.tracking_mode === 'untracked' ? '1' : '0';
@@ -171,15 +225,17 @@ $importShows = $canOrder && can('projects.view') ? DB::all(
     }
     async function save(action='order_save') {
         if(!canEdit || historical || revisionLoading || conflict || busy || (!dirty && action==='order_save')) return;
-        if([...body.querySelectorAll('input')].some(el => !el.checkValidity())) { msg(canPrice ? 'Not saved: fix invalid quantities or prices.' : 'Not saved: fix invalid quantities.',true); return; }
+        if([...body.querySelectorAll('input')].some(el => !el.checkValidity())) { saveError = true; msg(canPrice ? 'Not saved: fix invalid quantities or prices.' : 'Not saved: fix invalid quantities.',true); return; }
         busy = true; document.getElementById('orderSnapshot')?.toggleAttribute('disabled',true);
         const captured = generation, saved = collect(); msg('Saving…');
         try {
             const result = await post(action,{lines:JSON.stringify(saved)}); version = result.version; latest = structuredClone(saved);
+            saveError = false; savedAt = new Date().toLocaleTimeString([], {hour:'2-digit', minute:'2-digit'});
+            if(result.revision_id) latestRevision = {number: result.revision_number, created_at: new Date().toLocaleString()};
             if(captured === generation) { dirty = false; msg(result.revision_id ? 'Immutable snapshot '+result.revision_number+' created' : 'Draft saved · No revision created'); } else { msg('Unsaved changes…'); }
-            if(result.revision_id) { addRevision(result); created=true; document.getElementById('orderSnapshot').textContent='Create revision snapshot'; }
-        } catch(error) { conflict = error.status === 409; msg(error.message + (conflict ? ' Download your edits before reloading.' : ' Click Save draft now to retry.'),true); }
-        finally { busy = false; document.getElementById('orderSnapshot')?.toggleAttribute('disabled',!canEdit || historical || revisionLoading || conflict); if(dirty && captured !== generation && !conflict) timer = setTimeout(()=>save(),800); }
+            if(result.revision_id) { addRevision(result); created=true; document.getElementById('orderSnapshot').textContent='Save as new revision'; }
+        } catch(error) { conflict = error.status === 409; saveError = true; msg(error.message + (conflict ? ' Download your edits before reloading.' : ' Click Save draft to retry.'),true); }
+        finally { busy = false; updateState(); document.getElementById('orderSnapshot')?.toggleAttribute('disabled',!canEdit || historical || revisionLoading || conflict); if(dirty && captured !== generation && !conflict) timer = setTimeout(()=>save(),800); }
     }
     body.addEventListener('input', event => {
         if(!canEdit || historical || revisionLoading) return;
@@ -245,7 +301,7 @@ $importShows = $canOrder && can('projects.view') ? DB::all(
             msg('Copied into draft · Saving; no revision created');
         } catch(error) { msg(error.message,true); }
         finally {
-            busy = false; revisionLoading = false;
+            busy = false; revisionLoading = false; updateState();
             body.querySelectorAll('input').forEach(el=>el.disabled=!canEdit || historical);
             document.getElementById('orderSnapshot')?.toggleAttribute('disabled',!canEdit || historical || conflict);
             if(dirty && !conflict) timer = setTimeout(()=>save(),800);
@@ -272,8 +328,8 @@ $importShows = $canOrder && can('projects.view') ? DB::all(
         busy=true; dirty=true; generation++; clearTimeout(timer); body.querySelectorAll('input').forEach(el=>el.disabled=true); msg('Including accessories and saving…');
         try {
             const result=await post('order_save',{lines:JSON.stringify(collect()),include_components:'1'}); version=result.version; draft=result.snapshot.lines; latest=structuredClone(draft); dirty=false; render(draft);
-            msg('Accessories included · Draft saved; no revision created');
-        } catch(error) { conflict=error.status===409; msg(error.message,true); body.querySelectorAll('input').forEach(el=>el.disabled=false); } finally { busy=false; }
+            saveError=false; savedAt=new Date().toLocaleTimeString([], {hour:'2-digit', minute:'2-digit'}); msg('Accessories included · Draft saved; no revision created');
+        } catch(error) { conflict=error.status===409; saveError=true; msg(error.message,true); body.querySelectorAll('input').forEach(el=>el.disabled=false); } finally { busy=false; updateState(); }
     });
     revision.addEventListener('change',async () => {
         if(dirty || busy) { selectRevision(displayedRevision); msg('Save or download/reload your edits before selecting a revision.',true); return; }
@@ -292,8 +348,9 @@ $importShows = $canOrder && can('projects.view') ? DB::all(
         } catch(error) {
             if(request !== revisionRequest) return;
             selectRevision(displayedRevision); render(draft); document.getElementById('orderSnapshot')?.toggleAttribute('disabled',!canEdit || historical || conflict); msg(error.message,true);
-        } finally { if(request === revisionRequest) revisionLoading=false; }
+        } finally { if(request === revisionRequest) { revisionLoading=false; updateState(); } }
     });
+    backToDraft.addEventListener('click', () => { selectRevision(''); revision.dispatchEvent(new Event('change')); });
     document.getElementById('orderExport').addEventListener('click',() => {
         const blob = new Blob([JSON.stringify({project:displayedProject,draft_version:historical ? null : version,revision_id:displayedRevision || null,revision_number:displayedNumber,lines:historical ? draft : collect()},null,2)],{type:'application/json'}), a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = 'show-order-<?= $pid ?>.json'; a.click(); URL.revokeObjectURL(a.href);
     });
@@ -308,7 +365,7 @@ $importShows = $canOrder && can('projects.view') ? DB::all(
             const remote = await response.json();
             if(busy || historical || revisionLoading) return;
             if(remote.version !== version) {
-                conflict = true; clearTimeout(timer);
+                conflict = true; clearTimeout(timer); updateState();
                 msg('Another editor changed the draft. '+(dirty ? 'Your local edits are retained; download them before reloading.' : 'Reload latest to see the new draft.'),true);
             }
         } catch(error) { /* Saving still performs the authoritative concurrency check. */ }
@@ -316,7 +373,7 @@ $importShows = $canOrder && can('projects.view') ? DB::all(
     }
     setInterval(checkRemoteVersion,5000);
     document.addEventListener('visibilitychange',()=>{ if(!document.hidden) checkRemoteVersion(); });
-    render(draft);
+    render(draft); updateState();
 })();
 </script>
 <?php require __DIR__ . '/_legacy_allocations.php'; ?>

@@ -323,6 +323,105 @@ function projects_order_record_revision(array $project, array $header, bool $ini
     return ['version'=>(int)$header['version'],'revision_id'=>$id,'revision_number'=>$revisionNumber,'created'=>true];
 }
 
+/**
+ * Validate and replace the current draft order lines (never a revision snapshot unless
+ * $action is order_create/order_revision). Shared by the order editor and order import.
+ */
+function projects_order_save_lines(int $pid, string $action, mixed $version, mixed $raw, bool $includeComponents = false): array
+{
+    if (!in_array($action, ['order_save','order_create','order_revision'], true)) {
+        throw new InvalidArgumentException('Unknown order action.');
+    }
+    return projects_order_transaction(function () use ($pid, $action, $version, $raw, $includeComponents) {
+        DB::one('SELECT id FROM projects WHERE id=? FOR UPDATE',[$pid]);
+        $project = projects_load($pid);
+        if (!$project) {
+            throw new InvalidArgumentException('This show was deleted. Reload before continuing.');
+        }
+        if (!$project['uses_assets']) {
+            throw new InvalidArgumentException('This project no longer uses assets.');
+        }
+        $header = DB::one('SELECT * FROM project_orders WHERE project_id=? FOR UPDATE', [$pid]);
+        $version = projects_order_quantity($version);
+        if ((int)$header['version'] !== $version) {
+            throw new RuntimeException('Another editor changed this order. Your edits are retained locally; reload latest before continuing.', 409);
+        }
+        if ($version === 0 && DB::value('SELECT 1 FROM project_assets WHERE project_id=? LIMIT 1', [$pid])) {
+            throw new InvalidArgumentException(values_enabled()
+                ? 'Saving an order would replace legacy allocation hire charges. Retain this show for finance and receipts and duplicate it to create a new product order. Legacy prices and receipts are not converted.'
+                : 'Saving an order would replace legacy allocations. Retain this show for historical receipts and duplicate it to create a new product order.');
+        }
+        if (!is_string($raw) || strlen($raw) > 1000000) {
+            throw new InvalidArgumentException('Order is too large.');
+        }
+        $lines = json_decode($raw, true, 32, JSON_THROW_ON_ERROR);
+        if ($action === 'order_create' && !empty($header['created_at'])) {
+            throw new InvalidArgumentException('The initial order already exists.');
+        }
+        if ($action === 'order_revision' && empty($header['created_at'])) {
+            throw new InvalidArgumentException('Create the initial order before creating a revision.');
+        }
+        if (!is_array($lines) || count($lines) > 1000) {
+            throw new InvalidArgumentException('Order must contain at most 1000 products.');
+        }
+        if ($includeComponents) {
+            $lines = projects_order_expand_lines($lines,projects_order_components());
+            if (count($lines)>1000) {
+                throw new InvalidArgumentException('Expanded order must contain at most 1000 products.');
+            }
+        }
+        $seen = [];
+        $existing = array_column(DB::all('SELECT * FROM project_order_lines WHERE project_id=?', [$pid]), null, 'asset_type_id');
+        $validated = [];
+        foreach ($lines as $line) {
+            if (!is_array($line)) {
+                throw new InvalidArgumentException('Invalid order line.');
+            }
+            $typeId = projects_order_quantity($line['asset_type_id'] ?? '');
+            $type = DB::one('SELECT id,day_rate,week_rate FROM asset_types WHERE id=?', [$typeId]);
+            if (!$type || isset($seen[$typeId])) {
+                throw new InvalidArgumentException($action === 'order_revision' && !$type
+                    ? 'This snapshot contains a product that no longer exists. Its history is preserved, but it cannot be restored; track latest and add a replacement.'
+                    : 'Product missing or repeated.');
+            }
+            $seen[$typeId] = true;
+            $required = projects_order_quantity($line['required_quantity'] ?? '0');
+            $spare = projects_order_quantity($line['spare_quantity'] ?? '0');
+            $prepared = (int) DB::value('SELECT COALESCE(SUM(pa.prepared_quantity),0) FROM project_assets pa JOIN assets a ON a.id=pa.asset_id WHERE pa.project_id=? AND a.asset_type_id=?', [$pid,$typeId]);
+            if ($required + $spare < $prepared) {
+                throw new InvalidArgumentException('Order total cannot be reduced below the quantity already prepared.');
+            }
+            $price = $existing[$typeId]['rental_price'] ?? hire_price((float)$type['day_rate'], (float)$type['week_rate'], hire_days($project['start_at'],$project['end_at']));
+            if (can('projects.finance') && isset($line['rental_price'])) {
+                if (!is_scalar($line['rental_price']) || !is_numeric($line['rental_price']) || (float)$line['rental_price'] < 0 || (float)$line['rental_price'] > 9999999999.99) {
+                    throw new InvalidArgumentException('Rental price must be a nonnegative amount.');
+                }
+                $price = round((float)$line['rental_price'],2);
+            }
+            $notes = $line['notes'] ?? '';
+            if (!is_string($notes) || mb_strlen($notes) > 5000) {
+                throw new InvalidArgumentException('Notes must be at most 5000 characters.');
+            }
+            $validated[] = ['project_id'=>$pid,'asset_type_id'=>$typeId,'required_quantity'=>$required,'spare_quantity'=>$spare,'rental_price'=>$price,'notes'=>$notes];
+        }
+        foreach ($existing as $typeId => $old) {
+            if (!isset($seen[$typeId]) && DB::value('SELECT 1 FROM project_assets pa JOIN assets a ON a.id=pa.asset_id WHERE pa.project_id=? AND a.asset_type_id=? AND pa.prepared_quantity>0 LIMIT 1', [$pid,$typeId])) {
+                throw new InvalidArgumentException('A prepared product cannot be removed from the order.');
+            }
+        }
+        DB::delete('project_order_lines', ['project_id'=>$pid]);
+        foreach ($validated as $line) {
+            DB::insert('project_order_lines', $line);
+        }
+        $header['version'] = $version + 1;
+        DB::update('project_orders',['version'=>$header['version']],['project_id'=>$pid]);
+        if (in_array($action,['order_create','order_revision'],true)) {
+            return projects_order_record_revision($project,$header,$action === 'order_create');
+        }
+        return ['version'=>$header['version'],'created'=>!empty($header['created_at'])];
+    });
+}
+
 /** A one-way lifecycle; counters never reset, including after a return. */
 function projects_order_transition(array $line, string $operation, int $quantity, ?array $steps = null): array
 {
@@ -548,6 +647,7 @@ function projects_order_scan(array $project): array
         $receipt['linked_accessories'] = array_values(array_filter(projects_order_linked_accessories()[$first['asset_type_id']] ?? [],fn($link)=>in_array((int)$link['source_asset_id'],array_column($allocations,'asset_id'),true)));
         $id = DB::insert('project_asset_operations', ['project_id'=>$pid,'asset_id'=>$allocation['asset_id'],'operation'=>$operation,'quantity'=>$quantity,'request_key'=>$key,'receipt_json'=>json_encode($receipt, JSON_THROW_ON_ERROR),'created_by'=>auth_id()]);
         audit('project.order_' . $operation, 'project', $pid, ['operation_id'=>$id,'tag'=>$barcode,'quantity'=>$quantity]);
-        return ['level'=>'success','message'=>ucfirst($operation) . ': ' . $barcode . ' × ' . $quantity, 'receipt'=>projects_order_public_receipt($receipt),'operation_id'=>$id];
+        $statusChange = projects_operation_scan_status($pid,$operation);
+        return ['level'=>'success','message'=>ucfirst($operation) . ': ' . $barcode . ' × ' . $quantity . ($statusChange ? ' · Show status changed to ' . $statusChange['to'] : ''), 'receipt'=>projects_order_public_receipt($receipt),'operation_id'=>$id,'status_change'=>$statusChange];
     });
 }

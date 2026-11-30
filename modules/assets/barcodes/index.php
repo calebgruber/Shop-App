@@ -85,6 +85,22 @@ if (is_post()) {
             if (!$bid) { fail_back(['value' => 'This barcode conflicts with another identifier or is already registered for this format.'], 'assets/barcodes'); }
             flash('success', 'Barcode ' . $data['value'] . ' added.');
             redirect('assets/barcodes');
+        case 'product_type':
+            $productId = id_in('asset_type_id');
+            $posted = input('product_barcode_type', '');
+            if (!$productId || !DB::value('SELECT 1 FROM asset_types WHERE id = ?', [$productId])) {
+                fail_back(['asset_type_id' => 'Choose a valid product.'], 'assets/barcodes');
+            }
+            if (!is_string($posted) || ($posted !== '' && !isset($types[$posted]))) {
+                fail_back(['product_barcode_type' => 'Choose a valid barcode type.'], 'assets/barcodes');
+            }
+            try {
+                $result = assets_change_product_barcode_type($productId, $posted === '' ? null : $posted);
+            } catch (DomainException $ex) {
+                fail_back(['product_barcode_type' => $ex->getMessage()], 'assets/barcodes');
+            }
+            flash('success', 'Product barcode type set to ' . $types[$result['to']] . '; ' . $result['barcodes'] . ' stock barcode' . ($result['barcodes'] === 1 ? '' : 's') . ' updated.');
+            redirect('assets/barcodes');
         case 'delete':
             $removed = DB::transaction(function () {
                 assets_lock_identifiers();
@@ -133,7 +149,7 @@ $from = 'FROM asset_barcodes b LEFT JOIN assets a ON a.id = b.asset_id LEFT JOIN
 $sort = sort_sql(['value' => 'b.value', 'type' => 'b.type', 'asset' => 'a.tag', 'created' => 'b.created_at'], 'created', 'desc');
 $p = paginate(
     "SELECT COUNT(*) $from $w",
-    "SELECT b.*, a.tag, a.deleted_at AS asset_deleted, t.name AS type_name, c.color, c.icon, l.name AS location $from $w {$sort[0]}, b.id DESC",
+    "SELECT b.*, a.tag, a.deleted_at AS asset_deleted, t.name AS type_name, t.barcode_type AS product_barcode_type, c.color, c.icon, l.name AS location $from $w {$sort[0]}, b.id DESC",
     $params
 );
 $counts = DB::one('SELECT COUNT(*) AS total, SUM(asset_id IS NOT NULL) AS assets, SUM(location_id IS NOT NULL) AS locations, SUM(asset_id IS NULL AND location_id IS NULL) AS unassigned FROM asset_barcodes');
@@ -180,6 +196,21 @@ $filterLink = fn (string $key, string $label, int $n) => '<a href="' . e(url_wit
         </div>
     <?php endif; ?>
 </div>
+<?php if ($canEdit): ?>
+<form method="post" class="card mb-3">
+    <?= csrf_field() ?>
+    <input type="hidden" name="action" value="product_type">
+    <div class="card-header"><h3 class="card-title"><?= icon('barcode', 'me-2') ?>Product barcode type</h3></div>
+    <div class="card-body">
+        <p class="text-secondary">Choose the symbology for one product's generated stock barcodes. Existing generated barcodes are retyped only when every value can be encoded; SKU aliases keep their type.</p>
+        <div class="row">
+            <div class="col-md-7"><?= form_select('asset_type_id', 'Product', assets_type_options(), old('asset_type_id'), ['empty' => '— Choose product —', 'required' => true]) ?></div>
+            <div class="col-md-5"><?= form_select('product_barcode_type', 'Barcode type', $types, old('product_barcode_type'), ['empty' => 'Organisation default (' . $types[assets_barcode_format()] . ')']) ?></div>
+        </div>
+    </div>
+    <div class="card-footer text-end"><button type="submit" class="btn btn-primary"><?= icon('device-floppy') ?> Change product barcode type</button></div>
+</form>
+<?php endif; ?>
 
 <div class="card">
     <div class="card-header flex-wrap gap-2">
@@ -220,7 +251,7 @@ $filterLink = fn (string $key, string $label, int $n) => '<a href="' . e(url_wit
                             <?php if ($b['asset_id']): ?>
                                 <a href="<?= e(url('assets/items/' . (int) $b['asset_id'])) ?>" class="d-flex align-items-center text-reset">
                                     <span class="me-2"><?= assets_cat_avatar($b['icon'], $b['color']) ?></span>
-                                    <span><span class="fw-bold"><?= e($b['tag']) ?></span><span class="d-block small text-secondary"><?= e($b['type_name']) ?></span></span></a>
+                                    <span><span class="fw-bold"><?= e($b['tag']) ?></span><span class="d-block small text-secondary"><?= e($b['type_name']) ?><?= $b['product_barcode_type'] !== null && isset($types[$b['product_barcode_type']]) ? ' · ' . e($types[$b['product_barcode_type']]) : '' ?></span></span></a>
                                 <?= $b['asset_deleted'] ? badge('Deleted asset', '#d63939') : '' ?>
                             <?php elseif ($b['location_id']): ?>
                                 <a href="<?= e(url('projects/locations/' . (int) $b['location_id'])) ?>" class="text-reset"><?= icon('map-pin', 'me-1') ?><?= e($b['location']) ?></a>

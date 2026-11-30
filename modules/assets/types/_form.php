@@ -14,7 +14,8 @@ $manOptions = assets_manufacturer_options();
             <div class="col-md-3"><?= form_select('manufacturer_id', 'Manufacturer', $manOptions, $type['manufacturer_id'] ?? null, ['empty' => '— None —', 'create' => true, 'placeholder' => 'Pick or type a new name', 'hint' => 'Type a new name to add a manufacturer.']) ?></div>
             <div class="col-md-8"><?= form_textarea('description', 'Description', $type['description'] ?? '', ['rows' => 4]) ?></div>
             <div class="col-md-4"><?= form_input('product_link', 'Product link', $type['product_link'] ?? '', ['type' => 'url', 'icon' => 'link', 'placeholder' => 'https://']) ?></div>
-            <div class="col-md-12"><?= form_select('tracking_mode', 'Stock tracking', assets_tracking_modes(), $type['tracking_mode'] ?? 'serial', ['hint' => 'Serial creates individual units; bulk creates a quantity-bearing stock row; untracked products have no availability limit. Tracking is fixed once stock exists.']) ?></div>
+            <div class="col-md-6"><?= form_select('barcode_type', 'Barcode type', assets_barcode_types(), $type['barcode_type'] ?? null, ['empty' => 'Organisation default (' . assets_barcode_types()[assets_barcode_format()] . ')', 'hint' => 'Symbology for this product\'s generated stock barcodes. Changing it retypes existing generated barcodes after checking every value can be encoded; SKU aliases are unchanged.']) ?></div>
+            <div class="col-md-6"><?= form_select('tracking_mode', 'Stock tracking', assets_tracking_modes(), $type['tracking_mode'] ?? 'serial', ['hint' => 'Serial creates individual units; bulk creates a quantity-bearing stock row; untracked products have no availability limit. Tracking is fixed once stock exists.']) ?></div>
         </div>
         <?php if (values_enabled()): ?><h4 class="mt-2"><?= icon('cash', 'me-1') ?>Default rates &amp; value</h4><?php endif; ?>
         <div class="row">

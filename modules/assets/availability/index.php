@@ -33,9 +33,13 @@ if ($show) {
     $params += ['show1' => $show, 'show2' => $show];
 }
 $w = 'WHERE ' . implode(' AND ', $where);
+// Hierarchy order (parents before children, siblings by sort order) so category groups never split oddly.
+$categoryPaths = assets_category_path_map();
+$categoryOrder = array_map('intval', array_column(assets_category_rows(), 'id'));
+$orderSql = $categoryOrder ? 't.category_id IS NULL, FIELD(t.category_id, ' . implode(',', $categoryOrder) . '), ' : 't.category_id IS NULL, ';
 $p = paginate("SELECT COUNT(*) FROM asset_types t $w",
-    "SELECT t.id, t.name, t.tracking_mode, c.name AS category
-       FROM asset_types t LEFT JOIN asset_categories c ON c.id = t.category_id $w ORDER BY c.sort_order, t.name, t.id", $params, 20);
+    "SELECT t.id, t.name, t.tracking_mode, t.category_id, c.name AS category
+       FROM asset_types t LEFT JOIN asset_categories c ON c.id = t.category_id $w ORDER BY {$orderSql}t.name, t.id", $params, 20);
 $ids = array_map('intval', array_column($p['rows'], 'id'));
 $stock = [];
 $allocations = [];
@@ -75,6 +79,21 @@ if ($ids) {
 }
 $days = [];
 for ($i = 0; $i < 30; $i++) { $days[] = date('Y-m-d', strtotime($start . ' +' . $i . ' days')); }
+$today = date('Y-m-d');
+$columns = count($days) + 1;
+/** Cell state: unlimited, ok, low (≤ 25% of usable stock left), zero or short. */
+$cellState = function (bool $untracked, int $usable, int $available): string {
+    if ($untracked) {
+        return 'unlimited';
+    }
+    if ($available < 0) {
+        return 'short';
+    }
+    if ($available === 0) {
+        return 'zero';
+    }
+    return $available <= max(1, (int) ceil($usable * 0.25)) ? 'low' : 'ok';
+};
 page(['title' => '30-day availability', 'menu' => 'availability', 'actions' => btn('Products / models', url('assets/types'), 'category', 'btn-outline-primary')]);
 ?>
 <div id="availability-panel">
@@ -94,17 +113,87 @@ page(['title' => '30-day availability', 'menu' => 'availability', 'actions' => b
         <div class="col-md-4"><?= form_select('show', 'Products used on show', array_column($shows, 'name', 'id'), $show, ['empty' => 'All shows']) ?></div>
         <div class="col-md-4 mb-3"><button class="btn btn-primary" type="submit">Filter</button> <a class="btn btn-link" href="<?= e(url('assets/availability')) ?>">Reset</a></div>
     </form>
-    <p class="text-secondary mb-0 availability-explainer">Daily forecast from <?= e($start) ?> to <?= e($end) ?>. Each cell shows available quantity and show allocations. Maintenance-blocked stock is excluded. During show dates, demand is the greater of planned (required + spare) and outstanding allocations, never both added together. Prepared / picked stock remains occupied on all days until actually returned, even outside show dates. All shows contribute even when filtering. Untracked products are unlimited. Dates are inclusive; this is a conservative day-level forecast, not hourly scheduling.</p>
+    <p class="text-secondary mb-0 availability-explainer">Daily forecast from <?= e($start) ?> to <?= e($end) ?>. Products are grouped by category. Each cell shows the quantity available that day (large number) and the shows using stock. Maintenance-blocked stock is excluded. During show dates, demand is the greater of planned (required + spare) and outstanding allocations, never both added together. Prepared / picked stock remains occupied on all days until actually returned, even outside show dates. All shows contribute even when filtering. Untracked products are unlimited. Dates are inclusive; this is a conservative day-level forecast, not hourly scheduling.</p>
 </div></div>
+<style>
+#availability-panel .availability-legend { display: flex; flex-wrap: wrap; gap: .35rem 1rem; align-items: center; font-size: .8125rem; }
+#availability-panel .availability-legend .availability-swatch { display: inline-block; width: 1.1rem; height: 1.1rem; border-radius: 4px; vertical-align: -.2rem; margin-right: .35rem; border: 1px solid var(--tblr-border-color); }
+#availability-panel .availability-grid > .table-responsive { max-height: 75vh; overflow: auto; }
+#availability-panel.availability-expanded .availability-grid > .table-responsive { max-height: none; }
+#availability-panel .availability-swatch.availability-weekend { background: rgba(120, 130, 150, .16); }
+#availability-panel .availability-table { border-collapse: separate; border-spacing: 0; margin: 0; font-size: .8125rem; }
+#availability-panel .availability-table th, #availability-panel .availability-table td { border-bottom: 1px solid var(--tblr-border-color); border-right: 1px solid var(--tblr-border-color-translucent, rgba(0,0,0,.06)); padding: .35rem .4rem; }
+#availability-panel .availability-table thead th { position: sticky; top: 0; z-index: 3; background: var(--tblr-bg-surface, #fff); text-align: center; white-space: nowrap; font-weight: 600; text-transform: none; letter-spacing: 0; line-height: 1.15; min-width: 4.25rem; box-shadow: inset 0 -2px 0 var(--tblr-border-color); }
+#availability-panel .availability-table thead th .availability-dow { display: block; font-size: .6875rem; color: var(--tblr-secondary); text-transform: uppercase; }
+#availability-panel .availability-table thead th .availability-dom { display: block; font-size: 1rem; }
+#availability-panel .availability-table thead th .availability-mon { display: block; font-size: .6875rem; color: var(--tblr-secondary); }
+#availability-panel .availability-table .availability-product { position: sticky; left: 0; z-index: 2; background: var(--tblr-bg-surface, #fff); min-width: 15rem; max-width: 18rem; overflow-wrap: anywhere; box-shadow: inset -2px 0 0 var(--tblr-border-color); text-align: left; }
+#availability-panel .availability-table thead th.availability-product { z-index: 4; vertical-align: bottom; }
+#availability-panel .availability-table .availability-weekend { background-color: rgba(120, 130, 150, .08); }
+#availability-panel .availability-table thead th.availability-weekend { background: var(--tblr-bg-surface-secondary, #f6f8fb); }
+#availability-panel .availability-table .availability-week-start { border-left: 2px solid var(--tblr-border-color); }
+#availability-panel .availability-table thead th.availability-today { background: var(--tblr-primary); color: #fff; }
+#availability-panel .availability-table thead th.availability-today span { color: #fff; }
+#availability-panel .availability-table td.availability-today { box-shadow: inset 2px 0 0 var(--tblr-primary), inset -2px 0 0 var(--tblr-primary); }
+#availability-panel .availability-category th { background: var(--tblr-bg-surface-tertiary, #eef2f7); padding: .45rem .5rem; font-weight: 700; font-size: .8125rem; border-top: 2px solid var(--tblr-border-color); }
+#availability-panel .availability-category .availability-category-label { position: sticky; left: .5rem; display: inline-flex; align-items: center; gap: .4rem; }
+#availability-panel .availability-cell { text-align: center; vertical-align: top; min-width: 4.25rem; }
+#availability-panel .availability-num { display: block; font-size: 1.05rem; font-weight: 700; line-height: 1.2; border-radius: 4px; padding: .15rem .25rem; font-variant-numeric: tabular-nums; }
+#availability-panel .state-ok .availability-num, #availability-panel .availability-swatch.state-ok { background: rgba(47, 179, 68, .16); color: #1b7a2c; }
+#availability-panel .state-low .availability-num, #availability-panel .availability-swatch.state-low { background: rgba(245, 159, 0, .22); color: #8a5a00; }
+#availability-panel .state-zero .availability-num, #availability-panel .availability-swatch.state-zero { background: rgba(214, 57, 57, .14); color: #b02a2a; }
+#availability-panel .state-short .availability-num, #availability-panel .availability-swatch.state-short { background: #d63939; color: #fff; }
+#availability-panel .state-unlimited .availability-num, #availability-panel .availability-swatch.state-unlimited { background: rgba(120, 130, 150, .12); color: var(--tblr-secondary); }
+[data-bs-theme="dark"] #availability-panel .state-ok .availability-num { color: #7ee08f; }
+[data-bs-theme="dark"] #availability-panel .state-low .availability-num { color: #ffd166; }
+[data-bs-theme="dark"] #availability-panel .state-zero .availability-num { color: #ff8a8a; }
+#availability-panel .availability-use { display: block; font-size: .6875rem; color: var(--tblr-secondary); white-space: nowrap; margin-top: .15rem; }
+#availability-panel .availability-shows { display: block; font-size: .6875rem; line-height: 1.25; margin-top: .15rem; text-align: left; max-width: 8rem; }
+#availability-panel .availability-shows a { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+@media print {
+    #availability-panel .availability-grid > .table-responsive { max-height: none; overflow: visible; }
+    #availability-panel .availability-table thead th, #availability-panel .availability-table .availability-product { position: static; }
+}
+</style>
 <div class="card availability-grid">
 <?php if (!$p['rows']): ?>
     <div class="card-body"><?= empty_state('No products found', 'Try a different search or filter.', 'calendar') ?></div>
 <?php else: ?>
+    <div class="card-body py-2 border-bottom availability-legend" aria-label="Legend">
+        <strong>Legend:</strong>
+        <span><span class="availability-swatch state-ok"></span>Available</span>
+        <span><span class="availability-swatch state-low"></span>Low (≤ 25% of usable stock left)</span>
+        <span><span class="availability-swatch state-zero"></span>None left</span>
+        <span><span class="availability-swatch state-short"></span>Short (over-booked)</span>
+        <span><span class="availability-swatch state-unlimited"></span>Untracked / unlimited</span>
+        <span><span class="availability-swatch availability-weekend"></span>Weekend</span>
+        <span class="text-secondary">Big number = available that day; “used” = allocated / planned.</span>
+    </div>
     <div class="table-responsive">
-        <table class="table table-vcenter card-table table-bordered">
-            <thead><tr><th>Product / model</th><th>Usable stock</th><?php foreach ($days as $day): ?><th style="min-width:140px"><?= e(date('D j M', strtotime($day))) ?></th><?php endforeach; ?></tr></thead>
+        <table class="table table-vcenter card-table availability-table">
+            <thead><tr>
+                <th class="availability-product" scope="col">Product / model<div class="small text-secondary fw-normal">Usable stock</div></th>
+                <?php foreach ($days as $day):
+                    $weekend = (int) date('N', strtotime($day)) >= 6;
+                    $classes = trim(($weekend ? 'availability-weekend ' : '') . ($day === $today ? 'availability-today ' : '') . (date('N', strtotime($day)) === '1' ? 'availability-week-start' : ''));
+                    ?>
+                    <th scope="col" class="<?= e($classes) ?>" title="<?= e(date('l j F Y', strtotime($day))) ?>">
+                        <span class="availability-dow"><?= e($day === $today ? 'Today' : date('D', strtotime($day))) ?></span>
+                        <span class="availability-dom"><?= e(date('j', strtotime($day))) ?></span>
+                        <span class="availability-mon"><?= e(date('M', strtotime($day))) ?></span>
+                    </th>
+                <?php endforeach; ?>
+            </tr></thead>
             <tbody>
-            <?php foreach ($p['rows'] as $type):
+            <?php $currentCategory = false;
+            foreach ($p['rows'] as $type):
+                $categoryId = $type['category_id'] === null ? null : (int) $type['category_id'];
+                if ($categoryId !== $currentCategory):
+                    $currentCategory = $categoryId;
+                    $categoryLabel = $categoryId !== null ? ($categoryPaths[$categoryId]['path'] ?? ($type['category'] ?: 'Uncategorised')) : 'Uncategorised';
+                    ?>
+                    <tr class="availability-category"><th colspan="<?= $columns ?>" scope="colgroup"><span class="availability-category-label"><?= icon('folder') ?><?= e($categoryLabel) ?></span></th></tr>
+                <?php endif;
                 $total = (int) ($stock[$type['id']]['total'] ?? 0);
                 $blocked = (int) ($stock[$type['id']]['blocked'] ?? 0);
                 $usable = $total - $blocked;
@@ -112,19 +201,32 @@ page(['title' => '30-day availability', 'menu' => 'availability', 'actions' => b
                 $rows = array_filter($allocations, fn ($r) => (int) $r['asset_type_id'] === (int) $type['id']);
                 ?>
                 <tr>
-                    <td><div class="small font-monospace text-break"><?= e($productCodes[(int) $type['id']] ?? '') ?></div><a href="<?= e(url('assets/types/' . $type['id'])) ?>"><?= e($type['name']) ?></a><div class="small text-secondary"><?= e($type['category'] ?: 'Uncategorised') ?> · <?= e($type['tracking_mode']) ?></div></td>
-                    <td><?= $untracked ? 'Unlimited' : $usable ?><div class="small text-secondary"><?= $total ?> owned · <?= $blocked ?> blocked</div></td>
+                    <th scope="row" class="availability-product fw-normal">
+                        <a class="fw-bold" href="<?= e(url('assets/types/' . $type['id'])) ?>"><?= e($type['name']) ?></a>
+                        <div class="small font-monospace text-secondary text-break"><?= e($productCodes[(int) $type['id']] ?? '') ?></div>
+                        <div class="small"><?php if ($untracked): ?><span class="badge bg-secondary-lt">Unlimited</span><?php else: ?><strong><?= $usable ?></strong> usable <span class="text-secondary">· <?= $total ?> owned · <?= $blocked ?> blocked</span><?php endif; ?> <span class="text-secondary">· <?= e($type['tracking_mode']) ?></span></div>
+                    </th>
                     <?php foreach ($days as $day):
                         $demand = assets_day_allocations($rows, $day);
                         $occupied = array_sum(array_column($demand, 'occupied'));
                         $available = $usable - $occupied;
+                        $state = $cellState($untracked, $usable, $available);
+                        $weekend = (int) date('N', strtotime($day)) >= 6;
+                        $classes = 'availability-cell state-' . $state . ($weekend ? ' availability-weekend' : '') . ($day === $today ? ' availability-today' : '') . (date('N', strtotime($day)) === '1' ? ' availability-week-start' : '');
+                        $tip = date('D j M', strtotime($day)) . ': ' . ($untracked ? 'unlimited' : $available . ' available of ' . $usable) . ', ' . $occupied . ' allocated / planned';
+                        foreach ($demand as $allocation) { $tip .= "\n" . $allocation['show_name'] . ' × ' . (int) $allocation['occupied']; }
                         ?>
-                        <td class="align-top">
-                            <strong class="<?= !$untracked && $available < 0 ? 'text-danger' : 'text-success' ?>"><?= $untracked ? 'Unlimited' : $available ?> available</strong>
-                            <div class="small text-secondary"><?= $occupied ?> allocated / planned</div>
-                            <?php foreach ($demand as $allocation): ?>
-                                <div class="small"><a href="<?= e(url('projects/shows/' . (int) $allocation['project_id'], ['tab' => 'order'])) ?>"><?= e($allocation['show_name']) ?></a> × <?= (int) $allocation['occupied'] ?></div>
-                            <?php endforeach; ?>
+                        <td class="<?= e($classes) ?>" title="<?= e($tip) ?>">
+                            <span class="availability-num"><?= $untracked ? '∞' : $available ?><span class="visually-hidden"> available</span></span>
+                            <?php if ($occupied > 0): ?><span class="availability-use"><?= $occupied ?> used</span><?php endif; ?>
+                            <?php if ($demand): ?>
+                                <span class="availability-shows">
+                                    <?php foreach (array_slice($demand, 0, 2) as $allocation): ?>
+                                        <a href="<?= e(url('projects/shows/' . (int) $allocation['project_id'], ['tab' => 'order'])) ?>"><?= e($allocation['show_name']) ?> ×<?= (int) $allocation['occupied'] ?></a>
+                                    <?php endforeach; ?>
+                                    <?php if (count($demand) > 2): ?><span class="text-secondary">+<?= count($demand) - 2 ?> more</span><?php endif; ?>
+                                </span>
+                            <?php endif; ?>
                         </td>
                     <?php endforeach; ?>
                 </tr>
@@ -132,7 +234,7 @@ page(['title' => '30-day availability', 'menu' => 'availability', 'actions' => b
             </tbody>
         </table>
     </div>
-    <div class="card-footer"><?= pagination($p) ?></div>
+    <?= pagination($p) ?>
 <?php endif; ?>
 </div>
 </div>

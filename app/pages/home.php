@@ -1,10 +1,21 @@
 <?php
 defined('APP_ROOT') || exit;
 
+require_once APP_ROOT . '/app/lib/ProductionCalendar.php';
+
+if (query('production_calendar') === '1') {
+    ProductionCalendar::serve();
+}
+
 $user = auth_user();
 $hour = (int) date('G');
 $greeting = $hour < 12 ? 'Good morning' : ($hour < 18 ? 'Good afternoon' : 'Good evening');
-page(['title' => $greeting . ', ' . $user['first_name'], 'pretitle' => date('l j F Y')]);
+page([
+    'title'      => $greeting . ', ' . $user['first_name'],
+    'title_html' => '<span class="display-6 fw-bold">' . e($greeting . ', ' . $user['first_name']) . '</span>',
+    'pretitle'   => date('l j F Y'),
+]);
+$productionCalendar = ProductionCalendar::path();
 
 $mods = visible_modules();
 $now = date('Y-m-d H:i:s');
@@ -94,6 +105,27 @@ $wiki = can('cms.view') ? DB::all('SELECT id, title, icon, body FROM cms_pages W
                         <?php endforeach; ?>
                     </div>
                 <?php endif; ?>
+            </div>
+        </div>
+    <?php endif; ?>
+
+    <?php if ($productionCalendar):
+        $calendarUrl = url('', ['production_calendar' => 1, 'v' => substr(md5(basename($productionCalendar)), 0, 8)]);
+        ?>
+        <div class="col-12">
+            <div class="card">
+                <div class="card-header">
+                    <h3 class="card-title"><?= icon('calendar-stats', 'me-2') ?>Production calendar</h3>
+                    <div class="card-actions"><a href="<?= e($calendarUrl) ?>" class="btn btn-sm" target="_blank" rel="noopener"><?= icon('external-link') ?> Open</a></div>
+                </div>
+                <div class="card-body p-2">
+                    <?php if (ProductionCalendar::isPdf($productionCalendar)): ?>
+                        <iframe src="<?= e($calendarUrl) ?>" title="Production calendar" class="w-100 border-0 rounded" style="height:70vh;min-height:24rem" loading="lazy"></iframe>
+                        <div class="small text-secondary mt-2">If the preview does not load, <a href="<?= e($calendarUrl) ?>" target="_blank" rel="noopener">open the PDF</a>.</div>
+                    <?php else: ?>
+                        <a href="<?= e($calendarUrl) ?>" target="_blank" rel="noopener"><img src="<?= e($calendarUrl) ?>" alt="Production calendar" class="img-fluid rounded d-block mx-auto" loading="lazy"></a>
+                    <?php endif; ?>
+                </div>
             </div>
         </div>
     <?php endif; ?>

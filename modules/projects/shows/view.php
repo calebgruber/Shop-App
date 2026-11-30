@@ -5,8 +5,12 @@ require_once __DIR__ . '/../_lib.php';
 $project = projects_load(route_id()) ?? abort(404);
 $pid = (int) $project['id'];
 require_once __DIR__ . '/_order.php';
+require_once __DIR__ . '/_dates.php';
 
 if (is_post()) {
+    if (in_array(input('action'), ['date_add', 'date_delete'], true)) {
+        projects_dates_handle((string) input('action'), $pid);
+    }
     if (in_array(input('action'), ['order_save','order_create','order_revision','order_scan'], true)) {
         require __DIR__ . '/_order_actions.php';
     }
@@ -149,6 +153,8 @@ page([
     'libs'       => [],
 ]);
 $canEdit = can('projects.edit');
+$extraDates = DB::all('SELECT id, label, start_at, end_at, notes FROM project_dates WHERE project_id = ? ORDER BY start_at, id', [$pid]);
+$dateErrors = array_filter([error_for('pd_label'), error_for('pd_start'), error_for('pd_end')]);
 ?>
 <div class="row row-cards mb-3 d-print-none">
     <div class="col-12">
@@ -190,6 +196,52 @@ $canEdit = can('projects.edit');
         </div>
     </div>
 </div>
+
+<?php if ($extraDates || $canEdit): ?>
+<div class="card mb-3" id="show-dates">
+    <div class="card-header">
+        <h3 class="card-title"><?= icon('calendar-plus', 'me-2') ?>Additional dates</h3>
+        <?php if ($canEdit): ?>
+            <div class="card-actions d-print-none"><button type="button" class="btn btn-sm" data-bs-toggle="collapse" data-bs-target="#show-date-form" aria-expanded="<?= $dateErrors ? 'true' : 'false' ?>" aria-controls="show-date-form"><?= icon('plus') ?> Add date</button></div>
+        <?php endif; ?>
+    </div>
+    <?php if ($canEdit): ?>
+        <div class="collapse<?= $dateErrors ? ' show' : '' ?> d-print-none" id="show-date-form">
+            <div class="card-body border-bottom">
+                <form method="post" action="<?= e($here) ?>" class="row g-2">
+                    <?= csrf_field() ?>
+                    <input type="hidden" name="action" value="date_add">
+                    <div class="col-md-3"><?= form_input('pd_label', 'Label', '', ['required' => true, 'maxlength' => 100, 'placeholder' => 'Load-in, Rehearsal, Pickup…']) ?></div>
+                    <div class="col-md-3"><?= form_datetime('pd_start', 'Start', '', ['required' => true, 'hint' => 'Leave the time empty for all day.']) ?></div>
+                    <div class="col-md-3"><?= form_datetime('pd_end', 'End', '', ['hint' => 'Optional; defaults to the start day.']) ?></div>
+                    <div class="col-md-3"><?= form_input('pd_notes', 'Note', '', ['maxlength' => 500]) ?></div>
+                    <div class="col-12"><button type="submit" class="btn btn-primary"><?= icon('device-floppy') ?> Save date</button></div>
+                </form>
+            </div>
+        </div>
+    <?php endif; ?>
+    <?php if (!$extraDates): ?>
+        <div class="card-body text-secondary small">No additional dates. Add load-in, rehearsal or pickup dates to show them on the calendar.</div>
+    <?php else: ?>
+        <div class="list-group list-group-flush">
+            <?php foreach ($extraDates as $d): ?>
+                <div class="list-group-item">
+                    <div class="row align-items-center g-2">
+                        <div class="col-auto"><span class="badge bg-blue-lt"><?= e($d['label']) ?></span></div>
+                        <div class="col">
+                            <div class="fw-medium"><?= e(projects_date_span($d['start_at'], $d['end_at'])) ?></div>
+                            <?php if ($d['notes'] !== null && $d['notes'] !== ''): ?><div class="small text-secondary"><?= e($d['notes']) ?></div><?php endif; ?>
+                        </div>
+                        <?php if ($canEdit): ?>
+                            <div class="col-auto d-print-none"><?= post_button($here, 'Remove', 'trash', 'btn-sm btn-ghost-danger', ['action' => 'date_delete', 'date_id' => (string) $d['id']], 'Remove this date?') ?></div>
+                        <?php endif; ?>
+                    </div>
+                </div>
+            <?php endforeach; ?>
+        </div>
+    <?php endif; ?>
+</div>
+<?php endif; ?>
 
 <div class="card">
     <div class="card-header d-print-none"><?= tabs($tabs, $tab) ?></div>

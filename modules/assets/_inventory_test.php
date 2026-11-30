@@ -76,7 +76,7 @@ $pdo->sqliteCreateFunction('LEAST', fn (...$values) => min($values), -1);
 DB::setPdo($pdo);
 $pdo->exec('CREATE TABLE settings (`key` TEXT PRIMARY KEY, `value` TEXT);
 CREATE TABLE asset_categories (id INTEGER PRIMARY KEY, name TEXT, parent_id INTEGER, short_name TEXT, sort_order INTEGER);
-CREATE TABLE asset_types (id INTEGER PRIMARY KEY, name TEXT, tracking_mode TEXT, category_id INTEGER, custom_fields TEXT);
+CREATE TABLE asset_types (id INTEGER PRIMARY KEY, name TEXT, tracking_mode TEXT, category_id INTEGER, custom_fields TEXT, barcode_type TEXT);
 CREATE TABLE assets (id INTEGER PRIMARY KEY AUTOINCREMENT, asset_type_id INTEGER, tag TEXT UNIQUE, serial TEXT, quantity INTEGER, deleted_at TEXT);
 CREATE TABLE asset_barcodes (id INTEGER PRIMARY KEY AUTOINCREMENT, asset_id INTEGER, value TEXT UNIQUE, type TEXT);
 CREATE TABLE locations (id INTEGER PRIMARY KEY);
@@ -85,7 +85,7 @@ CREATE TABLE projects (id INTEGER PRIMARY KEY, start_at TEXT, end_at TEXT, delet
 CREATE TABLE project_statuses (id INTEGER PRIMARY KEY, assets_released INTEGER, is_cancelled INTEGER);
 CREATE TABLE project_orders (project_id INTEGER PRIMARY KEY, barcode TEXT);
 INSERT INTO asset_categories VALUES (1, "Lighting", NULL, "LIG", 1), (2, "Moving Heads", 1, "MH", 2), (3, "Spot", 2, "SPO", 3);
-INSERT INTO asset_types VALUES (1, "Serial fixture", "serial", 3, NULL), (2, "Bulk cable", "bulk", 1, NULL), (3, "Labour", "untracked", NULL, NULL);
+INSERT INTO asset_types VALUES (1, "Serial fixture", "serial", 3, NULL, NULL), (2, "Bulk cable", "bulk", 1, NULL, NULL), (3, "Labour", "untracked", NULL, NULL, NULL);
 INSERT INTO assets (asset_type_id, tag, serial, quantity) VALUES (1, "A-0001", "Original-serial", 1);');
 setting('__flush__');
 $check('hierarchical picker labels', assets_category_options()[3] === 'Lighting / Moving Heads / Spot');

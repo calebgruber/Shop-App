@@ -5,7 +5,46 @@ require_once __DIR__ . '/_tag_rebuild.php';
 
 function assets_csv_fields(): array
 {
-    return ['category', 'subcategory', 'name', 'sku', 'shop_quantity', 'unit', 'default_note', 'description', 'tag'];
+    return ['category', 'subcategory', 'name', 'sku', 'shop_quantity', 'unit', 'default_note', 'description', 'tag', 'tracking'];
+}
+
+/** Import tracking choices; "none" is accepted in spreadsheets as an alias for untracked. */
+function assets_csv_tracking_modes(): array
+{
+    return ['bulk' => 'Bulk quantity', 'serial' => 'Serial units', 'untracked' => 'Untracked'];
+}
+
+/** Largest number of individual serial units one row may create. */
+function assets_csv_serial_limit(): int
+{
+    return 1000;
+}
+
+function assets_csv_tracking_value(string $value): ?string
+{
+    $value = mb_strtolower(trim($value));
+    if ($value === '') { return 'bulk'; }
+    if ($value === 'none') { return 'untracked'; }
+    return isset(assets_csv_tracking_modes()[$value]) ? $value : null;
+}
+
+/**
+ * Apply the confirmed per-row tracking selection to preview rows.
+ * Keys must be exactly the preview row indexes and values must be allowlisted.
+ */
+function assets_csv_apply_tracking(array $rows, $selection): array
+{
+    if (is_array($selection)) { ksort($selection); }
+    if (!is_array($selection) || array_map('strval', array_keys($selection)) !== array_map('strval', array_keys($rows))) {
+        throw new DomainException('Choose a tracking mode for every previewed row.');
+    }
+    foreach ($selection as $i => $mode) {
+        if (!is_string($mode) || !isset(assets_csv_tracking_modes()[$mode])) {
+            throw new DomainException('Choose bulk, serial or untracked tracking for every row.');
+        }
+        $rows[$i]['tracking'] = $mode;
+    }
+    return $rows;
 }
 
 /** Suggest destinations without ever using a header as a row key. */
@@ -21,6 +60,7 @@ function assets_csv_detect_mapping(array $headers): array
         'default_note' => ['default_note', 'default_notes', 'note', 'notes', 'stock_notes'],
         'description' => ['description', 'product_description', 'item_description'],
         'tag' => ['tag', 'stock_tag', 'asset_tag'],
+        'tracking' => ['tracking', 'tracking_mode', 'tracking_type', 'stock_tracking'],
     ];
     $mapping = [];
     $used = [];
@@ -109,6 +149,12 @@ function assets_csv_map(array $raw, $mapping): array
             if ($target !== '') { $row[$target] = trim((string) ($record['cells'][$i] ?? '')); }
         }
         if ($row['shop_quantity'] === '') { $row['shop_quantity'] = '0'; }
+        $tracking = assets_csv_tracking_value($row['tracking']);
+        if ($tracking === null) {
+            $row['errors'][] = 'tracking must be bulk, serial, untracked or none.';
+            $tracking = 'bulk';
+        }
+        $row['tracking'] = $tracking;
         foreach (['category' => 120, 'subcategory' => 120, 'name' => 190, 'sku' => 190, 'unit' => 255, 'default_note' => 5000, 'description' => 5000, 'tag' => 60] as $key => $limit) {
             if (!mb_check_encoding($row[$key], 'UTF-8') || mb_strlen($row[$key]) > $limit
                 || preg_match(in_array($key, ['sku', 'tag'], true) ? '/[\x00-\x1F\x7F]/' : '/[\x00-\x08\x0B\x0C\x0E-\x1F\x7F]/', $row[$key])) {
@@ -327,6 +373,18 @@ function assets_csv_preview(array $rows): array
         $existing[assets_csv_product_key($names, $type['name'])] = (int) $type['id'];
     }
     foreach ($rows as $i => $row) {
+        $mode = $rows[$i]['tracking'] ??= 'bulk';
+        if (!isset(assets_csv_tracking_modes()[$mode])) {
+            $rows[$i]['errors'][] = 'tracking must be bulk, serial or untracked.';
+        } elseif ($mode === 'serial') {
+            $units = (int) $row['shop_quantity'];
+            if ($units > assets_csv_serial_limit()) {
+                $rows[$i]['errors'][] = 'Serial tracking creates one stock unit per item; import at most ' . number_format(assets_csv_serial_limit()) . ' serial units per row.';
+            }
+            if ($units < 1 && ($row['sku'] !== '' || $row['tag'] !== '')) {
+                $rows[$i]['errors'][] = 'Serial rows with a SKU or tag need a shop_quantity of at least 1 to hold the identifier.';
+            }
+        }
         $names = array_values(array_filter([$row['category'], $row['subcategory']], fn ($s) => $s !== ''));
         $key = assets_csv_product_key($names, $row['name']);
         $products[$key][] = $i;
@@ -373,6 +431,11 @@ function assets_csv_category(string $name, ?int $parent): int
     return $id;
 }
 
+/**
+ * Create one product per valid row. Tracking: bulk creates one quantity record;
+ * serial creates one unit per shop_quantity; untracked creates no stock unless a
+ * SKU or tag needs an informational record to hold it. Returns the product count.
+ */
 function assets_csv_import(array $rows): int
 {
     return DB::transaction(function () use ($rows): int {
@@ -382,7 +445,8 @@ function assets_csv_import(array $rows): int
             if ($row['errors']) { throw new DomainException('Row ' . $row['row'] . ': ' . implode(' ', $row['errors'])); }
         }
         $structured = DB::value("SELECT `value` FROM settings WHERE `key`='assets.structured_tags'") === '1';
-        $ids = $skus = [];
+        $ids = $skus = $modes = $previous = [];
+        $products = 0;
         // Reserve every supplied identifier before generating any stock tag/barcode.
         foreach ($rows as $row) {
             foreach (['sku', 'tag'] as $field) {
@@ -390,25 +454,39 @@ function assets_csv_import(array $rows): int
                     throw new DomainException('Row ' . $row['row'] . ': ' . $field . ' "' . $row[$field] . '" conflicts with another identifier. No rows were imported.');
                 }
             }
+            $mode = $row['tracking'] ?? 'bulk';
             $category = $row['category'] === '' ? null : assets_csv_category($row['category'], null);
             if ($row['subcategory'] !== '') { $category = assets_csv_category($row['subcategory'], $category); }
             $typeId = DB::insert('asset_types', [
-                'name' => $row['name'], 'category_id' => $category, 'tracking_mode' => 'bulk',
+                'name' => $row['name'], 'category_id' => $category, 'tracking_mode' => $mode,
                 'description' => $row['description'] !== '' ? $row['description'] : null, 'custom_fields' => '["Unit","SKU"]',
             ]);
             DB::update('asset_types', ['tag' => (string) $typeId], ['id' => $typeId]);
-            $id = DB::insert('assets', [
-                'asset_type_id' => $typeId, 'quantity' => (int) $row['shop_quantity'],
-                'tag' => $row['tag'] !== '' ? $row['tag'] : 'pending-' . bin2hex(random_bytes(16)),
-                'notes' => $row['default_note'] !== '' ? $row['default_note'] : null,
-                'custom_values' => json_encode(['Unit' => $row['unit'], 'SKU' => $row['sku']], JSON_UNESCAPED_UNICODE),
-            ]);
-            if ($row['sku'] !== '') {
-                DB::insert('asset_barcodes', ['asset_id' => $id, 'value' => $row['sku'], 'type' => 'QR_CODE', 'notes' => 'Inventory CSV SKU alias']);
+            $products++;
+            audit('asset_type.create', 'asset_type', $typeId, ['name' => $row['name'], 'source' => 'csv', 'tracking_mode' => $mode]);
+            $units = match ($mode) {
+                'serial' => (int) $row['shop_quantity'],
+                'untracked' => $row['sku'] !== '' || $row['tag'] !== '' ? 1 : 0,
+                default => 1,
+            };
+            $last = null;
+            for ($unit = 0; $unit < $units; $unit++) {
+                $tag = $unit === 0 && $row['tag'] !== '' ? $row['tag'] : '';
+                $id = DB::insert('assets', [
+                    'asset_type_id' => $typeId, 'quantity' => $mode === 'serial' ? 1 : (int) $row['shop_quantity'],
+                    'tag' => $tag !== '' ? $tag : 'pending-' . bin2hex(random_bytes(16)),
+                    'notes' => $row['default_note'] !== '' ? $row['default_note'] : null,
+                    'custom_values' => json_encode(['Unit' => $row['unit'], 'SKU' => $row['sku']], JSON_UNESCAPED_UNICODE),
+                ]);
+                if ($unit === 0 && $row['sku'] !== '') {
+                    DB::insert('asset_barcodes', ['asset_id' => $id, 'value' => $row['sku'], 'type' => 'QR_CODE', 'notes' => 'Inventory CSV SKU alias']);
+                    $skus[$id] = $row['sku'];
+                }
+                $ids[$id] = $tag;
+                $modes[$id] = $mode;
+                $previous[$id] = $last;
+                $last = $id;
             }
-            $ids[$id] = $row['tag'];
-            $skus[$id] = $row['sku'];
-            audit('asset_type.create', 'asset_type', $typeId, ['name' => $row['name'], 'source' => 'csv']);
         }
         if ($structured) {
             $format = DB::value("SELECT `value` FROM settings WHERE `key`='assets.barcode_format'") ?: 'CODE_128';
@@ -424,19 +502,33 @@ function assets_csv_import(array $rows): int
                     continue;
                 }
                 DB::update('assets', ['tag' => $entry['value']], ['id' => $id]);
-                if ($entry['value'] !== $skus[$id] || $format !== 'QR_CODE') {
-                    DB::insert('asset_barcodes', ['asset_id' => $id, 'value' => $entry['value'], 'type' => $format]);
+                if ($entry['value'] !== ($skus[$id] ?? null) || $entry['format'] !== 'QR_CODE') {
+                    DB::insert('asset_barcodes', ['asset_id' => $id, 'value' => $entry['value'], 'type' => $entry['format']]);
                 } else {
                     throw new DomainException('Generated tag matches the SKU; correct the SKU or category/product tags before importing.');
                 }
             }
         } else {
+            $assigned = [];
             foreach ($ids as $id => $tag) {
-                if ($tag === '') { DB::update('assets', ['tag' => assets_next_tag()], ['id' => $id]); }
+                if ($tag === '') {
+                    $before = $previous[$id] === null ? null : ($assigned[$previous[$id]] ?? null);
+                    $tag = $before === null ? assets_next_tag() : assets_increment_tag($before);
+                    DB::update('assets', ['tag' => $tag], ['id' => $id]);
+                }
+                $assigned[$id] = $tag;
+                if ($modes[$id] === 'serial') {
+                    // Match manual serial creation: the unit serial defaults to its tag.
+                    $serial = $tag;
+                    while (DB::value('SELECT 1 FROM assets WHERE serial = ? AND id <> ?', [$serial, $id])) {
+                        $serial = 'S-' . bin2hex(random_bytes(12));
+                    }
+                    DB::update('assets', ['serial' => $serial], ['id' => $id]);
+                }
                 assets_attach_generated_barcode($id);
             }
         }
         foreach (array_keys($ids) as $id) { audit('asset.create', 'asset', $id, ['source' => 'csv']); }
-        return count($ids);
+        return $products;
     });
 }

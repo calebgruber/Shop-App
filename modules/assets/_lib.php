@@ -146,6 +146,168 @@ function assets_barcode_format(): string
     return array_key_exists($format, assets_barcode_types()) ? $format : 'CODE_128';
 }
 
+/** Organisation default read directly, so writers see the committed value inside their transaction. */
+function assets_default_barcode_format(): string
+{
+    $format = (string) DB::value("SELECT `value` FROM settings WHERE `key`='assets.barcode_format'");
+    return isset(assets_barcode_types()[$format]) ? $format : 'CODE_128';
+}
+
+/** A product's own symbology wins; NULL or an unknown value falls back to the default. */
+function assets_effective_barcode_format(?string $productFormat, ?string $default = null): string
+{
+    if ($productFormat !== null && isset(assets_barcode_types()[$productFormat])) {
+        return $productFormat;
+    }
+    return $default ?? assets_default_barcode_format();
+}
+
+function assets_type_barcode_format(int $typeId): string
+{
+    $format = DB::value('SELECT barcode_type FROM asset_types WHERE id=?', [$typeId]);
+    return assets_effective_barcode_format($format === null || $format === false ? null : (string) $format);
+}
+
+function assets_asset_barcode_format(int $assetId): string
+{
+    $format = DB::value('SELECT t.barcode_type FROM assets a JOIN asset_types t ON t.id=a.asset_type_id WHERE a.id=?', [$assetId]);
+    return assets_effective_barcode_format($format === null || $format === false ? null : (string) $format);
+}
+
+/** Return why a value cannot be printed in a symbology, or null when it can. */
+function assets_barcode_value_problem(string $value, string $format): ?string
+{
+    $label = assets_barcode_types()[$format] ?? null;
+    if ($label === null) {
+        return 'Unsupported barcode type.';
+    }
+    if ($value === '' || strlen($value) > 760 || mb_strlen($value) > 190 || preg_match('/[\x00-\x1f\x7f]/', $value)) {
+        return 'Value is empty, too long or contains control characters.';
+    }
+    $length = ['EAN_13' => 13, 'EAN_8' => 8, 'UPC_A' => 12, 'UPC_E' => 8][$format] ?? null;
+    if ($length !== null) {
+        if (!preg_match('/^[0-9]+$/D', $value) || strlen($value) !== $length) {
+            return $label . ' needs exactly ' . $length . ' digits including the check digit.';
+        }
+        $payload = substr($value, 0, -1);
+        if ($format === 'UPC_E') {
+            [$s, $a, $b, $c, $d, $e, $f] = str_split($payload);
+            if (!in_array($s, ['0', '1'], true) || ($f === '3' && $c < '3') || ($f === '4' && $d === '0') || ($f >= '5' && $e === '0')) {
+                return 'UPC-E value is not canonical.';
+            }
+            $payload = match ($f) {
+                '0', '1', '2' => $s . $a . $b . $f . '0000' . $c . $d . $e,
+                '3' => $s . $a . $b . $c . '00000' . $d . $e,
+                '4' => $s . $a . $b . $c . $d . '00000' . $e,
+                default => $s . $a . $b . $c . $d . $e . '0000' . $f,
+            };
+        }
+        $sum = 0;
+        for ($i = strlen($payload) - 1, $weight = 3; $i >= 0; $i--, $weight = 4 - $weight) {
+            $sum += (int) $payload[$i] * $weight;
+        }
+        if ((string) ((10 - $sum % 10) % 10) !== substr($value, -1)) {
+            return $label . ' check digit is invalid.';
+        }
+    }
+    $pattern = [
+        'ITF' => '/^(?:[0-9]{2})+$/D',
+        'CODE_39' => '/^[0-9A-Z \-.$\/+%]+$/D',
+        'CODABAR' => '/^[A-D]?[0-9\-$:\/.+]+[A-D]?$/D',
+        'CODE_128' => '/^[\x20-\x7e]+$/D',
+    ][$format] ?? null;
+    if ($pattern !== null && !preg_match($pattern, $value)) {
+        return [
+            'ITF' => 'ITF needs an even number of digits.',
+            'CODE_39' => 'Code 39 supports only upper-case letters, digits, space and - . $ / + %.',
+            'CODABAR' => 'Codabar supports only digits, - $ : / . + and optional A-D start/stop characters.',
+            'CODE_128' => 'Code 128 supports only printable ASCII characters.',
+        ][$format];
+    }
+    require_once __DIR__ . '/barcodes/_render.php';
+    try {
+        assets_barcode_svg($value, $format);
+    } catch (DomainException $ex) {
+        return 'Value cannot be encoded as ' . $label . '.';
+    } catch (RuntimeException $ex) {
+        // The renderer is optional here; the explicit rules above already apply.
+    }
+    return null;
+}
+
+/**
+ * Change a product's symbology and retype its generated stock barcodes.
+ * Caller must hold a transaction. SKU aliases and barcodes registered in other
+ * symbologies keep their type. Every value is validated before anything is written.
+ */
+function assets_apply_product_barcode_type(int $typeId, ?string $newType): array
+{
+    $newType = $newType === '' ? null : $newType;
+    if ($newType !== null && !isset(assets_barcode_types()[$newType])) {
+        throw new DomainException('Choose a valid barcode type.');
+    }
+    assets_lock_identifiers();
+    $type = DB::one('SELECT id, barcode_type FROM asset_types WHERE id=? FOR UPDATE', [$typeId]);
+    if (!$type) {
+        throw new DomainException('Product not found.');
+    }
+    $default = assets_default_barcode_format();
+    $stored = $type['barcode_type'] === null ? null : (string) $type['barcode_type'];
+    $from = assets_effective_barcode_format($stored, $default);
+    $to = assets_effective_barcode_format($newType, $default);
+    $changed = [];
+    if ($from !== $to) {
+        $rows = DB::all(
+            'SELECT b.id, b.asset_id, b.value, b.notes FROM asset_barcodes b JOIN assets a ON a.id=b.asset_id
+             WHERE a.asset_type_id=? AND a.deleted_at IS NULL AND b.type=? ORDER BY b.id FOR UPDATE',
+            [$typeId, $from]
+        );
+        $bad = $dupes = [];
+        $planned = [];
+        foreach ($rows as $row) {
+            if (assets_is_sku_barcode($row)) {
+                continue;
+            }
+            $problem = assets_barcode_value_problem((string) $row['value'], $to);
+            if ($problem !== null) {
+                $bad[$problem][] = $row['value'];
+                continue;
+            }
+            $key = $row['asset_id'] . "\0" . $row['value'];
+            if (isset($planned[$key]) || DB::value('SELECT 1 FROM asset_barcodes WHERE asset_id=? AND value=? AND type=? LIMIT 1', [$row['asset_id'], $row['value'], $to])) {
+                $dupes[] = $row['value'];
+                continue;
+            }
+            $planned[$key] = true;
+            $changed[] = (int) $row['id'];
+        }
+        $label = assets_barcode_types()[$to];
+        if ($bad) {
+            $count = array_sum(array_map('count', $bad));
+            $problem = array_key_first($bad);
+            $sample = array_slice(array_merge(...array_values($bad)), 0, 3);
+            throw new DomainException($count . ' existing stock barcode' . ($count === 1 ? ' is' : 's are') . ' not valid ' . $label
+                . ' (' . implode(', ', $sample) . ($count > 3 ? ', …' : '') . '): ' . $problem . ' Keep the current type or change those barcodes first.');
+        }
+        if ($dupes) {
+            throw new DomainException('Stock already has a ' . $label . ' barcode with the same value (' . implode(', ', array_slice($dupes, 0, 3)) . '). Remove the duplicate first.');
+        }
+        foreach ($changed as $id) {
+            DB::update('asset_barcodes', ['type' => $to], ['id' => $id]);
+        }
+    }
+    if ($stored !== $newType) {
+        DB::update('asset_types', ['barcode_type' => $newType], ['id' => $typeId]);
+        audit('asset_type.barcode_type', 'asset_type', $typeId, ['from' => $stored, 'to' => $newType, 'format' => $to, 'barcodes' => count($changed)]);
+    }
+    return ['from' => $from, 'to' => $to, 'barcodes' => count($changed)];
+}
+
+function assets_change_product_barcode_type(int $typeId, ?string $newType): array
+{
+    return DB::transaction(fn () => assets_apply_product_barcode_type($typeId, $newType));
+}
+
 /** All identifier writers must hold this row lock until their transaction commits. */
 function assets_lock_identifiers(): void
 {
@@ -428,8 +590,7 @@ function assets_valid_components(array $edges): bool
 
 function assets_attach_generated_barcode(int $assetId): void
 {
-    $format = DB::value("SELECT `value` FROM settings WHERE `key`='assets.barcode_format'") ?: 'CODE_128';
-    if (!isset(assets_barcode_types()[$format])) { $format = 'CODE_128'; }
+    $format = assets_asset_barcode_format($assetId);
     $barcodeId = DB::insert('asset_barcodes', ['asset_id' => $assetId, 'value' => 'pending-' . bin2hex(random_bytes(16)), 'type' => $format]);
     for ($attempt = 0; $attempt < 100; $attempt++) {
         $value = assets_generated_barcode($barcodeId + $attempt, $format);

@@ -4,7 +4,8 @@ require_once __DIR__ . '/../_documents.php';
 if (!can('reports.view')) {
     abort(403);
 }
-$key = str_in('template', 80, 'get') ?: 'builtin:pull-sheet';
+// "default:<kind>" (and an omitted template) use the administrator-configured default for that action.
+$key = document_resolve_key(str_in('template', 80, 'get') ?: 'default:pull-sheet');
 $template = document_template($key);
 if (!document_can_view($template['kind'])) {
     abort(403);

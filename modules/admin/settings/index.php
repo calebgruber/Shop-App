@@ -4,6 +4,7 @@ require_perm('admin.settings');
 require_once __DIR__ . '/../_lib.php';
 require_once APP_ROOT . '/modules/assets/_lib.php';
 require_once APP_ROOT . '/modules/assets/_tag_rebuild.php';
+require_once APP_ROOT . '/app/lib/ProductionCalendar.php';
 
 $tab = enum_in('tab', ['business', 'appearance', 'security'], 'business', 'get');
 $defaults = require APP_ROOT . '/app/config/modules.php';
@@ -36,7 +37,27 @@ $save = function (array $values): array {
 };
 
 if (is_post()) {
-    $section = enum_in('section', ['business', 'appearance', 'logo', 'logo_remove', 'background', 'background_remove', 'rebuild_tags'], '');
+    $section = enum_in('section', ['business', 'appearance', 'logo', 'logo_remove', 'background', 'background_remove', 'rebuild_tags', 'production_calendar', 'production_calendar_remove'], '');
+    if ($section === 'production_calendar' || $section === 'production_calendar_remove') {
+        $old = ProductionCalendar::path();
+        if ($section === 'production_calendar') {
+            $f = $_FILES['production_calendar'] ?? null;
+            [$ext, $error] = ProductionCalendar::validate(is_array($f) ? $f : null);
+            if ($error) {
+                fail_back(['production_calendar' => $error], 'admin/settings?tab=business');
+            }
+            setting_set(ProductionCalendar::SETTING, ProductionCalendar::store($f['tmp_name'], $ext));
+            flash('success', 'Production calendar uploaded.');
+        } else {
+            setting_set(ProductionCalendar::SETTING, null);
+            flash('success', 'Production calendar removed.');
+        }
+        if ($old && is_file($old)) {
+            @unlink($old);
+        }
+        audit('settings.update', 'settings', null, ['section' => $section]);
+        redirect('admin/settings', ['tab' => 'business']);
+    }
     if ($section === 'rebuild_tags') {
         if (input('confirm_rebuild') !== 'REBUILD') {
             flash('danger', 'Type REBUILD to confirm the operation.');
@@ -235,6 +256,30 @@ $cfg = (array) config('security', []);
             <button type="submit" class="btn btn-primary"><?= icon('device-floppy') ?> Save business settings</button>
         </div>
     </form>
+
+    <div class="card-body border-top" id="production-calendar">
+        <h3 class="card-title">Production calendar</h3>
+        <?php $calendarPath = ProductionCalendar::path(); ?>
+        <?php if ($calendarPath): ?>
+            <p class="mb-2"><?= icon(ProductionCalendar::isPdf($calendarPath) ? 'file-type-pdf' : 'photo', 'me-1') ?>A <?= ProductionCalendar::isPdf($calendarPath) ? 'PDF' : 'image' ?> is shown on the dashboard. <a href="<?= e(url('', ['production_calendar' => 1])) ?>" target="_blank" rel="noopener">Open current file</a></p>
+        <?php else: ?>
+            <p class="text-secondary mb-2">No production calendar uploaded. When set, it is previewed on everyone's dashboard.</p>
+        <?php endif; ?>
+        <form method="post" action="<?= e(url('admin/settings', ['tab' => 'business'])) ?>" enctype="multipart/form-data">
+            <?= csrf_field() ?>
+            <input type="hidden" name="section" value="production_calendar">
+            <?php $calendarErr = error_for('production_calendar'); ?>
+            <div class="input-group">
+                <input type="file" name="production_calendar" id="f_production_calendar" class="form-control<?= $calendarErr ? ' is-invalid' : '' ?>" accept="application/pdf,image/png,image/jpeg,image/webp" required aria-label="Production calendar file">
+                <button type="submit" class="btn btn-primary"><?= icon('upload', 'me-1') ?><?= $calendarPath ? 'Replace' : 'Upload' ?></button>
+            </div>
+            <?php if ($calendarErr): ?><div class="invalid-feedback d-block"><?= e($calendarErr) ?></div><?php endif; ?>
+            <small class="form-hint">PDF, PNG, JPG or WebP up to 10 MB. Only signed-in users can view it.</small>
+        </form>
+        <?php if ($calendarPath): ?>
+            <div class="mt-2"><?= post_button(url('admin/settings', ['tab' => 'business']), 'Remove production calendar', 'trash', 'btn-outline-danger', ['section' => 'production_calendar_remove'], 'Remove the production calendar from the dashboard?') ?></div>
+        <?php endif; ?>
+    </div>
 
     <div class="card-body border-top">
         <h3 class="card-title">Regenerate stock tags and barcodes</h3>

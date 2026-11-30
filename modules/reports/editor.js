@@ -16,6 +16,63 @@
     };
     const text = value => value.replace(/\{\{(show|contact|contact_label|client|business|dates|reference)\}\}/g, (_, key) => data[key] || '');
     const currency = value => data.currency + Number(value).toLocaleString('en-GB', {minimumFractionDigits: 2, maximumFractionDigits: 2});
+    const elementKeys = initial.elementKeys || {};
+    const elementDefaults = initial.elementDefaults || {};
+    const clamp = (value, min, max) => Math.min(max, Math.max(min, Math.round(value)));
+    const rowDetails = row => (row.category_code ? [row.category_code] : []).concat(row.details || []);
+    const totals = () => ({quantity: data.rows.reduce((sum, r) => sum + r.quantity, 0), total: data.rows.reduce((sum, r) => sum + r.quantity * (r.unit_cost ?? 0), 0)});
+    /** Mirrors document_element_values(): returns nodes per element, or null when the PHP renderer omits it. */
+    function elementNodes(b, key, font) {
+        const s = definition.styles;
+        const t = text(b.text);
+        const {quantity, total} = totals();
+        const plain = value => value ? [document.createTextNode(value)] : null;
+        if (b.type === 'heading' || b.type === 'details') {
+            if (key === 'business') return plain(data.business);
+            if (key === 'address') return plain(data.business_address);
+            if (key === 'show') return plain(data.show);
+            if (key === 'title') return plain(t);
+            if (key === 'contact') return [node('strong', data.contact_label + ':'), document.createTextNode(' ' + (data.contact ?? data.client ?? ''))];
+            if (key === 'dates') return plain(data.dates);
+            if (key === 'reference') return plain(data.reference);
+        }
+        if (key === 'total_quantity') return plain('Total quantity: ' + quantity);
+        if (key === 'line_total') return data.finance ? plain('Line total: ' + currency(total)) : null;
+        if (b.type === 'text') return plain(t);
+        if (b.type === 'signature') return plain(t + ' __________________________________');
+        if (b.type === 'barcode') {
+            if (key === 'label') return plain(t);
+            if (key === 'value') return plain(data.barcode);
+            const generatedImage = document.getElementById('document-example-barcode')?.content.querySelector('img');
+            if (!generatedImage) return plain(data.barcode ? 'PDF417 is unavailable. Install the locked Composer dependencies.' : 'Show barcode is not assigned.');
+            const image = generatedImage.cloneNode(true);
+            image.alt = 'PDF417 show barcode ' + data.barcode;
+            image.style.height = Math.max(1, Math.min(s.layout === 'reference' ? 45 : 100, b.layout.height - font * 4 / 3 * 2.4)) + 'px';
+            return [image];
+        }
+        return null;
+    }
+    function elementLayout(b, font) {
+        const s = definition.styles;
+        const box = node('div', undefined, 'document-element-layout');
+        box.style.position = 'relative';
+        box.style.height = b.layout.height + 'px';
+        if (b.type === 'heading') {
+            box.style.color = s.header_color;
+            if (s.header_box) { box.style.backgroundColor = s.header_background; box.style.border = '1px solid ' + s.accent; }
+        }
+        for (const el of b.layout.elements) {
+            const content = el.hidden ? null : elementNodes(b, el.key, font);
+            if (!content) continue;
+            const div = node('div', undefined, 'document-element document-element-' + el.key);
+            Object.assign(div.style, {position: 'absolute', left: el.x + '%', top: (Math.round(el.y * b.layout.height) / 100) + 'px', width: el.w + '%', textAlign: el.align, lineHeight: '1.2', whiteSpace: 'pre-line'});
+            if (el.size) div.style.fontSize = el.size + 'pt';
+            if (el.bold) div.style.fontWeight = 'bold';
+            div.append(...content);
+            box.append(div);
+        }
+        return box;
+    }
     function fragments(row, s, block) {
         const reference = s.layout === 'reference';
         const widths = reference ? s.reference_widths : s.column_widths;
@@ -32,7 +89,7 @@
                 return parts;
             });
         };
-        const details = (row.details || []).join('\n');
+        const details = rowDetails(row).join('\n');
         const names = split(reference ? row.name : row.name + (details ? '\n' + details : ''), reference ? 1 : 0);
         const descriptions = reference ? split(details, 2) : [''];
         return Array.from({length: Math.max(names.length, descriptions.length)}, (_, i) => ({name: names[i] || '', description: descriptions[i] || '', continuation: i > 0}));
@@ -66,6 +123,11 @@
                 const v = b.sizing;
                 const padding = v.max_height ? Math.min(v.padding, Math.max(0, (v.max_height - font * 4 / 3 * 1.2) / 2)) : v.padding;
                 container.style.cssText = `width:${v.width}%;min-height:${v.min_height}px;padding:${padding}px;box-sizing:border-box;margin:0 0 ${v.spacing}px;font-size:${font}pt`;
+            }
+            if (b.layout) {
+                container.append(elementLayout(b, font));
+                paper.append(container);
+                continue;
             }
             if (b.type === 'heading') {
                 const heading = node('h1', text(b.text));
@@ -164,10 +226,10 @@
                     for (const [i, value] of values.slice(0, count).entries()) {
                         const td = node('td', String(value)); cellStyle(td); td.style.backgroundColor = background;
                         if (reference && i === 2 || i === (reference ? 1 : 0)) td.style.whiteSpace = 'pre-line';
-                        if (!reference && parts.length === 1 && i === 0 && row.details?.length) {
+                        if (!reference && parts.length === 1 && i === 0 && rowDetails(row).length) {
                             td.append(node('br'));
                             const details = node('small');
-                            row.details.forEach((detail, j) => { if (j) details.append(node('br')); details.append(document.createTextNode(detail)); });
+                            rowDetails(row).forEach((detail, j) => { if (j) details.append(node('br')); details.append(document.createTextNode(detail)); });
                             td.append(details);
                         }
                         tr.append(td);
@@ -190,6 +252,140 @@
             paper.append(container);
         }
         preview.replaceChildren(paper);
+    }
+    /** Per-element drag editor: pointer drag (mouse/touch/pen), arrow-key nudging and numeric fallbacks, snapped to 1%. */
+    function layoutEditor(b, index) {
+        const wrap = node('div', undefined, 'document-layout-editor mt-2');
+        const toggleLabel = node('label', undefined, 'form-check');
+        const toggle = node('input', undefined, 'form-check-input');
+        toggle.type = 'checkbox'; toggle.id = 'block-' + index + '-layout'; toggle.checked = !!b.layout;
+        toggleLabel.append(toggle, node('span', 'Position individual elements', 'form-check-label'));
+        toggle.addEventListener('change', () => {
+            if (toggle.checked) b.layout = JSON.parse(JSON.stringify(elementDefaults[b.type]));
+            else delete b.layout;
+            renderBlocks(); renderPreview();
+        });
+        wrap.append(toggleLabel);
+        if (!b.layout) return wrap;
+        const keys = elementKeys[b.type];
+        for (const key of Object.keys(keys)) {
+            if (!b.layout.elements.some(el => el.key === key)) b.layout.elements.push({key, x: 0, y: 0, w: 100, align: 'left', size: 0, bold: false, hidden: true});
+        }
+        const heightLabel = node('label', 'Element area height (px)', 'form-label');
+        const height = node('input', undefined, 'form-control mb-2');
+        height.id = heightLabel.htmlFor = 'block-' + index + '-layout_height';
+        height.type = 'number'; height.min = 20; height.max = 1200; height.step = 1; height.required = true; height.value = b.layout.height;
+        const canvas = node('div', undefined, 'document-layout-canvas');
+        canvas.setAttribute('role', 'group');
+        canvas.setAttribute('aria-label', labels[b.type] + ' element positions');
+        const place = (item, el) => {
+            Object.assign(item.style, {left: el.x + '%', top: el.y + '%', width: el.w + '%', textAlign: el.align, fontWeight: el.bold ? 'bold' : 'normal', opacity: el.hidden ? '.4' : '1'});
+            item.setAttribute('aria-label', keys[el.key] + ': left ' + el.x + '%, top ' + el.y + '%, width ' + el.w + '%' + (el.hidden ? ', hidden' : '') + '. Arrow keys move, Alt+Left/Right resize.');
+        };
+        const inputs = {};
+        const sync = el => {
+            for (const field of ['x', 'y', 'w']) if (inputs[el.key]?.[field]) inputs[el.key][field].value = el[field];
+        };
+        const items = {};
+        const changed = (el, live) => { place(items[el.key], el); if (!live) sync(el); renderPreview(); };
+        height.addEventListener('input', () => {
+            if (!height.checkValidity() || height.value === '') return;
+            b.layout.height = Number(height.value); canvas.style.height = b.layout.height + 'px'; renderPreview();
+        });
+        canvas.style.height = b.layout.height + 'px';
+        for (const el of b.layout.elements) {
+            const item = node('div', keys[el.key], 'document-layout-element');
+            item.id = 'block-' + index + '-element-' + el.key;
+            item.tabIndex = 0;
+            item.setAttribute('role', 'button');
+            const handle = node('span', undefined, 'document-layout-resize');
+            handle.setAttribute('aria-hidden', 'true');
+            item.append(handle);
+            const drag = (event, mode) => {
+                if (event.button !== undefined && event.button !== 0) return;
+                event.preventDefault(); event.stopPropagation();
+                const target = event.currentTarget;
+                const rect = canvas.getBoundingClientRect();
+                const start = {x: event.clientX, y: event.clientY, ex: el.x, ey: el.y, ew: el.w};
+                target.setPointerCapture?.(event.pointerId);
+                const move = e => {
+                    const dx = (e.clientX - start.x) / Math.max(1, rect.width) * 100;
+                    const dy = (e.clientY - start.y) / Math.max(1, rect.height) * 100;
+                    if (mode === 'move') { el.x = clamp(start.ex + dx, 0, 100 - el.w); el.y = clamp(start.ey + dy, 0, 99); }
+                    else el.w = clamp(start.ew + dx, 1, 100 - el.x);
+                    changed(el, true);
+                };
+                const end = () => {
+                    target.removeEventListener('pointermove', move); target.removeEventListener('pointerup', end); target.removeEventListener('pointercancel', end);
+                    sync(el);
+                };
+                target.addEventListener('pointermove', move); target.addEventListener('pointerup', end); target.addEventListener('pointercancel', end);
+            };
+            item.addEventListener('pointerdown', event => drag(event, 'move'));
+            handle.addEventListener('pointerdown', event => drag(event, 'resize'));
+            item.addEventListener('keydown', event => {
+                const step = event.shiftKey ? 5 : 1;
+                const moves = {ArrowLeft: [-step, 0], ArrowRight: [step, 0], ArrowUp: [0, -step], ArrowDown: [0, step]};
+                if (!moves[event.key]) return;
+                event.preventDefault();
+                if (event.altKey && ['ArrowLeft', 'ArrowRight'].includes(event.key)) el.w = clamp(el.w + moves[event.key][0], 1, 100 - el.x);
+                else { el.x = clamp(el.x + moves[event.key][0], 0, 100 - el.w); el.y = clamp(el.y + moves[event.key][1], 0, 99); }
+                changed(el);
+            });
+            items[el.key] = item;
+            place(item, el);
+            canvas.append(item);
+        }
+        wrap.append(heightLabel, height, canvas);
+        const list = node('div', undefined, 'document-layout-fields small');
+        for (const el of b.layout.elements) {
+            const row = node('fieldset', undefined, 'row g-1 align-items-end mb-1');
+            row.append(node('legend', keys[el.key], 'col-12 small fw-bold mb-0'));
+            inputs[el.key] = {};
+            const field = (name, caption, control) => {
+                const column = node('div', undefined, name === 'align' ? 'col-3' : 'col-2');
+                const label = node('label', caption, 'form-label small mb-0');
+                control.id = label.htmlFor = 'block-' + index + '-element-' + el.key + '-' + name;
+                column.append(label, control); row.append(column);
+                inputs[el.key][name] = control;
+            };
+            for (const [name, caption, min, max] of [['x', 'Left %', 0, 99], ['y', 'Top %', 0, 99], ['w', 'Width %', 1, 100], ['size', 'Size pt', 0, 48]]) {
+                const input = node('input', undefined, 'form-control form-control-sm');
+                input.type = 'number'; input.min = min; input.max = max; input.step = 1; input.required = true; input.value = el[name];
+                input.addEventListener('input', () => {
+                    const value = Number(input.value);
+                    if (name === 'size') input.setCustomValidity(value > 0 && value < 6 ? 'Use 0 or 6–48 pt.' : '');
+                    if (name === 'x' || name === 'w') {
+                        const message = Number(inputs[el.key].x.value) + Number(inputs[el.key].w.value) > 100 ? 'Left + width must not exceed 100%.' : '';
+                        inputs[el.key].x.setCustomValidity(message); inputs[el.key].w.setCustomValidity(message);
+                        if (!message && inputs[el.key].x.value !== '' && inputs[el.key].w.value !== '' && inputs[el.key].x.checkValidity() && inputs[el.key].w.checkValidity()) {
+                            el.x = Number(inputs[el.key].x.value); el.w = Number(inputs[el.key].w.value); changed(el, true);
+                        }
+                        return;
+                    }
+                    if (input.value === '' || !input.checkValidity()) return;
+                    el[name] = value; changed(el, true);
+                });
+                field(name, caption, input);
+            }
+            const align = node('select', undefined, 'form-select form-select-sm');
+            for (const value of ['left', 'center', 'right']) { const option = node('option', value[0].toUpperCase() + value.slice(1)); option.value = value; align.append(option); }
+            align.value = el.align;
+            align.addEventListener('change', () => { if (['left', 'center', 'right'].includes(align.value)) { el.align = align.value; changed(el, true); } });
+            field('align', 'Align', align);
+            for (const [name, caption] of [['bold', 'Bold'], ['hidden', 'Hide']]) {
+                const column = node('div', undefined, 'col-auto');
+                const label = node('label', undefined, 'form-check form-check-inline mb-0');
+                const box = node('input', undefined, 'form-check-input');
+                box.type = 'checkbox'; box.checked = el[name]; box.id = 'block-' + index + '-element-' + el.key + '-' + name;
+                box.addEventListener('change', () => { el[name] = !!box.checked; changed(el, true); });
+                label.append(box, node('span', caption, 'form-check-label')); column.append(label); row.append(column);
+                inputs[el.key][name] = box;
+            }
+            list.append(row);
+        }
+        wrap.append(list);
+        return wrap;
     }
     function renderBlocks() {
         blocks.replaceChildren();
@@ -238,6 +434,7 @@
                 column.append(label, input); dimensions.append(column);
             }
             panel.append(dimensions);
+            if (elementKeys[b.type] && elementDefaults[b.type]) panel.append(layoutEditor(b, index));
             blocks.append(panel);
         });
     }

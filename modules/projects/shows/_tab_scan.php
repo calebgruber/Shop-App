@@ -177,7 +177,7 @@ html[data-bs-theme="dark"] #showScanPanel:fullscreen #scanSingleProduct .scan-si
     <h4 class="mt-3 scan-normal-only">Immutable operation receipts (latest 100)</h4>
     <ol id="scanReceipts" class="list-group list-group-numbered scan-normal-only">
         <?php foreach($operations as $operation): $receipt=projects_order_public_receipt(json_decode($operation['receipt_json'],true)); ?>
-        <li class="list-group-item"><details><summary>#<?= (int)$operation['id'] ?> · <?= e($operation['created_at'].' · '.($receipt['operation']??'').' · '.($receipt['tag']??'').' × '.($receipt['quantity']??'')) ?></summary><pre class="mb-0"><?= e(json_encode($receipt,JSON_PRETTY_PRINT|JSON_UNESCAPED_UNICODE)) ?></pre></details><?php if ($canExportReceipts): ?><a class="btn btn-sm mt-2" href="<?= e(url('reports/documents',['project_id'=>$pid,'operation_id'=>$operation['id'],'template'=>'builtin:'.$receipt['operation'].'-receipt'])) ?>">Export receipt</a><?php endif; ?></li>
+        <li class="list-group-item"><details><summary>#<?= (int)$operation['id'] ?> · <?= e($operation['created_at'].' · '.($receipt['operation']??'').' · '.($receipt['tag']??'').' × '.($receipt['quantity']??'')) ?></summary><pre class="mb-0"><?= e(json_encode($receipt,JSON_PRETTY_PRINT|JSON_UNESCAPED_UNICODE)) ?></pre></details><?php if ($canExportReceipts): ?><a class="btn btn-sm mt-2" href="<?= e(url('reports/documents',['project_id'=>$pid,'operation_id'=>$operation['id'],'template'=>'default:'.$receipt['operation'].'-receipt'])) ?>">Export receipt</a><?php endif; ?></li>
         <?php endforeach; ?>
     </ol>
 </div>
@@ -286,7 +286,7 @@ html[data-bs-theme="dark"] #showScanPanel:fullscreen #scanSingleProduct .scan-si
         const r = result.receipt, list = document.getElementById('scanReceipts'), li = document.createElement('li'), details = document.createElement('details'), summary = document.createElement('summary'), pre = document.createElement('pre');
         li.className = 'list-group-item'; summary.textContent = '#' + (result.operation_id || 'retry') + ' · ' + r.at + ' · ' + r.operation + ' · ' + r.tag + ' × ' + r.quantity; pre.textContent = JSON.stringify(r,null,2); details.append(summary,pre); li.append(details); list.prepend(li);
         <?php if($canExportReceipts): ?>
-        if(result.operation_id) { const link=document.createElement('a'); link.className='btn btn-sm mt-2'; link.textContent='Export receipt'; const base=<?= json_encode(url('reports/documents'),JSON_HEX_TAG) ?>; link.href=base+(base.includes('?')?'&':'?')+new URLSearchParams({project_id:String(r.project_id),operation_id:String(result.operation_id),template:'builtin:'+r.operation+'-receipt'}); li.append(link); }
+        if(result.operation_id) { const link=document.createElement('a'); link.className='btn btn-sm mt-2'; link.textContent='Export receipt'; const base=<?= json_encode(url('reports/documents'),JSON_HEX_TAG) ?>; link.href=base+(base.includes('?')?'&':'?')+new URLSearchParams({project_id:String(r.project_id),operation_id:String(result.operation_id),template:'default:'+r.operation+'-receipt'}); li.append(link); }
         <?php endif; ?>
         if(r.allocations?.length) r.allocations.forEach(a => updateAllocation({...a,product:r.product,asset_type_id:r.asset_type_id}));
         else updateAllocation(r);

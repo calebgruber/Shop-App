@@ -77,6 +77,7 @@ function assets_validate_structured_barcode(string $value, string $format): void
 }
 
 /**
+ * $format is the organisation default; products with their own barcode_type use it instead.
  * Lock the complete identifier namespace and validate the entire plan before writing.
  * The caller must be in a transaction. Deleted stock is included so old identifiers
  * cannot be silently reassigned, and sequence numbers remain stable after deletion.
@@ -84,7 +85,7 @@ function assets_validate_structured_barcode(string $value, string $format): void
 function assets_structured_plan(string $format): array
 {
     $categories = array_column(DB::all('SELECT id, parent_id, tag FROM asset_categories ORDER BY id FOR UPDATE'), null, 'id');
-    $types = array_column(DB::all('SELECT id, category_id, tag, tracking_mode FROM asset_types ORDER BY id FOR UPDATE'), null, 'id');
+    $types = array_column(DB::all('SELECT id, category_id, tag, tracking_mode, barcode_type FROM asset_types ORDER BY id FOR UPDATE'), null, 'id');
     $stock = DB::all('SELECT id, asset_type_id, tag, serial FROM assets ORDER BY id FOR UPDATE');
     $barcodes = DB::all('SELECT id, asset_id, location_id, value, type, notes FROM asset_barcodes ORDER BY id FOR UPDATE');
     // Namespace writers hold the mutex; a consistent read avoids taking order
@@ -117,7 +118,8 @@ function assets_structured_plan(string $format): array
         }
         $used[$key] = ['type' => $typeId, 'mode' => $type['tracking_mode']];
         $entries = $stockBarcodes[(int) $row['id']] ?? [];
-        if (!$entries) { assets_validate_structured_barcode($value, $format); }
+        $productFormat = assets_effective_barcode_format($type['barcode_type'] ?? null, $format);
+        if (!$entries) { assets_validate_structured_barcode($value, $productFormat); }
         $formats = [];
         foreach ($entries as $barcode) {
             if (isset($formats[$barcode['type']])) {
@@ -127,7 +129,7 @@ function assets_structured_plan(string $format): array
             $formats[$barcode['type']] = true;
             assets_validate_structured_barcode($value, $barcode['type']);
         }
-        $plan[(int) $row['id']] = ['value' => $value, 'type' => $typeId, 'mode' => $type['tracking_mode'], 'barcodes' => $entries];
+        $plan[(int) $row['id']] = ['value' => $value, 'type' => $typeId, 'mode' => $type['tracking_mode'], 'barcodes' => $entries, 'format' => $productFormat];
     }
     foreach ($stock as $row) {
         $oldTag = (string) $row['tag'];
@@ -176,7 +178,7 @@ function assets_rebuild_tags(): int
                     DB::update('asset_barcodes', ['value' => $entry['value']], ['id' => $barcode['id']]);
                 }
             } else {
-                DB::insert('asset_barcodes', ['asset_id' => $id, 'value' => $entry['value'], 'type' => $format]);
+                DB::insert('asset_barcodes', ['asset_id' => $id, 'value' => $entry['value'], 'type' => $entry['format']]);
             }
         }
         setting_set('assets.structured_tags', '1');

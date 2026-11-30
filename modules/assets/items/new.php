@@ -56,7 +56,7 @@ if (is_post()) {
                     continue;
                 }
                 DB::update('assets', ['tag' => $entry['value']], ['id' => $id]);
-                DB::insert('asset_barcodes', ['asset_id' => $id, 'value' => $entry['value'], 'type' => $format]);
+                DB::insert('asset_barcodes', ['asset_id' => $id, 'value' => $entry['value'], 'type' => $entry['format']]);
                 audit('asset.create', 'asset', $id, ['tag' => $entry['value'], 'type' => $data['asset_type_id']]);
             }
             return $ids;

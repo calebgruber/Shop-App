@@ -1,6 +1,7 @@
 <?php
 defined('APP_ROOT') || exit;
 require_once __DIR__ . '/../_lib.php';
+require_once __DIR__ . '/../shows/_dates.php';
 
 $status = int_in('status', null, 'get');
 $type = int_in('type', null, 'get');
@@ -10,15 +11,15 @@ $filters = array_filter(['status' => $status, 'type' => $type, 'manager' => $man
 
 page([
     'title'    => 'Calendar',
-    'subtitle' => 'Projects by date, coloured by status',
+    'subtitle' => 'Projects and their additional dates, coloured by status',
     'libs'     => ['fullcalendar'],
     'actions'  => can('projects.create') ? btn('New project', url('projects/shows/new'), 'plus') : '',
 ]);
 
 $monthStart = date('Y-m-01 00:00:00');
 $monthEnd = date('Y-m-t 23:59:59');
-$where = ['p.deleted_at IS NULL', 'p.archived = 0', 'p.start_at <= :me', 'COALESCE(p.end_at, p.start_at) >= :ms'];
-$params = ['ms' => $monthStart, 'me' => $monthEnd];
+$where = ['p.deleted_at IS NULL', 'p.archived = 0'];
+$params = [];
 if ($status) {
     $where[] = 'p.status_id = :st';
     $params['st'] = $status;
@@ -33,11 +34,19 @@ if ($manager) {
     $where[] = 'p.manager_id = :mg';
     $params['mg'] = $manager;
 }
+$managerSql = "TRIM(CONCAT(COALESCE(m.first_name, ''), ' ', COALESCE(m.last_name, '')))";
 $month = DB::all(
-    'SELECT p.id, p.name, p.start_at, p.end_at, s.name AS status_name, s.color AS status_color, p.contact_name AS client_name
-       FROM projects p LEFT JOIN project_statuses s ON s.id = p.status_id
-      WHERE ' . implode(' AND ', $where) . ' ORDER BY p.start_at LIMIT 100',
-    $params
+    'SELECT p.id, p.name, p.start_at, p.end_at, s.name AS status_name, s.color AS status_color, ' . $managerSql . ' AS manager_name
+       FROM projects p LEFT JOIN project_statuses s ON s.id = p.status_id LEFT JOIN users m ON m.id = p.manager_id
+      WHERE ' . implode(' AND ', $where) . ' AND p.start_at <= :me AND COALESCE(p.end_at, p.start_at) >= :ms ORDER BY p.start_at LIMIT 100',
+    $params + ['ms' => $monthStart, 'me' => $monthEnd]
+);
+$monthDates = DB::all(
+    'SELECT d.id, d.project_id, d.label, d.start_at, d.end_at, p.name AS project_name, s.color AS status_color, ' . $managerSql . ' AS manager_name
+       FROM project_dates d JOIN projects p ON p.id = d.project_id
+  LEFT JOIN project_statuses s ON s.id = p.status_id LEFT JOIN users m ON m.id = p.manager_id
+      WHERE ' . implode(' AND ', $where) . ' AND d.start_at <= :me AND d.end_at >= :ms ORDER BY d.start_at LIMIT 100',
+    $params + ['ms' => $monthStart, 'me' => $monthEnd]
 );
 $legend = DB::all('SELECT name, color FROM project_statuses ORDER BY sort_order, name');
 ?>
@@ -65,6 +74,7 @@ $legend = DB::all('SELECT name, color FROM project_statuses ORDER BY sort_order,
                 <div data-calendar data-events-url="<?= e(url('projects/calendar/feed', $filters)) ?>"></div>
             </div>
             <style>
+            #project-calendar-panel .calendar-extra-date { border-style: dashed; font-style: italic; }
             #project-calendar-panel:fullscreen, #project-calendar-panel.calendar-fullscreen-fallback {
                 width: 100%; height: 100%; margin: 0; border-radius: 0; background: var(--tblr-bg-surface, #fff);
                 display: flex; flex-direction: column;
@@ -113,6 +123,39 @@ $legend = DB::all('SELECT name, color FROM project_statuses ORDER BY sort_order,
                     }
                     fallback(true);
                 });
+                var viewKey = 'projects.calendar.view';
+                function enhance() {
+                    var cal = calendar._calendar;
+                    if (!cal || calendar._enhanced) return;
+                    calendar._enhanced = true;
+                    var FC = window.FullCalendar || {};
+                    var version = String(FC.version || '0').split('.').map(Number);
+                    var hasMultiMonth = !!FC.MultiMonth || version[0] > 6 || (version[0] === 6 && version[1] >= 1);
+                    var threeMonth = hasMultiMonth
+                        ? {type: 'multiMonth', duration: {months: 3}, multiMonthMaxColumns: 3, multiMonthMinWidth: 260, buttonText: '3 months'}
+                        : {type: 'dayGrid', duration: {months: 3}, buttonText: '3 months'};
+                    try {
+                        cal.setOption('views', {threeMonth: threeMonth});
+                    } catch (error) {
+                        cal.setOption('views', {threeMonth: {type: 'dayGrid', duration: {months: 3}, buttonText: '3 months'}});
+                    }
+                    cal.setOption('headerToolbar', {left: 'prev,next today', center: 'title', right: 'dayGridMonth,threeMonth,timeGridWeek,listMonth'});
+                    cal.setOption('eventDidMount', function (info) {
+                        var notes = info.event.extendedProps && info.event.extendedProps.notes;
+                        info.el.setAttribute('title', info.event.title + (notes ? '\n' + notes : ''));
+                    });
+                    cal.setOption('datesSet', function (info) {
+                        try { localStorage.setItem(viewKey, info.view.type); } catch (error) { /* Storage may be disabled. */ }
+                    });
+                    var saved = null;
+                    try { saved = localStorage.getItem(viewKey); } catch (error) { /* Storage may be disabled. */ }
+                    if (saved && saved !== cal.view.type && ['dayGridMonth', 'threeMonth', 'timeGridWeek', 'listMonth'].indexOf(saved) !== -1) {
+                        cal.changeView(saved);
+                    }
+                }
+                // app.js creates the calendar on DOMContentLoaded; enhance it once that has run.
+                document.addEventListener('DOMContentLoaded', function () { setTimeout(enhance, 0); });
+                window.addEventListener('load', enhance);
                 document.addEventListener('fullscreenchange', resize);
                 window.addEventListener('resize', resize);
                 document.addEventListener('keydown', function (event) {
@@ -131,7 +174,7 @@ $legend = DB::all('SELECT name, color FROM project_statuses ORDER BY sort_order,
     <div class="col-xl-3">
         <div class="card">
             <div class="card-header"><h3 class="card-title"><?= icon('calendar-month', 'me-2') ?><?= e(date('F Y')) ?></h3><div class="card-actions"><span class="badge bg-blue-lt"><?= count($month) ?></span></div></div>
-            <?php if (!$month): ?>
+            <?php if (!$month && !$monthDates): ?>
                 <div class="card-body"><?= empty_state('Nothing this month', 'No projects match these filters.', 'calendar-off') ?></div>
             <?php else: ?>
                 <div class="list-group list-group-flush overflow-auto" style="max-height:42rem">
@@ -141,11 +184,25 @@ $legend = DB::all('SELECT name, color FROM project_statuses ORDER BY sort_order,
                                 <span class="me-2"><?= status_dot($p['status_color'], $now) ?></span>
                                 <div class="flex-fill text-truncate">
                                     <div class="fw-medium text-truncate"><?= e($p['name']) ?></div>
-                                    <div class="small text-secondary"><?= e(projects_date_range($p['start_at'], $p['end_at'])) ?><?= $p['client_name'] ? ' · ' . e($p['client_name']) : '' ?></div>
+                                    <div class="small text-secondary"><?= e(projects_date_range($p['start_at'], $p['end_at'])) ?> · <?= $p['manager_name'] !== '' ? e($p['manager_name']) : '<span class="fst-italic">No manager</span>' ?></div>
                                 </div>
                             </div>
                         </a>
                     <?php endforeach; ?>
+                    <?php if ($monthDates): ?>
+                        <div class="list-group-header sticky-top">Additional dates</div>
+                        <?php foreach ($monthDates as $d): ?>
+                            <a href="<?= e(url('projects/shows/' . $d['project_id'])) ?>" class="list-group-item list-group-item-action">
+                                <div class="d-flex align-items-center">
+                                    <span class="me-2"><?= status_dot($d['status_color']) ?></span>
+                                    <div class="flex-fill text-truncate">
+                                        <div class="fw-medium text-truncate"><?= e($d['project_name'] . ' — ' . $d['label']) ?></div>
+                                        <div class="small text-secondary"><?= e(projects_date_span($d['start_at'], $d['end_at'])) ?><?= $d['manager_name'] !== '' ? ' · ' . e($d['manager_name']) : '' ?></div>
+                                    </div>
+                                </div>
+                            </a>
+                        <?php endforeach; ?>
+                    <?php endif; ?>
                 </div>
             <?php endif; ?>
         </div>
