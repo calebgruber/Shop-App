@@ -500,13 +500,22 @@ function projects_order_scan(array $project): array
 {
     $pid = (int) $project['id'];
     $barcode = str_in('barcode', 190);
+    $selected = input('asset_id', '');
+    $assetId = null;
+    if ($selected !== '') {
+        if ((!is_string($selected) && !is_int($selected)) || !preg_match('/^[1-9]\d*$/D', (string)$selected)
+            || filter_var($selected, FILTER_VALIDATE_INT, ['options'=>['min_range'=>1]]) === false) {
+            throw new InvalidArgumentException('Select a valid stock item.');
+        }
+        $assetId = (int)$selected;
+    }
     $operation = enum_in('operation', ['prep','pick','dispatch','return','qc'], '');
     $quantity = projects_order_quantity(input('quantity', '1'));
     $key = str_in('request_key', 64);
-    if (!$barcode || !$operation || !preg_match('/^[a-zA-Z0-9-]{16,64}$/D', $key)) {
-        throw new InvalidArgumentException('Enter a barcode, operation and valid request key.');
+    if (($barcode !== '') === ($assetId !== null) || !$operation || !preg_match('/^[a-zA-Z0-9-]{16,64}$/D', $key)) {
+        throw new InvalidArgumentException('Enter a barcode or select one stock item, an operation and a valid request key.');
     }
-    return projects_order_transaction(function () use ($project, $pid, $barcode, $operation, $quantity, $key) {
+    return projects_order_transaction(function () use ($project, $pid, $barcode, $assetId, $operation, $quantity, $key) {
         assets_lock_identifiers();
         DB::one('SELECT id FROM projects WHERE id=? FOR UPDATE',[$pid]);
         $project = projects_load($pid);
@@ -516,16 +525,17 @@ function projects_order_scan(array $project): array
         $previous = DB::one('SELECT * FROM project_asset_operations WHERE project_id=? AND request_key=?', [$pid, $key]);
         if ($previous) {
             $receipt = json_decode($previous['receipt_json'], true);
-            $sameCode = isset($receipt['scanned_code']) ? $receipt['scanned_code'] === $barcode
+            $sameCode = $assetId !== null ? (int)($receipt['selected_asset_id'] ?? 0) === $assetId
+                : !isset($receipt['selected_asset_id']) && (isset($receipt['scanned_code']) ? $receipt['scanned_code'] === $barcode
                 : (in_array($barcode,[$receipt['tag'] ?? '',DB::value('SELECT serial FROM assets WHERE id=?',[$previous['asset_id']])],true)
-                    || DB::value('SELECT 1 FROM asset_barcodes WHERE asset_id=? AND value=?',[$previous['asset_id'],$barcode]));
+                    || DB::value('SELECT 1 FROM asset_barcodes WHERE asset_id=? AND value=?',[$previous['asset_id'],$barcode])));
             if ($previous['operation'] !== $operation || (int)$previous['quantity'] !== $quantity || !$sameCode) {
                 throw new InvalidArgumentException('Request key was already used for a different operation.');
             }
             return ['level' => 'warning', 'message' => 'Already recorded; retry did not change stock.', 'receipt' => projects_order_public_receipt($receipt), 'operation_id'=>(int)$previous['id']];
         }
-        $show = DB::one('SELECT o.project_id,p.name FROM project_orders o JOIN projects p ON p.id=o.project_id WHERE o.barcode=? AND p.deleted_at IS NULL', [$barcode]);
-        if (!$show && preg_match('/^SHOW-([1-9]\d*)$/D', $barcode, $match)) {
+        $show = $assetId === null ? DB::one('SELECT o.project_id,p.name FROM project_orders o JOIN projects p ON p.id=o.project_id WHERE o.barcode=? AND p.deleted_at IS NULL', [$barcode]) : null;
+        if ($assetId === null && !$show && preg_match('/^SHOW-([1-9]\d*)$/D', $barcode, $match)) {
             $show = DB::one(
                 'SELECT p.id AS project_id,p.name FROM projects p WHERE p.id=? AND p.deleted_at IS NULL
                  AND NOT EXISTS(SELECT 1 FROM project_orders o WHERE o.project_id=p.id)
@@ -550,7 +560,9 @@ function projects_order_scan(array $project): array
         if (empty($header['created_at']) && !$legacy && !in_array($operation,['return','qc'],true)) {
             throw new InvalidArgumentException('Create the initial order before processing stock.');
         }
-        $hits = DB::all('SELECT DISTINCT a.id,a.asset_type_id,t.tracking_mode,(a.serial=?) AS serial_match FROM assets a JOIN asset_types t ON t.id=a.asset_type_id LEFT JOIN asset_barcodes b ON b.asset_id=a.id WHERE a.deleted_at IS NULL AND (a.tag=? OR a.serial=? OR b.value=?) ORDER BY a.id', [$barcode,$barcode,$barcode,$barcode]);
+        $hits = $assetId !== null
+            ? DB::all('SELECT a.id,a.asset_type_id,t.tracking_mode,0 AS serial_match FROM assets a JOIN asset_types t ON t.id=a.asset_type_id WHERE a.id=? AND a.deleted_at IS NULL', [$assetId])
+            : DB::all('SELECT DISTINCT a.id,a.asset_type_id,t.tracking_mode,(a.serial=?) AS serial_match FROM assets a JOIN asset_types t ON t.id=a.asset_type_id LEFT JOIN asset_barcodes b ON b.asset_id=a.id WHERE a.deleted_at IS NULL AND (a.tag=? OR a.serial=? OR b.value=?) ORDER BY a.id', [$barcode,$barcode,$barcode,$barcode]);
         if (!$hits) {
             throw new InvalidArgumentException('No item found. Use manual tag, serial or barcode lookup.');
         }
@@ -575,6 +587,9 @@ function projects_order_scan(array $project): array
             $assets[] = $asset;
         }
         $first = $assets[0];
+        if ($assetId !== null) {
+            $barcode = (string)$first['tag'];
+        }
         $orderLine = DB::one('SELECT * FROM project_order_lines WHERE project_id=? AND asset_type_id=?', [$pid,$first['asset_type_id']]);
         if ($preparesStock && !$legacy && $orderLine) {
             $prepared = (int) DB::value('SELECT COALESCE(SUM(pa.prepared_quantity),0) FROM project_assets pa JOIN assets a ON a.id=pa.asset_id WHERE pa.project_id=? AND a.asset_type_id=?', [$pid,$first['asset_type_id']]);
@@ -642,6 +657,9 @@ function projects_order_scan(array $project): array
         unset($allocation);
         $allocation = $allocations[0];
         $receipt = ['project_id'=>$pid,'show_name'=>$project['name'],'asset_id'=>$allocation['asset_id'],'asset_type_id'=>(int)$first['asset_type_id'],'tag'=>$allocation['tag'],'product'=>$first['name'],'category_name'=>projects_order_categories()[$first['category_id']] ?? null,'unit_cost'=>$allocation['unit_cost'],'operation'=>$operation,'quantity'=>$quantity,'state'=>$allocation['state'],'actor_id'=>auth_id(),'at'=>date('c'),'scanned_code'=>$barcode,'allocations'=>$allocations];
+        if ($assetId !== null) {
+            $receipt['selected_asset_id'] = $assetId;
+        }
         $receipt['contact_name'] = $project['contact_name'] ?? $project['client_name'] ?? null;
         $receipt['components'] = projects_order_components()[$first['asset_type_id']] ?? [];
         $receipt['linked_accessories'] = array_values(array_filter(projects_order_linked_accessories()[$first['asset_type_id']] ?? [],fn($link)=>in_array((int)$link['source_asset_id'],array_column($allocations,'asset_id'),true)));

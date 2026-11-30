@@ -17,6 +17,23 @@ $project = $pid ? projects_load($pid) : null;
 if ($pid && !$project) {
     $selectionError = 'Show not found or deleted. Select another show.';
 }
+if (query('operations_api') === 'items') {
+    require_perm('operations.manage');
+    if (!$project) {
+        json_response(['error'=>'Select a valid show first.'],422);
+    }
+    $term = str_in('q', 100, 'get');
+    $items = DB::all('SELECT a.id,a.tag,a.serial,a.archived,t.name,t.tracking_mode
+        FROM assets a JOIN asset_types t ON t.id=a.asset_type_id
+        WHERE a.deleted_at IS NULL
+          AND (EXISTS (SELECT 1 FROM project_order_lines l WHERE l.project_id=? AND l.asset_type_id=a.asset_type_id)
+            OR EXISTS (SELECT 1 FROM project_assets pa WHERE pa.project_id=? AND pa.asset_id=a.id))
+          AND (INSTR(LOWER(t.name),LOWER(?))>0 OR INSTR(LOWER(a.tag),LOWER(?))>0 OR INSTR(LOWER(COALESCE(a.serial,\'\')),LOWER(?))>0
+            OR EXISTS (SELECT 1 FROM asset_barcodes b WHERE b.asset_id=a.id AND INSTR(LOWER(b.value),LOWER(?))>0))
+        ORDER BY t.name,a.tag,a.id LIMIT 51', [$pid,$pid,...array_fill(0,4,$term)]);
+    $more = count($items) > 50;
+    json_response(['items'=>array_slice($items,0,50),'more'=>$more]);
+}
 if (query('operations_api') === 'live') {
     if (!$project) {
         json_response(['error'=>'Select a valid show first.'],422);

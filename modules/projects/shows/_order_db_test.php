@@ -48,9 +48,9 @@ $reject = function (callable $fn,string $name) use ($assert): void {
 $save = function (int $pid,string $action,int $version,array $lines,array $extra=[],?array $asUser=null) use ($user): array {
     $asUser ??= $user;
     $post = $extra + ['action'=>$action,'version'=>(string)$version,'lines'=>json_encode($lines),'_csrf'=>'regression-token'];
-    $endpoint = $action === 'live' ? APP_ROOT.'/modules/operations/_workflow.php' : __DIR__.'/_order_actions.php';
-    $request = $action === 'live'
-        ? '$_POST=[];$_GET=["show_id"=>'.$pid.',"operations_api"=>"live","after_id"=>'.(int)($extra['after_id'] ?? 0).'];$scanOperation="prep";'
+    $endpoint = in_array($action, ['live','items'], true) ? APP_ROOT.'/modules/operations/_workflow.php' : __DIR__.'/_order_actions.php';
+    $request = in_array($action, ['live','items'], true)
+        ? '$_POST=[];$_GET='.var_export(['show_id'=>$pid,'operations_api'=>$action,'after_id'=>(int)($extra['after_id'] ?? 0),'q'=>$extra['q'] ?? ''],true).';$scanOperation="prep";'
         : '$_POST='.var_export($post,true).';';
     $code = 'require '.var_export(APP_ROOT.'/app/bootstrap.php',true).';require '.var_export(__DIR__.'/../_lib.php',true).';'
         .'$u=DB::one("SELECT id,password_hash FROM users WHERE id=?",['.(int)$asUser['id'].']);'
@@ -212,6 +212,42 @@ try {
     $orderedA=DB::insert('assets',['asset_type_id'=>$draftType,'tag'=>$orderedTag,'quantity'=>2]);
     $orderedB=DB::insert('assets',['asset_type_id'=>$draftType,'tag'=>$orderedTag,'quantity'=>3]);
     $assets[]=$orderedA; $assets[]=$orderedB;
+    $manualShow = DB::insert('projects',['name'=>'Manual search flow '.bin2hex(random_bytes(4))]);
+    $projects[] = $manualShow;
+    projects_order_header($manualShow,true);
+    DB::update('project_orders',['created_at'=>date('Y-m-d H:i:s'),'version'=>1],['project_id'=>$manualShow]);
+    $manualType = DB::insert('asset_types',['name'=>'Manual unique product '.bin2hex(random_bytes(4)),'tracking_mode'=>'bulk']);
+    $types[] = $manualType;
+    $manualTag = 'MANUAL-'.bin2hex(random_bytes(8));
+    $manualA = DB::insert('assets',['asset_type_id'=>$manualType,'tag'=>$manualTag,'quantity'=>2]);
+    $manualB = DB::insert('assets',['asset_type_id'=>$manualType,'tag'=>$manualTag,'quantity'=>2]);
+    $assets[] = $manualA; $assets[] = $manualB;
+    DB::insert('project_order_lines',['project_id'=>$manualShow,'asset_type_id'=>$manualType,'required_quantity'=>4]);
+    $search = $save($manualShow,'items',0,[],['q'=>$manualTag]);
+    $assert(count($search['items'])===2 && array_column($search['items'],'id')===[$manualA,$manualB],'search returns distinct batches for a shared tag');
+    $assert($save($manualShow,'items',0,[],['q'=>'not-present-'.bin2hex(random_bytes(8))])['items']===[],'search excludes unrelated stock');
+    $manualKey = bin2hex(random_bytes(16));
+    $_POST=['asset_id'=>(string)$manualB,'operation'=>'prep','quantity'=>'2','request_key'=>$manualKey];
+    $manual = projects_order_scan(projects_load($manualShow));
+    $assert($manual['receipt']['selected_asset_id']===$manualB && array_column($manual['receipt']['allocations'],'asset_id')===[$manualB], 'manual selection processes the chosen shared-tag batch only');
+    $assert(projects_order_scan(projects_load($manualShow))['operation_id']===$manual['operation_id'],'manual selection retry is idempotent');
+    $_POST['asset_id']=(string)$manualA;
+    $reject(fn()=>projects_order_scan(projects_load($manualShow)),'manual retry key cannot select another item');
+    $_POST=['barcode'=>$manualTag,'operation'=>'prep','quantity'=>'2','request_key'=>$manualKey];
+    $reject(fn()=>projects_order_scan(projects_load($manualShow)),'barcode cannot reuse a manual request key');
+    $_POST=['asset_id'=>(string)$manualA,'barcode'=>$manualTag,'operation'=>'prep','quantity'=>'1','request_key'=>bin2hex(random_bytes(16))];
+    $reject(fn()=>projects_order_scan(projects_load($manualShow)),'manual selection rejects mixed identities');
+    $_POST=['asset_id'=>(string)$manualA,'operation'=>'pick','quantity'=>'1','request_key'=>bin2hex(random_bytes(16))];
+    $reject(fn()=>projects_order_scan(projects_load($manualShow)),'manual selection enforces previous stage');
+    DB::update('assets',['archived'=>1],['id'=>$manualA]);
+    $_POST['operation']='prep';
+    $reject(fn()=>projects_order_scan(projects_load($manualShow)),'manual preparation rejects archived stock');
+    DB::update('assets',['archived'=>0],['id'=>$manualA]);
+    foreach (['pick','dispatch','return','qc'] as $step) {
+        $_POST=['asset_id'=>(string)$manualB,'operation'=>$step,'quantity'=>'2','request_key'=>bin2hex(random_bytes(16))];
+        $result=projects_order_scan(projects_load($manualShow));
+        $assert($result['receipt']['asset_id']===$manualB,'manual selection records '.$step.' using the regular lifecycle');
+    }
     $alias='ALIAS-'.bin2hex(random_bytes(8));
     DB::insert('asset_barcodes',['asset_id'=>$orderedA,'value'=>$alias,'type'=>'CODE_128']);
     DB::insert('asset_barcodes',['asset_id'=>$orderedB,'value'=>$alias,'type'=>'CODE_128']);

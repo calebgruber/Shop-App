@@ -5,7 +5,7 @@ $scanOperation ??= 'prep';
 $endpoint ??= url('operations/'.$scanOperation,['show_id'=>$pid]);
 $orderHeader = projects_order_header($pid);
 $scanLines = DB::all('SELECT pa.*,a.tag,a.asset_type_id,t.name FROM project_assets pa JOIN assets a ON a.id=pa.asset_id JOIN asset_types t ON t.id=a.asset_type_id WHERE pa.project_id=? ORDER BY t.name,a.tag', [$pid]);
-$lookup = DB::all('SELECT a.asset_type_id,a.tag,a.serial,b.value AS barcode,t.name,t.tracking_mode FROM assets a JOIN asset_types t ON t.id=a.asset_type_id LEFT JOIN asset_barcodes b ON b.asset_id=a.id WHERE a.deleted_at IS NULL AND (EXISTS (SELECT 1 FROM project_order_lines l WHERE l.project_id=? AND l.asset_type_id=t.id) OR EXISTS (SELECT 1 FROM project_assets pa WHERE pa.project_id=? AND pa.asset_id=a.id)) ORDER BY t.name,a.tag LIMIT 5000', [$pid,$pid]);
+$lookup = DB::all('SELECT a.id,a.asset_type_id,a.tag,a.serial,b.value AS barcode,t.name,t.tracking_mode FROM assets a JOIN asset_types t ON t.id=a.asset_type_id LEFT JOIN asset_barcodes b ON b.asset_id=a.id WHERE a.deleted_at IS NULL AND (EXISTS (SELECT 1 FROM project_order_lines l WHERE l.project_id=? AND l.asset_type_id=t.id) OR EXISTS (SELECT 1 FROM project_assets pa WHERE pa.project_id=? AND pa.asset_id=a.id)) ORDER BY t.name,a.tag LIMIT 5000', [$pid,$pid]);
 $scanProducts = projects_operation_products($pid);
 $enabledSteps = projects_operation_steps($pid);
 $operations = DB::all('SELECT id,receipt_json,created_at FROM project_asset_operations WHERE project_id=? ORDER BY id DESC LIMIT 100', [$pid]);
@@ -160,6 +160,15 @@ html[data-bs-theme="dark"] #showScanPanel:fullscreen #scanSingleProduct .scan-si
         <div class="col-md-6"><label for="scanBarcode" class="form-label">Focused scan box / manual lookup</label><input id="scanBarcode" type="text" class="form-control form-control-lg" maxlength="190" autocomplete="off" autofocus list="scanManualItems" placeholder="Scan barcode or enter exact tag / serial" required><datalist id="scanManualItems"><?php foreach($lookup as $item): ?><option value="<?= e($item['tag']) ?>"><?= e($item['name'] . ' · ' . ($item['serial'] ?: $item['tracking_mode'])) ?></option><?php endforeach; ?></datalist></div>
         <div class="col-md-2"><button class="btn btn-primary w-100" id="scanSubmit" type="submit">Record operation</button></div>
     </form>
+    <div class="mt-3">
+        <label for="scanItemSearch" class="form-label">Search stock by product, tag, serial or barcode</label>
+        <input id="scanItemSearch" type="search" class="form-control" maxlength="100" autocomplete="off" placeholder="Search items on this show">
+        <div id="scanItemResults" class="list-group mt-2" aria-label="Matching stock items"></div>
+        <p id="scanItemSearchStatus" class="text-secondary small mt-1" role="status">Search to select a physical stock item.</p>
+        <p id="scanItemSelection" class="small" aria-live="polite">No stock item selected.</p>
+        <button type="button" class="btn btn-primary" id="scanAddItem" disabled>Record selected item</button>
+        <span class="text-secondary small">Uses the operation and quantity above. Select the specific stock item, especially for serialised products.</span>
+    </div>
     <?php else: ?><div class="alert alert-info">Scanning requires operations management permission.</div><?php endif; ?>
     <div class="alert alert-info mt-3" id="scanStatus" role="status" aria-live="assertive">Ready. Choose an operation, then scan.</div>
     <p id="scanLiveStatus" class="text-secondary small" role="status">Counters and receipts refresh every five seconds while this page is visible.</p>
@@ -342,24 +351,76 @@ html[data-bs-theme="dark"] #showScanPanel:fullscreen #scanSingleProduct .scan-si
                 if(!ids.includes(result.operation_id)) ids.push(result.operation_id);
                 warnings.delete(Number(result.receipt.asset_type_id)); saveSession(); renderProducts();
             }
+            if(pending.asset_id) {
+                selectedItem = null;
+                document.getElementById('scanAddItem').disabled = true;
+                document.getElementById('scanItemSelection').textContent = 'No stock item selected.';
+                document.getElementById('scanItemSearchStatus').textContent = 'Search to select another stock item.';
+            }
             feedback(result.level,result.message); pending = null; box.value = '';
             if(result.redirect_url) window.location.assign(result.redirect_url);
         } catch(error) {
-            const match=lookup.find(item=>[item.tag,item.serial,item.barcode].includes(pending?.barcode));
+            const match=lookup.find(item=>pending?.asset_id ? Number(item.id)===Number(pending.asset_id) : [item.tag,item.serial,item.barcode].includes(pending?.barcode));
             if(match) { warnings.set(Number(match.asset_type_id),error.message); renderProducts(); }
             feedback('error',error.message + (error.status ? '' : ' Connection interrupted. Retry the same request to avoid duplicate operations.'));
             if(error.status && error.status < 500) pending = null;
             retry.hidden = !pending;
         } finally { busy = false; document.getElementById('scanSubmit').disabled = false; focus(); }
     }
-    form?.addEventListener('submit',event => {
-        event.preventDefault(); if(busy || finishing) return;
+    function recordItem(item) {
+        if(busy || finishing) return;
         unlockAudio();
         if(pending || finishRequest) { feedback('warning','Retry the outstanding scan or finish request before scanning another item.'); return; }
         if((sessionScans[operation()] || []).length>=2000) { feedback('warning','Finish this partial session before recording more scans (2000 scans per receipt).'); return; }
+        if(!document.getElementById('scanQuantity').reportValidity()) return;
         const bytes = new Uint8Array(16); crypto.getRandomValues(bytes);
-        pending = {_csrf:<?= json_encode(csrf_token()) ?>,action:'order_scan',barcode:box.value.trim(),operation:document.getElementById('scanOperation').value,quantity:document.getElementById('scanQuantity').value,request_key:[...bytes].map(x=>x.toString(16).padStart(2,'0')).join('')}; send();
+        pending = {_csrf:<?= json_encode(csrf_token()) ?>,action:'order_scan',...item,operation:document.getElementById('scanOperation').value,quantity:document.getElementById('scanQuantity').value,request_key:[...bytes].map(x=>x.toString(16).padStart(2,'0')).join('')}; send();
+    }
+    form?.addEventListener('submit',event => {
+        event.preventDefault();
+        recordItem({barcode:box.value.trim()});
     });
+    const search = document.getElementById('scanItemSearch'), results = document.getElementById('scanItemResults');
+    let selectedItem = null, searchTimer, searchSequence = 0;
+    async function searchItems() {
+        const sequence = ++searchSequence;
+        const message = document.getElementById('scanItemSearchStatus');
+        message.textContent = 'Searching…';
+        try {
+            const endpoint = <?= json_encode($endpoint,JSON_HEX_TAG) ?>;
+            const response = await fetch(endpoint+(endpoint.includes('?')?'&':'?')+new URLSearchParams({operations_api:'items',q:search.value.trim()}),{headers:{Accept:'application/json'},cache:'no-store'});
+            if (!response.ok) throw new Error('Search unavailable. Try again.');
+            const data = await response.json();
+            if (sequence !== searchSequence) return;
+            results.replaceChildren();
+            data.items.forEach(item => {
+                const button = document.createElement('button');
+                button.type = 'button'; button.className = 'list-group-item list-group-item-action';
+                button.textContent = item.name+' · '+item.tag+(item.serial ? ' · Serial: '+item.serial : '')+' · '+item.tracking_mode+(Number(item.archived) ? ' · Archived' : '');
+                button.addEventListener('click',() => {
+                    searchSequence++;
+                    selectedItem = item;
+                    document.getElementById('scanItemSelection').textContent = 'Selected: '+button.textContent;
+                    document.getElementById('scanAddItem').disabled = false;
+                    results.replaceChildren();
+                    message.textContent = 'Stock selected. Check the operation and quantity, then record it.';
+                });
+                results.append(button);
+            });
+            message.textContent = data.items.length ? (data.more ? 'Showing 50 results; refine your search for more.' : 'Select a stock item.') : 'No matching stock on this show.';
+        } catch(error) {
+            if (sequence === searchSequence) { results.replaceChildren(); message.textContent = 'Search unavailable. Try again.'; }
+        }
+    }
+    search?.addEventListener('input',() => {
+        searchSequence++; clearTimeout(searchTimer);
+        selectedItem = null; document.getElementById('scanAddItem').disabled = true;
+        document.getElementById('scanItemSelection').textContent = 'No stock item selected.';
+        results.replaceChildren();
+        searchTimer = setTimeout(searchItems,250);
+    });
+    search?.addEventListener('focus',() => { if (!selectedItem && !results.children.length) searchItems(); });
+    document.getElementById('scanAddItem')?.addEventListener('click',() => { if(selectedItem) recordItem({asset_id:String(selectedItem.id)}); });
     box?.addEventListener('keydown',event => {
         if(event.key !== 'Enter' || event.repeat || event.isComposing || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey
             || document.fullscreenElement !== panel || !panel.classList.contains('scan-view-single') || !allComplete || finishedComplete || box.value.trim()) return;

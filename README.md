@@ -359,6 +359,7 @@ php -S localhost:8000 -t . tests/dev-router.php   # local dev server (Apache use
 php tests/run.php                                  # run the test-suite
 php tests/availability-fullscreen.php               # fullscreen interaction regressions (requires Node)
 node tests/scan-fullscreen.js                        # scanner fullscreen progression and controls
+node tests/scan-search.js                            # operation stock search and selection
 php tests/operation-revision.php                    # current-order revision labels (requires PDO SQLite)
 php modules/assets/_inventory_test.php              # inventory/barcode/category checks
 php modules/projects/shows/_order_test.php           # order/scan/revision checks
