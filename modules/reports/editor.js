@@ -191,15 +191,17 @@
                 table.style.borderSpacing = s.cell_spacing + 'px';
                 const columns = node('colgroup');
                 const widths = (reference ? s.reference_widths : s.column_widths).slice(0, count);
-                for (const width of widths) {
-                    const col = node('col'); col.style.width = (width / widths.reduce((sum, w) => sum + w, 0) * 100) + '%'; columns.append(col);
+                const percent = widths.map(width => Math.round(width / widths.reduce((sum, w) => sum + w, 0) * 1e6) / 1e4);
+                const align = (reference ? ['document-center', 'document-text-col', 'document-text-col', 'document-num', 'document-num'] : ['document-text-col', 'document-num', 'document-num', 'document-num']).slice(0, count);
+                for (const width of percent) {
+                    const col = node('col'); col.style.width = width + '%'; columns.append(col);
                 }
                 table.append(columns);
                 const head = node('thead');
                 const header = node('tr');
                 const tableFont = font; font *= .9;
-                for (const label of (reference ? ['Line', 'ITEM', 'Description', 'Qty.', 'Item Cost'] : ['Equipment', 'Total qty', 'Unit cost', 'Line total']).slice(0, count)) {
-                    const th = node('th', label); cellStyle(th, 'table_header');
+                for (const [i, label] of (reference ? ['Line', 'ITEM', 'Description', 'Qty.', 'Item Cost'] : ['Equipment', 'Total qty', 'Unit cost', 'Line total']).slice(0, count).entries()) {
+                    const th = node('th', label, align[i]); th.style.width = percent[i] + '%'; cellStyle(th, 'table_header');
                     th.style.backgroundColor = s.table_header_background; th.style.color = s.table_header_color; header.append(th);
                 }
                 if (!reference) { head.append(header); table.append(head); }
@@ -224,7 +226,7 @@
                     const values = reference ? [part.continuation ? '' : rowIndex, part.name, part.description, part.continuation ? '' : row.quantity, part.continuation ? '' : restricted ? 'Restricted' : currency(row.unit_cost)]
                         : [parts.length === 1 ? row.name : part.name, part.continuation ? '' : row.quantity, part.continuation ? '' : restricted ? 'Restricted' : currency(row.unit_cost), part.continuation ? '' : restricted ? 'Restricted' : currency(row.quantity * row.unit_cost)];
                     for (const [i, value] of values.slice(0, count).entries()) {
-                        const td = node('td', String(value)); cellStyle(td); td.style.backgroundColor = background;
+                        const td = node('td', String(value), align[i]); cellStyle(td); td.style.backgroundColor = background;
                         if (reference && i === 2 || i === (reference ? 1 : 0)) td.style.whiteSpace = 'pre-line';
                         if (!reference && parts.length === 1 && i === 0 && rowDetails(row).length) {
                             td.append(node('br'));

@@ -20,6 +20,16 @@ if (!str_contains($html, '<div class="document-preview-sticky">')
     || !str_contains($html, '@media(min-width:992px){.document-preview-sticky{position:sticky;')) {
     throw new RuntimeException('Template preview must stay sticky beside the editor on desktop.');
 }
+$editorSource = file_get_contents($root . '/modules/reports/editor.js');
+$documentSource = file_get_contents($root . '/modules/reports/_documents.php');
+foreach (["['document-center', 'document-text-col', 'document-text-col', 'document-num', 'document-num']", "['document-text-col', 'document-num', 'document-num', 'document-num']"] as $alignmentClasses) {
+    if (!str_contains($editorSource, $alignmentClasses) || !str_contains($documentSource, $alignmentClasses)) {
+        throw new RuntimeException('Editor preview must use the same header/data alignment classes as documents.');
+    }
+}
+if (!str_contains($editorSource, "th.style.width = percent[i] + '%'")) {
+    throw new RuntimeException('Editor preview header cells must carry the column widths.');
+}
 $javascript = <<<'JS'
 const assert = require('node:assert/strict'), vm = require('node:vm');
 const initial = __INITIAL__, elements = new Map();

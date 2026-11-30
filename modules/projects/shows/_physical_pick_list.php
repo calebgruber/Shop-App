@@ -55,7 +55,7 @@ page([
         <p class="d-print-none text-secondary">This list shows physical allocations, not the order revision or unprepared product demand.</p>
         <div class="document-content-block" style="<?= e($physicalBlockStyle('items')) ?>"><table style="table-layout:fixed;border-collapse:<?= $physicalStyles['cell_spacing'] ? 'separate' : 'collapse' ?>;border-spacing:<?= (int)$physicalStyles['cell_spacing'] ?>px">
             <colgroup><?php foreach ([5, 5, 15, 35, 15, 25] as $width): ?><col style="width:<?= $width ?>%"><?php endforeach; ?></colgroup>
-            <?php $physicalHeader = static function () use ($physicalStyles, $physicalFont): void { ?><tr class="document-column-header"><?php foreach (['Out', 'In', 'Tag', 'Item', 'Serial', 'Comment'] as $label): ?><th style="<?= e(document_cell_style($physicalStyles, 'table_header', $physicalFont('items') * .9)) ?>background:<?= e($physicalStyles['table_header_background']) ?>;color:<?= e($physicalStyles['table_header_color']) ?>"><?= e($label) ?></th><?php endforeach; ?></tr><?php }; ?>
+            <?php $physicalHeader = static function () use ($physicalStyles, $physicalFont): void { ?><tr class="document-column-header"><?php foreach (['Out', 'In', 'Tag', 'Item', 'Serial', 'Comment'] as $i => $label): ?><th class="<?= $i < 2 ? 'document-center' : 'document-text-col' ?>" style="width:<?= [5, 5, 15, 35, 15, 25][$i] ?>%;<?= e(document_cell_style($physicalStyles, 'table_header', $physicalFont('items') * .9)) ?>background:<?= e($physicalStyles['table_header_background']) ?>;color:<?= e($physicalStyles['table_header_color']) ?>"><?= e($label) ?></th><?php endforeach; ?></tr><?php }; ?>
             <?php if ($physicalStyles['layout'] === 'legacy'): ?><thead><?php $physicalHeader(); ?></thead><?php endif; ?>
             <tbody>
             <?php $physicalRowIndex = 0; ?>
@@ -64,7 +64,7 @@ page([
                 <?php if ($physicalStyles['layout'] === 'reference') $physicalHeader(); ?>
                 <?php foreach ($rows as $line): ?>
                     <?php $physicalBackground = $physicalStyles['alternate_rows'] && $physicalRowIndex++ % 2 ? $physicalStyles['alternate_background'] : $physicalStyles['row_background']; ?>
-                    <tr class="document-item"><?php foreach (['☐', '☐', $line['tag'], $line['type_name'] . ' × ' . (int)$line['quantity'], $line['serial'], $line['comment']] as $value): ?><td style="<?= e(document_cell_style($physicalStyles, 'item', $physicalFont('items') * .9)) ?>background:<?= e($physicalBackground) ?>"><?= e($value) ?></td><?php endforeach; ?></tr>
+                    <tr class="document-item"><?php foreach (['☐', '☐', $line['tag'], $line['type_name'] . ' × ' . (int)$line['quantity'], $line['serial'], $line['comment']] as $i => $value): ?><td class="<?= $i < 2 ? 'document-center' : 'document-text-col' ?>" style="<?= e(document_cell_style($physicalStyles, 'item', $physicalFont('items') * .9)) ?>background:<?= e($physicalBackground) ?>"><?= e($value) ?></td><?php endforeach; ?></tr>
                 <?php endforeach; ?>
             <?php endforeach; ?>
             </tbody>

@@ -533,6 +533,24 @@ $referenceCodeHtml = document_render(document_defaults('pick-receipt'), $codeDat
 $legacyCodeDefinition = document_defaults('pick-receipt');
 $legacyCodeDefinition['styles']['layout'] = 'legacy';
 $legacyCodeHtml = document_render($legacyCodeDefinition, $codeData);
+// Printed and downloaded paperwork uses narrow margins and aligns headers with data.
+$documentCss = file_get_contents(__DIR__ . '/documents.css');
+doc_check('browser print uses narrow page margins and full paper width', str_contains($documentCss, '@page{size:auto;margin:8mm}') && !str_contains($documentCss, 'margin:15mm')
+    && str_contains($documentCss, '.document-print .document-paper{border:0;padding:0!important;margin:0;width:100%;max-width:none!important'));
+doc_check('PDF download uses narrow page margins', str_contains(file_get_contents(__DIR__ . '/_documents.php'), "'@page{margin:8mm}") && !str_contains(file_get_contents(__DIR__ . '/_documents.php'), 'margin:15mm'));
+doc_check('header and data cells share explicit alignment rules', str_contains($documentCss, '.document-paper table th,.document-paper table td{text-align:left;') && str_contains($documentCss, '.document-paper table .document-num{text-align:right}'));
+$alignmentDefinition = document_defaults('pick-receipt');
+foreach ([['reference', true], ['legacy', true], ['reference', false], ['legacy', false]] as [$alignmentLayout, $alignmentFinance]) {
+    $alignmentDefinition['styles']['layout'] = $alignmentLayout;
+    $alignmentHtml = document_render($alignmentDefinition, ['finance' => $alignmentFinance, 'rows' => [['category' => 'Control', 'name' => 'Desk', 'quantity' => 2, 'unit_cost' => 5, 'category_code' => 'CON']]] + $codeData);
+    preg_match('/<tr class="document-column-header">(.*?)<\/tr>/s', $alignmentHtml, $alignmentHeader);
+    preg_match('/<tr class="document-item">(.*?)<\/tr>/s', $alignmentHtml, $alignmentRow);
+    preg_match_all('/<th class="([^"]+)" style="width:([\d.]+)%/', $alignmentHeader[1] ?? '', $alignmentTh);
+    preg_match_all('/<td class="([^"]+)"/', $alignmentRow[1] ?? '', $alignmentTd);
+    preg_match_all('/<col style="width:([\d.]+)%">/', $alignmentHtml, $alignmentCols);
+    doc_check("$alignmentLayout " . ($alignmentFinance ? 'finance' : 'no-finance') . ' header cells match data column alignment and widths',
+        $alignmentTh[1] && $alignmentTh[1] === $alignmentTd[1] && $alignmentTh[2] === $alignmentCols[1] && in_array('document-num', $alignmentTd[1], true));
+}
 doc_check('reference description column shows category code before includes', str_contains($referenceCodeHtml, 'CONSOLE - DIGITAL<br />' . "\n" . 'Includes 1 × PSU'));
 doc_check('legacy description line shows category code before includes', str_contains($legacyCodeHtml, 'Desk<br><small>CONSOLE - DIGITAL<br>Includes 1 × PSU</small>'));
 $pdo->exec("ALTER TABLE asset_categories ADD COLUMN short_name TEXT");

@@ -714,6 +714,13 @@ function document_item_fragments(array $row, array $s, array $block): array
     return $out;
 }
 
+/** Per-column alignment classes, shared by header and data cells so they always line up. */
+function document_item_column_classes(bool $reference): array
+{
+    return $reference ? ['document-center', 'document-text-col', 'document-text-col', 'document-num', 'document-num']
+        : ['document-text-col', 'document-num', 'document-num', 'document-num'];
+}
+
 function document_render(array $definition, array $data): string
 {
     $definition = document_definition($definition);
@@ -775,12 +782,14 @@ function document_render(array $definition, array $data): string
                 $count = $data['finance'] ? ($reference ? 5 : 4) : ($reference ? 4 : 2);
                 $html .= '<h2>' . $text . '</h2><table style="table-layout:fixed;border-collapse:' . ($s['cell_spacing'] ? 'separate' : 'collapse') . ';border-spacing:' . $s['cell_spacing'] . 'px"><colgroup>';
                 $widths = array_slice($reference ? $s['reference_widths'] : $s['column_widths'], 0, $count);
-                foreach ($widths as $width) {
-                    $html .= '<col style="width:' . ($width / array_sum($widths) * 100) . '%">';
+                $percent = array_map(fn ($width) => round($width / array_sum($widths) * 100, 4), $widths);
+                $align = array_slice(document_item_column_classes($reference), 0, $count);
+                foreach ($percent as $width) {
+                    $html .= '<col style="width:' . $width . '%">';
                 }
                 $header = '<tr class="document-column-header">';
-                foreach (array_slice($reference ? ['Line', 'ITEM', 'Description', 'Qty.', 'Item Cost'] : ['Equipment', 'Total qty', 'Unit cost', 'Line total'], 0, $count) as $label) {
-                    $header .= '<th style="' . document_cell_style($s, 'table_header', $font * .9) . 'background:' . $s['table_header_background'] . ';color:' . $s['table_header_color'] . '">' . $label . '</th>';
+                foreach (array_slice($reference ? ['Line', 'ITEM', 'Description', 'Qty.', 'Item Cost'] : ['Equipment', 'Total qty', 'Unit cost', 'Line total'], 0, $count) as $i => $label) {
+                    $header .= '<th class="' . $align[$i] . '" style="width:' . $percent[$i] . '%;' . document_cell_style($s, 'table_header', $font * .9) . 'background:' . $s['table_header_background'] . ';color:' . $s['table_header_color'] . '">' . $label . '</th>';
                 }
                 $header .= '</tr>';
                 $html .= '</colgroup>' . ($reference ? '<tbody>' : '<thead>' . $header . '</thead><tbody>');
@@ -805,8 +814,8 @@ function document_render(array $definition, array $data): string
                         $lines = document_row_details($r);
                         $values[0] = e($r['name']) . (!$lines ? '' : '<br><small>' . implode('<br>', array_map('e', $lines)) . '</small>');
                     }
-                    foreach ($values as $value) {
-                        $html .= '<td style="' . $cell . 'background:' . $background . '">' . $value . '</td>';
+                    foreach ($values as $i => $value) {
+                        $html .= '<td class="' . $align[$i] . '" style="' . $cell . 'background:' . $background . '">' . $value . '</td>';
                     }
                     $html .= '</tr>';
                     }
@@ -857,12 +866,13 @@ function document_report_render(array $definition, array $data): string
                 $widths = $s['layout'] === 'reference' ? $s['reference_widths'] : $s['column_widths'];
                 $widths = count($columns) <= count($widths) ? array_slice($widths, 0, count($columns)) : array_fill(0, count($columns), 1);
                 $html .= '<h2>' . $text . '</h2><table style="table-layout:fixed;border-collapse:' . ($s['cell_spacing'] ? 'separate' : 'collapse') . ';border-spacing:' . $s['cell_spacing'] . 'px"><colgroup>';
-                foreach ($widths as $width) {
-                    $html .= '<col style="width:' . ($width / array_sum($widths) * 100) . '%">';
+                $percent = array_map(fn ($width) => round($width / array_sum($widths) * 100, 4), $widths);
+                foreach ($percent as $width) {
+                    $html .= '<col style="width:' . $width . '%">';
                 }
                 $html .= '</colgroup><thead><tr>';
-                foreach ($columns as $column) {
-                    $html .= '<th style="' . document_cell_style($s, 'table_header', $font) . 'background:' . $s['table_header_background'] . ';color:' . $s['table_header_color'] . '">' . e($column['label']) . '</th>';
+                foreach (array_values($columns) as $i => $column) {
+                    $html .= '<th class="' . (($column['type'] ?? 'text') === 'money' ? 'document-num' : 'document-text-col') . '" style="width:' . $percent[$i] . '%;' . document_cell_style($s, 'table_header', $font) . 'background:' . $s['table_header_background'] . ';color:' . $s['table_header_color'] . '">' . e($column['label']) . '</th>';
                 }
                 $html .= '</tr></thead><tbody>';
                 foreach ($data['rows'] as $i => $row) {
@@ -870,7 +880,7 @@ function document_report_render(array $definition, array $data): string
                     foreach ($columns as $key => $column) {
                         $value = $row[$key] ?? '';
                         $value = $column['type'] === 'money' && $value !== '' && $value !== null ? money($value) : (string) $value;
-                        $html .= '<td style="' . document_cell_style($s, 'item', $font) . 'background:' . ($s['alternate_rows'] && $i % 2 ? $s['alternate_background'] : $s['row_background']) . '">' . nl2br(e($value)) . '</td>';
+                        $html .= '<td class="' . (($column['type'] ?? 'text') === 'money' ? 'document-num' : 'document-text-col') . '" style="' . document_cell_style($s, 'item', $font) . 'background:' . ($s['alternate_rows'] && $i % 2 ? $s['alternate_background'] : $s['row_background']) . '">' . nl2br(e($value)) . '</td>';
                     }
                     $html .= '</tr>';
                 }
@@ -951,7 +961,7 @@ function document_pdf_bytes(array $definition, array $data): string
         'serif' => 'DejaVu Serif', 'monospace' => 'DejaVu Sans Mono', default => 'DejaVu Sans',
     };
     $css = file_get_contents(__DIR__ . '/documents.css')
-        . '@page{margin:15mm}body{margin:0}.document-paper{font-family:"' . $font . '"!important;border:0;padding:0}'
+        . '@page{margin:8mm}body{margin:0}.document-paper{font-family:"' . $font . '"!important;border:0;padding:0!important;margin:0;width:100%;max-width:none}'
         . '.document-paper h2{color:' . $definition['styles']['accent'] . '}'
         . '.document-paper tr{page-break-inside:avoid}.document-paper thead{display:table-header-group}';
     $html = '<!doctype html><html><head><meta charset="UTF-8"><style>' . $css . '</style></head><body>'
