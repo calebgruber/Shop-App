@@ -16,6 +16,10 @@ fclose($pipes[2]);
 if (proc_close($process) !== 0 || !preg_match('/id="document-editor-data">(.*?)<\/script>/s', $html, $match)) {
     throw new RuntimeException('Could not render editor fixture: ' . $error);
 }
+if (!str_contains($html, '<div class="document-preview-sticky">')
+    || !str_contains($html, '@media(min-width:992px){.document-preview-sticky{position:sticky;')) {
+    throw new RuntimeException('Template preview must stay sticky beside the editor on desktop.');
+}
 $javascript = <<<'JS'
 const assert = require('node:assert/strict'), vm = require('node:vm');
 const initial = __INITIAL__, elements = new Map();

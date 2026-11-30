@@ -316,7 +316,7 @@ doc_check('no external spare/required data', !str_contains($html, 'spare_quantit
 DB::insert('project_order_revisions', ['id' => 10, 'project_id' => 1, 'revision_number' => 1, 'snapshot_json' => json_encode(['project' => ['name' => 'Original show', 'client_name' => 'Legacy client'], 'lines' => [['asset_type_id' => 1, 'name' => 'Original item', 'category_name' => 'Original - Category', 'required_quantity' => 3, 'spare_quantity' => 1, 'rental_price' => 12]]])]);
 $data = document_data(1, 'invoice', 10);
 doc_check('immutable revision identity and quantity', $data['show'] === 'Original show' && $data['rows'][0]['name'] === 'Original item' && $data['rows'][0]['quantity'] === 4);
-doc_check('immutable category path', $data['rows'][0]['category'] === 'Original - Category');
+doc_check('immutable category heading uses only its main category', $data['rows'][0]['category'] === 'Original');
 doc_check('historical legacy client alias remains immutable', $data['contact'] === 'Legacy client' && $data['client'] === 'Legacy client');
 DB::insert('project_order_revisions', ['id' => 11, 'project_id' => 1, 'revision_number' => 2, 'snapshot_json' => json_encode(['project' => ['name' => 'Original empty dates', 'client_name' => null, 'start_at' => null, 'end_at' => null], 'lines' => []])]);
 $emptyRevision = document_data(1, 'invoice', 11);
@@ -348,7 +348,7 @@ foreach ($shared['rows'] as $row) {
 }
 doc_check('shared receipt uses each allocation quantity and cost', count($shared['rows']) === 3 && $byCost['12.5']['quantity'] === 2 && $byCost['7']['quantity'] === 3 && $byCost['0']['quantity'] === 1);
 doc_check('shared receipt preserves recorded identity and details', $shared['show'] === 'Recorded show' && $shared['contact'] === 'Recorded contact'
-    && $byCost['7']['category'] === 'Recorded - Category' && $byCost['7']['name'] === 'Recorded shared product'
+    && $byCost['7']['category'] === 'Recorded' && $byCost['7']['name'] === 'Recorded shared product'
     && in_array('Includes 2 × Original component', $byCost['7']['details'], true)
     && in_array('Linked accessory: Original accessory [OLD]', $byCost['7']['details'], true));
 $cumulative = document_data(1, 'prep-receipt');
@@ -510,22 +510,23 @@ $physicalCustomHtml = ob_get_clean();
 doc_check('physical custom style applies block sizing without grouping away allocations', str_contains($physicalCustomHtml, 'width:75%;min-height:0px;') && str_contains($physicalCustomHtml, 'font-size:10pt') && str_contains($physicalCustomHtml, 'Wash light × 2'));
 doc_check('assets print link opens physical paperwork instead of printing live financial UI', str_contains(file_get_contents(APP_ROOT . '/modules/projects/shows/_tab_assets.php'), "['pick_list' => 1]") && !str_contains(file_get_contents(APP_ROOT . '/modules/projects/shows/_tab_assets.php'), 'data-print'));
 
-// Category short codes: SHORT-SUBSHORT-SUBSUBSHORT with name fallback.
+// Document rows group by top-level category and use only short names in descriptions.
 $codeCategories = [1 => ['name' => 'Control', 'short_name' => 'CONSOLE', 'parent_id' => null], 2 => ['name' => 'Digital', 'short_name' => 'DIGITAL', 'parent_id' => 1],
     3 => ['name' => 'Large frame', 'short_name' => '', 'parent_id' => 2], 4 => ['name' => 'Loose', 'parent_id' => null]];
 doc_check('category code uses short names along ancestor chain', document_category_code($codeCategories, 2) === 'CONSOLE-DIGITAL');
-doc_check('category code falls back to name when short name is empty or missing', document_category_code($codeCategories, 3) === 'CONSOLE-DIGITAL-Large frame' && document_category_code($codeCategories, 4) === 'Loose');
+doc_check('category code omits categories without short names', document_category_code($codeCategories, 3) === 'CONSOLE-DIGITAL' && document_category_code($codeCategories, 4) === '');
 doc_check('category code is blank for uncategorised products', document_category_code($codeCategories, 0) === '' && document_category_code($codeCategories, 99) === '');
 $codeCategories[1]['parent_id'] = 2;
 doc_check('category code cycle terminates', document_category_code($codeCategories, 2) === 'CONSOLE-DIGITAL');
 $codeCategories[1]['parent_id'] = null;
 $codeRows = document_rows([['asset_type_id' => 5, 'name' => 'Desk', 'category_id' => 2, 'quantity' => 1, 'components' => [['name' => 'PSU', 'quantity' => 1]]]], $codeCategories, false);
-doc_check('live rows carry category code separately from included details', $codeRows[0]['category_code'] === 'CONSOLE-DIGITAL' && $codeRows[0]['details'] === ['Includes 1 × PSU']
+doc_check('live rows group under the main category and carry short-name code before included details', $codeRows[0]['category'] === 'Control' && $codeRows[0]['category_code'] === 'CONSOLE-DIGITAL' && $codeRows[0]['details'] === ['Includes 1 × PSU']
     && document_row_details($codeRows[0]) === ['CONSOLE-DIGITAL', 'Includes 1 × PSU']);
 $frozenRows = document_rows([['asset_type_id' => 5, 'name' => 'Desk', 'category_id' => 2, 'category_name' => 'Frozen', 'quantity' => 1]], $codeCategories, false);
-doc_check('frozen snapshot without recorded code leaves code blank', !isset($frozenRows[0]['category_code']) && document_row_details($frozenRows[0]) === []);
+doc_check('frozen row category heading keeps only its main category and derives a short-name code', $frozenRows[0]['category'] === 'Frozen'
+    && $frozenRows[0]['category_code'] === 'CONSOLE-DIGITAL' && document_row_details($frozenRows[0]) === ['CONSOLE-DIGITAL']);
 $recordedRows = document_rows([['asset_type_id' => 5, 'name' => 'Desk', 'category_id' => 2, 'category_name' => 'Frozen', 'category_code' => 'OLD-CODE', 'quantity' => 1]], $codeCategories, false);
-doc_check('frozen snapshot keeps its own recorded code', $recordedRows[0]['category_code'] === 'OLD-CODE');
+doc_check('old recorded category codes are replaced by short names only', $recordedRows[0]['category_code'] === 'CONSOLE-DIGITAL');
 $codeData = ['show' => 'S', 'contact' => '', 'contact_label' => 'Contact', 'business' => 'B', 'business_address' => '', 'dates' => 'D', 'reference' => 'R', 'barcode' => '', 'finance' => false, 'rows' => $codeRows];
 $referenceCodeHtml = document_render(document_defaults('pick-receipt'), $codeData);
 $legacyCodeDefinition = document_defaults('pick-receipt');
@@ -538,8 +539,8 @@ DB::update('asset_categories', ['short_name' => 'LX'], ['id' => 1]);
 DB::update('asset_categories', ['short_name' => 'FIX'], ['id' => 2]);
 DB::insert('project_asset_operations', ['id' => 71, 'project_id' => 1, 'asset_id' => 1, 'operation' => 'qc', 'quantity' => 1, 'receipt_json' => json_encode(['product' => 'Live category item'])]);
 $liveCodeData = document_data(1, 'qc-receipt', 0, 71);
-doc_check('live document data derives category code from the database hierarchy', ($liveCodeData['rows'][0]['category_code'] ?? '') === 'LX-FIX-LED');
-doc_check('historical revision snapshot does not break or gain a live code', !isset(document_data(1, 'shop-order', 10)['rows'][0]['category_code']));
+doc_check('live document data derives category code from short names only', ($liveCodeData['rows'][0]['category_code'] ?? '') === 'LX-FIX');
+doc_check('historical revision derives category descriptions from short names only', (document_data(1, 'shop-order', 10)['rows'][0]['category_code'] ?? '') === 'LX-FIX');
 
 // Default template per action.
 DB::insert('document_templates', ['id' => 60, 'name' => 'Branded pick', 'kind' => 'pick-receipt', 'definition_json' => json_encode(document_defaults('pick-receipt')), 'version' => 1]);

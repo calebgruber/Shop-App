@@ -266,10 +266,12 @@ function document_category_code(array $categories, int $id): string
     while ($id > 0 && isset($categories[$id]) && !isset($seen[$id])) {
         $seen[$id] = true;
         $short = trim((string) ($categories[$id]['short_name'] ?? ''));
-        array_unshift($codes, $short !== '' ? $short : trim((string) ($categories[$id]['name'] ?? '')));
+        if ($short !== '') {
+            array_unshift($codes, $short);
+        }
         $id = (int) ($categories[$id]['parent_id'] ?? 0);
     }
-    return implode('-', array_filter($codes, fn ($code) => $code !== ''));
+    return implode('-', $codes);
 }
 
 /** Description lines: category code first (when known), then included/linked equipment. */
@@ -403,6 +405,18 @@ function document_categories(array $categories, int $id): string
     return $names ? implode(' - ', $names) : 'Uncategorised';
 }
 
+function document_main_category(array $categories, int $id): string
+{
+    $main = '';
+    $seen = [];
+    while ($id > 0 && isset($categories[$id]) && !isset($seen[$id])) {
+        $seen[$id] = true;
+        $main = (string) $categories[$id]['name'];
+        $id = (int) ($categories[$id]['parent_id'] ?? 0);
+    }
+    return $main !== '' ? $main : 'Uncategorised';
+}
+
 function document_rows(array $rows, array $categories, bool $finance): array
 {
     $grouped = [];
@@ -412,12 +426,9 @@ function document_rows(array $rows, array $categories, bool $finance): array
             continue;
         }
         $category = array_key_exists('category_name', $r)
-            ? ((string) $r['category_name'] ?: 'Uncategorised')
-            : document_categories($categories, (int) ($r['category_id'] ?? 0));
-        // Frozen snapshots only show a code they recorded themselves; live rows derive it from the hierarchy.
-        $code = array_key_exists('category_name', $r) || array_key_exists('category_code', $r)
-            ? (is_string($r['category_code'] ?? null) ? $r['category_code'] : '')
-            : document_category_code($categories, (int) ($r['category_id'] ?? 0));
+            ? (explode(' - ', (string) $r['category_name'], 2)[0] ?: 'Uncategorised')
+            : document_main_category($categories, (int) ($r['category_id'] ?? 0));
+        $code = document_category_code($categories, (int) ($r['category_id'] ?? 0));
         $cost = $finance ? max(0, (float) ($r['unit_cost'] ?? 0)) : null;
         $key = json_encode([$category, (int) $r['asset_type_id'], $cost]);
         if (!isset($grouped[$key])) {
