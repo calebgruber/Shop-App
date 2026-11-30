@@ -59,7 +59,7 @@ function asset_rate_sql(): string
 function project_asset_lines(array $project): array
 {
     $rows = DB::all(
-        'SELECT pa.*, a.tag, a.serial, a.asset_type_id, t.name AS type_name, c.name AS category_name, c.color AS category_color, c.icon AS category_icon,
+        'SELECT pa.*, a.tag, a.serial, a.asset_type_id, t.name AS type_name, t.category_id, c.name AS category_name, c.color AS category_color, c.icon AS category_icon,
                 s.name AS assignment_status, s.color AS assignment_color, ' . asset_rate_sql() . '
            FROM project_assets pa
            JOIN assets a ON a.id = pa.asset_id

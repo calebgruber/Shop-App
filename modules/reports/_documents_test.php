@@ -368,7 +368,7 @@ fclose($csvPipes[1]);
 fclose($csvPipes[2]);
 $csvExit = proc_close($csvProcess);
 doc_check('shared receipt CSV exports allocation quantities and line totals', $csvExit === 0 && $csvError === ''
-    && str_contains($csv, ',"Recorded shared product",2,12.5,25') && str_contains($csv, ',"Recorded shared product",3,7,21'));
+    && str_contains($csv, ",\"Recorded shared product · LIG - FIX - LED\",2,12.5,25") && str_contains($csv, ",\"Recorded shared product · LIG - FIX - LED\",3,7,21"));
 foreach (['dispatch', 'qc'] as $i => $operation) {
     $id = 30 + $i;
     DB::insert('project_asset_operations', ['id' => $id, 'project_id' => 1, 'asset_id' => 1, 'operation' => $operation, 'quantity' => 1, 'receipt_json' => json_encode(['product' => ucfirst($operation) . ' original', 'unit_cost' => 7])]);
@@ -501,6 +501,7 @@ require APP_ROOT . '/modules/projects/shows/_physical_pick_list.php';
 $physicalHtml = ob_get_clean();
 doc_check('physical paperwork keeps stock identity and allocation quantities, not order demand', str_contains($physicalHtml, 'TEST-1') && str_contains($physicalHtml, 'Wash light × 2') && str_contains($physicalHtml, 'SERIAL-ORIGINAL') && !str_contains($physicalHtml, 'Original item'));
 doc_check('physical paperwork preserves checks comments delivery and mass without financial values', str_contains($physicalHtml, 'Physical-only comment') && str_contains($physicalHtml, '>Out</th>') && str_contains($physicalHtml, '>In</th>') && str_contains($physicalHtml, '7.0 kg') && str_contains($physicalHtml, 'Keep upright &lt;important&gt;') && str_contains($physicalHtml, 'Deliver:') && str_contains($physicalHtml, 'Return:') && !str_contains($physicalHtml, '£'));
+doc_check('physical paperwork headings show only the main category', (bool) preg_match('/document-category"><th[^>]*>Lighting \(\d+\)</', $physicalHtml) && !preg_match('/document-category"><th[^>]*>(Fixtures|LED) \(/', $physicalHtml));
 doc_check('physical style form stays on physical route and uses advanced selects', str_contains($physicalHtml, 'name="pick_list" value="1"') && str_contains($physicalHtml, 'action="' . e(url('projects/shows/1')) . '"') && str_contains($physicalHtml, 'class="form-select" id="physical-template"'));
 DB::insert('document_templates', ['id' => 40, 'name' => 'Physical custom style', 'kind' => 'pull-sheet', 'definition_json' => json_encode($bounded), 'version' => 1]);
 $_GET['template'] = '40';
@@ -513,34 +514,34 @@ doc_check('assets print link opens physical paperwork instead of printing live f
 // Document rows group by top-level category and use only short names in descriptions.
 $codeCategories = [1 => ['name' => 'Control', 'short_name' => 'CONSOLE', 'parent_id' => null], 2 => ['name' => 'Digital', 'short_name' => 'DIGITAL', 'parent_id' => 1],
     3 => ['name' => 'Large frame', 'short_name' => '', 'parent_id' => 2], 4 => ['name' => 'Loose', 'parent_id' => null]];
-doc_check('category code uses short names along ancestor chain', document_category_code($codeCategories, 2) === 'CONSOLE-DIGITAL');
-doc_check('category code omits categories without short names', document_category_code($codeCategories, 3) === 'CONSOLE-DIGITAL' && document_category_code($codeCategories, 4) === '');
+doc_check('category code uses short names along ancestor chain', document_category_code($codeCategories, 2) === 'CONSOLE - DIGITAL');
+doc_check('category code uses the settings automatic abbreviation for blank short names', document_category_code($codeCategories, 3) === 'CONSOLE - DIGITAL - LF' && document_category_code($codeCategories, 4) === 'LOO');
 doc_check('category code is blank for uncategorised products', document_category_code($codeCategories, 0) === '' && document_category_code($codeCategories, 99) === '');
 $codeCategories[1]['parent_id'] = 2;
-doc_check('category code cycle terminates', document_category_code($codeCategories, 2) === 'CONSOLE-DIGITAL');
+doc_check('category code cycle terminates', document_category_code($codeCategories, 2) === 'CONSOLE - DIGITAL');
 $codeCategories[1]['parent_id'] = null;
 $codeRows = document_rows([['asset_type_id' => 5, 'name' => 'Desk', 'category_id' => 2, 'quantity' => 1, 'components' => [['name' => 'PSU', 'quantity' => 1]]]], $codeCategories, false);
-doc_check('live rows group under the main category and carry short-name code before included details', $codeRows[0]['category'] === 'Control' && $codeRows[0]['category_code'] === 'CONSOLE-DIGITAL' && $codeRows[0]['details'] === ['Includes 1 × PSU']
-    && document_row_details($codeRows[0]) === ['CONSOLE-DIGITAL', 'Includes 1 × PSU']);
+doc_check('live rows group under the main category and carry short-name code before included details', $codeRows[0]['category'] === 'Control' && $codeRows[0]['category_code'] === 'CONSOLE - DIGITAL' && $codeRows[0]['details'] === ['Includes 1 × PSU']
+    && document_row_details($codeRows[0]) === ['CONSOLE - DIGITAL', 'Includes 1 × PSU']);
 $frozenRows = document_rows([['asset_type_id' => 5, 'name' => 'Desk', 'category_id' => 2, 'category_name' => 'Frozen', 'quantity' => 1]], $codeCategories, false);
 doc_check('frozen row category heading keeps only its main category and derives a short-name code', $frozenRows[0]['category'] === 'Frozen'
-    && $frozenRows[0]['category_code'] === 'CONSOLE-DIGITAL' && document_row_details($frozenRows[0]) === ['CONSOLE-DIGITAL']);
+    && $frozenRows[0]['category_code'] === 'CONSOLE - DIGITAL' && document_row_details($frozenRows[0]) === ['CONSOLE - DIGITAL']);
 $recordedRows = document_rows([['asset_type_id' => 5, 'name' => 'Desk', 'category_id' => 2, 'category_name' => 'Frozen', 'category_code' => 'OLD-CODE', 'quantity' => 1]], $codeCategories, false);
-doc_check('old recorded category codes are replaced by short names only', $recordedRows[0]['category_code'] === 'CONSOLE-DIGITAL');
+doc_check('old recorded category codes are replaced by short names only', $recordedRows[0]['category_code'] === 'CONSOLE - DIGITAL');
 $codeData = ['show' => 'S', 'contact' => '', 'contact_label' => 'Contact', 'business' => 'B', 'business_address' => '', 'dates' => 'D', 'reference' => 'R', 'barcode' => '', 'finance' => false, 'rows' => $codeRows];
 $referenceCodeHtml = document_render(document_defaults('pick-receipt'), $codeData);
 $legacyCodeDefinition = document_defaults('pick-receipt');
 $legacyCodeDefinition['styles']['layout'] = 'legacy';
 $legacyCodeHtml = document_render($legacyCodeDefinition, $codeData);
-doc_check('reference description column shows category code before includes', str_contains($referenceCodeHtml, 'CONSOLE-DIGITAL<br />' . "\n" . 'Includes 1 × PSU'));
-doc_check('legacy description line shows category code before includes', str_contains($legacyCodeHtml, 'Desk<br><small>CONSOLE-DIGITAL<br>Includes 1 × PSU</small>'));
+doc_check('reference description column shows category code before includes', str_contains($referenceCodeHtml, 'CONSOLE - DIGITAL<br />' . "\n" . 'Includes 1 × PSU'));
+doc_check('legacy description line shows category code before includes', str_contains($legacyCodeHtml, 'Desk<br><small>CONSOLE - DIGITAL<br>Includes 1 × PSU</small>'));
 $pdo->exec("ALTER TABLE asset_categories ADD COLUMN short_name TEXT");
 DB::update('asset_categories', ['short_name' => 'LX'], ['id' => 1]);
 DB::update('asset_categories', ['short_name' => 'FIX'], ['id' => 2]);
 DB::insert('project_asset_operations', ['id' => 71, 'project_id' => 1, 'asset_id' => 1, 'operation' => 'qc', 'quantity' => 1, 'receipt_json' => json_encode(['product' => 'Live category item'])]);
 $liveCodeData = document_data(1, 'qc-receipt', 0, 71);
-doc_check('live document data derives category code from short names only', ($liveCodeData['rows'][0]['category_code'] ?? '') === 'LX-FIX');
-doc_check('historical revision derives category descriptions from short names only', (document_data(1, 'shop-order', 10)['rows'][0]['category_code'] ?? '') === 'LX-FIX');
+doc_check('live document data derives category code from short names, abbreviating blanks like category settings', ($liveCodeData['rows'][0]['category_code'] ?? '') === 'LX - FIX - LED');
+doc_check('historical revision derives category descriptions from short names only', (document_data(1, 'shop-order', 10)['rows'][0]['category_code'] ?? '') === 'LX - FIX - LED');
 
 // Default template per action.
 DB::insert('document_templates', ['id' => 60, 'name' => 'Branded pick', 'kind' => 'pick-receipt', 'definition_json' => json_encode(document_defaults('pick-receipt')), 'version' => 1]);

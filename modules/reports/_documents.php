@@ -258,20 +258,34 @@ function document_set_default(string $kind, string $key, ?int $userId = null): v
     }
 }
 
-/** Short category code along the ancestor chain, e.g. CONSOLE-DIGITAL. */
+/** Category short name; blank short names use the same automatic abbreviation shown in category settings. */
+function document_category_short_name(array $category): string
+{
+    $short = trim((string) ($category['short_name'] ?? ''));
+    if ($short !== '') {
+        return $short;
+    }
+    $name = trim((string) ($category['name'] ?? ''));
+    $words = preg_split('/[\s\-_\/]+/u', $name, -1, PREG_SPLIT_NO_EMPTY) ?: [];
+    return mb_substr(mb_strtoupper(count($words) > 1
+        ? implode('', array_map(fn ($word) => mb_substr($word, 0, 1), $words))
+        : mb_substr($name, 0, 3)), 0, 30);
+}
+
+/** Short-name path from main category down, e.g. CON - DIG - LF. */
 function document_category_code(array $categories, int $id): string
 {
     $codes = [];
     $seen = [];
     while ($id > 0 && isset($categories[$id]) && !isset($seen[$id])) {
         $seen[$id] = true;
-        $short = trim((string) ($categories[$id]['short_name'] ?? ''));
+        $short = document_category_short_name($categories[$id]);
         if ($short !== '') {
             array_unshift($codes, $short);
         }
         $id = (int) ($categories[$id]['parent_id'] ?? 0);
     }
-    return implode('-', $codes);
+    return implode(' - ', $codes);
 }
 
 /** Description lines: category code first (when known), then included/linked equipment. */

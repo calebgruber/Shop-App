@@ -52,7 +52,7 @@ if (is_post()) {
 }
 $definition = document_definition($definition);
 $sample = ['show' => 'Example show', 'contact' => 'Alex Example', 'client' => 'Alex Example', 'contact_label' => ProductionContact::label(), 'business' => setting('business.name', 'RMS'), 'business_address' => setting('business.address', ''), 'dates' => 'Show start – show end', 'reference' => 'Preview · sample data', 'barcode' => 'SHOW-EXAMPLE', 'finance' => true, 'currency' => setting('business.currency_symbol', '£'),
-    'rows' => [['category' => 'Lighting', 'name' => 'Example wash light', 'category_code' => 'LX-FIX-LED', 'quantity' => 6, 'unit_cost' => 25, 'details' => ['Includes 2 × Power cable']], ['category' => 'Lighting', 'name' => 'Example spot light', 'quantity' => 3, 'unit_cost' => 30], ['category' => 'Sound', 'name' => 'Example speaker', 'quantity' => 2, 'unit_cost' => 40]]];
+    'rows' => [['category' => 'Lighting', 'name' => 'Example wash light', 'category_code' => 'LX - FIX - LED', 'quantity' => 6, 'unit_cost' => 25, 'details' => ['Includes 2 × Power cable']], ['category' => 'Lighting', 'name' => 'Example spot light', 'category_code' => 'LX - SPOT', 'quantity' => 3, 'unit_cost' => 30], ['category' => 'Sound', 'name' => 'Example speaker', 'category_code' => 'SND - SPK', 'quantity' => 2, 'unit_cost' => 40]]];
 $sample['finance'] = values_enabled() && can('projects.finance');
 if (!$sample['finance']) {
     unset($sample['currency']);

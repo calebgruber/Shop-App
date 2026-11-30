@@ -14,10 +14,15 @@ $physicalFont = static fn (string $type): float => (float)(($physicalSizing[$typ
 $physicalLines = project_asset_lines($project);
 $physicalGroups = [];
 $physicalMass = 0.0;
+$physicalCategories = [];
+foreach (DB::all('SELECT id,name,parent_id FROM asset_categories') as $physicalCategory) {
+    $physicalCategories[(int)$physicalCategory['id']] = $physicalCategory;
+}
 foreach ($physicalLines as $line) {
-    $physicalGroups[$line['category_name'] ?? 'Uncategorised'][] = $line;
+    $physicalGroups[document_main_category($physicalCategories, (int)($line['category_id'] ?? 0))][] = $line;
     $physicalMass += (float)$line['eff_mass_kg'] * (int)$line['quantity'];
 }
+uksort($physicalGroups, 'strnatcasecmp');
 page([
     'title'=>'Physical pick list – '.$project['name'],
     'back'=>url('projects/shows/'.$pid,['tab'=>'order']),

@@ -210,7 +210,7 @@ with restricted financial predicates cannot run or reveal those predicates until
    **Reports › Templates** sets a default template per action (for example pick or return receipts); receipts use it
    unless a template is chosen explicitly, falling back to the built-in. Header and text blocks can optionally use a
    free layout: drag (or arrow-key nudge) each element such as business name, show, dates and contact, and resize its width.
-   Equipment descriptions start with the category code built from short names, e.g. `CONSOLE-DIGITAL`.
+   Equipment descriptions start with the category path built from short names, main category first, e.g. `CONSOLE - DIGITAL - LF`. Categories without a short name use the automatic abbreviation shown in category settings. Category headings show only the main category.
 7. **Projects › Calendar** supports fullscreen viewing, a 3-month view, and refreshes events while the page is visible.
    Events show the assigned manager. Additional dates (load-in, rehearsal, pickup…) are added on the show page and
    appear as separate events. A production calendar (PDF or image) uploaded under **Admin › Settings › Business**
