@@ -90,4 +90,18 @@ assert.strictEqual(liveNextPath('/assets/', ''), '/assets');
 assert.strictEqual(liveNextPath('/', ''), null);
 assert.strictEqual(liveNextPath('//evil.example/x', ''), null);
 
+// Neither native nor fallback fullscreen may be interrupted by automatic reload.
+const overlay = source.match(/function overlayOpen\(\) \{[\s\S]*?\n    \}/)[0];
+const doc = {fullscreenElement: null, querySelector: () => null};
+const overlayContext = vm.createContext({doc});
+vm.runInContext(overlay + '\nthis.overlayOpen = overlayOpen;', overlayContext);
+assert.strictEqual(overlayContext.overlayOpen(), false);
+doc.fullscreenElement = {};
+assert.strictEqual(overlayContext.overlayOpen(), true);
+doc.fullscreenElement = null;
+for (const selector of ['.availability-fullscreen-fallback', '#availability-panel[aria-busy="true"]']) {
+    doc.querySelector = query => query.split(', ').includes(selector) ? {} : null;
+    assert.strictEqual(overlayContext.overlayOpen(), true, selector + ' blocks automatic reload');
+}
+
 console.log('live updates: ok');

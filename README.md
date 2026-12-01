@@ -223,6 +223,10 @@ with restricted financial predicates cannot run or reveal those predicates until
    Printed and PDF paperwork uses 8 mm page margins; table headers share column widths and alignment with their data.
    Equipment descriptions start with the category path built from short names, main category first, e.g. `CONSOLE - DIGITAL - LF`. Categories without a short name use the automatic abbreviation shown in category settings. Category headings show only the main category.
 7. **Projects › Calendar** supports fullscreen viewing, a 3-month view, and refreshes events while the page is visible.
+   **Assets › Availability** defaults to a 90-day daily forecast. Search a single start date or an inclusive
+   start/end range (maximum 366 days), or use the 30/60/90/180/365-day presets before applying filters.
+   Blank dates restore the default. Filters, reset and pagination work without leaving native or fallback
+   fullscreen; dropdowns use native controls so they remain accessible there.
    Events show the assigned manager. Additional dates (load-in, rehearsal, pickup…) are added on the show page and
    appear as separate events. A production calendar (PDF or image) uploaded under **Admin › Settings › Business**
    is previewed on the dashboard.
@@ -376,6 +380,8 @@ tests/                  CLI tests + PHP dev-server router
 php -S localhost:8000 -t . tests/dev-router.php   # local dev server (Apache uses .htaccess instead)
 php tests/run.php                                  # run the test-suite
 php tests/availability-fullscreen.php               # fullscreen interaction regressions (requires Node)
+php tests/availability-dates.php                    # inclusive date ranges and validation
+node tests/live-updates.js                          # live reload relevance, dirty forms and fullscreen guards
 node tests/scan-fullscreen.js                        # scanner fullscreen progression and controls
 node tests/scan-search.js                            # operation stock search and selection
 php tests/operation-revision.php                    # current-order revision labels (requires PDO SQLite)

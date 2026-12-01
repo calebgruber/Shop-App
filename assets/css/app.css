@@ -220,13 +220,17 @@
 }
 body.development-site #availability-panel.availability-fullscreen-fallback { padding-top: 3rem; }
 #availability-panel.availability-expanded .availability-toolbar { flex-shrink: 0; }
+#availability-panel .availability-toolbar { flex-wrap: wrap; }
+#availability-panel.availability-expanded .availability-content { display: flex; flex-direction: column; flex: 1; min-height: 0; overflow: auto; }
+#availability-panel.availability-expanded #availability-status { flex-shrink: 0; }
 #availability-panel.availability-expanded .availability-filter-toggle { display: inline-flex; }
-#availability-panel.availability-expanded .availability-filters { display: none; flex-shrink: 0; }
+#availability-panel.availability-expanded .availability-filters { display: none; flex-shrink: 0; max-height: 45vh; overflow: auto; }
 #availability-panel.availability-expanded.availability-show-filters .availability-filters { display: block; }
-#availability-panel.availability-expanded .availability-explainer { display: none; }
 #availability-panel.availability-expanded .availability-grid { flex: 1; min-height: 200px; overflow: hidden; }
 #availability-panel.availability-expanded .availability-grid > .table-responsive { flex: 1; overflow: auto; }
-#availability-panel.availability-expanded .availability-grid .card-footer { flex-shrink: 0; }
+#availability-panel.availability-expanded .availability-grid .card-footer { flex-shrink: 0; flex-wrap: wrap; gap: .5rem; }
+#availability-panel.availability-expanded .availability-legend { max-height: 25vh; overflow: auto; flex-shrink: 0; }
+#availability-panel.availability-expanded .pagination { flex-wrap: wrap; }
 #availability-panel.availability-expanded thead th {
     position: sticky;
     top: 0;
@@ -247,6 +251,7 @@ body.development-site #availability-panel.availability-fullscreen-fallback { pad
     }
     #availability-panel .availability-toolbar { display: none; }
     #availability-panel.availability-expanded .availability-grid,
+    #availability-panel.availability-expanded .availability-content,
     #availability-panel.availability-expanded .availability-grid > .table-responsive { overflow: visible; }
 }
 

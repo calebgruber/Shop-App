@@ -1,9 +1,18 @@
 <?php
 defined('APP_ROOT') || exit;
 require_once __DIR__ . '/../_lib.php';
+require_once __DIR__ . '/_dates.php';
 
-$start = date('Y-m-d');
-$end = date('Y-m-d', strtotime($start . ' +29 days'));
+$dateError = '';
+$days = [];
+$startInput = is_string($_GET['start'] ?? '') ? $_GET['start'] ?? '' : '';
+$endInput = is_string($_GET['end'] ?? '') ? $_GET['end'] ?? '' : '';
+try {
+    $range = assets_availability_dates($_GET['start'] ?? '', $_GET['end'] ?? '');
+    ['start' => $start, 'end' => $end, 'days' => $days] = $range;
+} catch (InvalidArgumentException $error) {
+    $dateError = $error->getMessage();
+}
 $q = str_in('q', 120, 'get');
 $category = id_in('category', 'get');
 $product = id_in('product', 'get');
@@ -37,13 +46,13 @@ $w = 'WHERE ' . implode(' AND ', $where);
 $categoryPaths = assets_category_path_map();
 $categoryOrder = array_map('intval', array_column(assets_category_rows(), 'id'));
 $orderSql = $categoryOrder ? 't.category_id IS NULL, FIELD(t.category_id, ' . implode(',', $categoryOrder) . '), ' : 't.category_id IS NULL, ';
-$p = paginate("SELECT COUNT(*) FROM asset_types t $w",
+$p = $dateError ? ['rows' => []] : paginate("SELECT COUNT(*) FROM asset_types t $w",
     "SELECT t.id, t.name, t.tracking_mode, t.category_id, c.name AS category
        FROM asset_types t LEFT JOIN asset_categories c ON c.id = t.category_id $w ORDER BY {$orderSql}t.name, t.id", $params, 20);
 $ids = array_map('intval', array_column($p['rows'], 'id'));
 $stock = [];
 $allocations = [];
-$shows = DB::all(
+$shows = $dateError ? [] : DB::all(
     'SELECT p.id, p.name FROM projects p LEFT JOIN project_statuses ps ON ps.id = p.status_id
      WHERE (p.deleted_at IS NULL AND COALESCE(ps.is_cancelled, 0) = 0 AND COALESCE(ps.assets_released, 0) = 0
        AND ((p.start_at <= ? AND p.end_at >= ?) OR p.start_at IS NULL OR p.end_at IS NULL))
@@ -52,6 +61,9 @@ $shows = DB::all(
      ORDER BY p.start_at, p.name',
     [$end . ' 23:59:59', $start . ' 00:00:00']
 );
+if ($show && !in_array($show, array_column($shows, 'id'))) {
+    $shows = array_merge($shows, DB::all('SELECT id, name FROM projects WHERE id = ?', [$show]));
+}
 if ($ids) {
     $in = implode(',', $ids);
     $stock = array_column(DB::all(
@@ -77,8 +89,6 @@ if ($ids) {
         [$end . ' 23:59:59', $start . ' 00:00:00']
     );
 }
-$days = [];
-for ($i = 0; $i < 30; $i++) { $days[] = date('Y-m-d', strtotime($start . ' +' . $i . ' days')); }
 $today = date('Y-m-d');
 $columns = count($days) + 1;
 /** Cell state: unlimited, ok, low (≤ 25% of usable stock left), zero or short. */
@@ -94,26 +104,36 @@ $cellState = function (bool $untracked, int $usable, int $available): string {
     }
     return $available <= max(1, (int) ceil($usable * 0.25)) ? 'low' : 'ok';
 };
-page(['title' => '30-day availability', 'menu' => 'availability', 'actions' => btn('Products / models', url('assets/types'), 'category', 'btn-outline-primary')]);
+page(['title' => 'Stock availability', 'menu' => 'availability', 'actions' => btn('Products / models', url('assets/types'), 'category', 'btn-outline-primary')]);
 ?>
-<div id="availability-panel">
+<div id="availability-panel" data-today="<?= e($today) ?>">
 <div class="d-flex align-items-center justify-content-between gap-2 mb-3 availability-toolbar">
-    <h3 class="mb-0">Daily stock forecast</h3>
+    <div><h3 class="mb-0">Daily stock forecast</h3><div id="availability-summary" class="text-secondary small" aria-live="polite"><?= $dateError ? 'Choose valid dates to view availability.' : e($start . ($start === $end ? '' : ' — ' . $end) . ' · ' . count($days) . (count($days) === 1 ? ' day' : ' days')) ?></div></div>
     <div class="btn-list">
         <button type="button" class="btn btn-outline-secondary availability-filter-toggle" id="availability-filter-toggle" aria-controls="availability-filters" aria-expanded="false"><?= icon('filter') ?> Filters</button>
         <button type="button" class="btn btn-outline-secondary" id="availability-fullscreen" aria-controls="availability-panel" aria-pressed="false"><?= icon('arrows-maximize') ?><span>Full screen</span></button>
     </div>
 </div>
+<div id="availability-status" class="alert alert-danger" role="alert" hidden></div>
+<div id="availability-content" class="availability-content">
 <div class="card mb-3 availability-filters" id="availability-filters"><div class="card-body">
-    <form method="get" class="row g-2 align-items-end">
+    <?php if ($dateError): ?><div class="alert alert-danger" role="alert"><?= e($dateError) ?></div><?php endif; ?>
+    <form method="get" action="<?= e(url('assets/availability')) ?>" class="row g-2 align-items-end" id="availability-filter-form">
+        <div class="col-sm-6 col-lg-3"><?= form_input('start', 'Start date', $startInput, ['type' => 'date', 'min' => '0001-01-01', 'max' => '9999-12-31']) ?></div>
+        <div class="col-sm-6 col-lg-3"><?= form_input('end', 'End date (inclusive)', $endInput, ['type' => 'date', 'min' => '0001-01-01', 'max' => '9999-12-31']) ?></div>
+        <div class="col-lg-6 mb-3">
+            <div class="form-label">Quick range from start date (or today)</div>
+            <div class="btn-list" aria-label="Date range presets"><?php foreach ([30, 60, 90, 180, 365] as $length): ?><button type="button" class="btn btn-sm btn-outline-secondary" data-availability-days="<?= $length ?>"><?= $length ?> days</button><?php endforeach; ?></div>
+        </div>
+        <div class="col-12 text-secondary small mb-2">Start only searches one day. Leave both dates blank for the next 90 days. Maximum 366 days, including both dates.</div>
         <div class="col-md-4"><?= form_input('q', 'Search products, tags, serials or barcodes', $q, ['type' => 'search']) ?></div>
-        <div class="col-md-4"><?= form_select('category', 'Category (including children)', assets_category_options(), $category, ['empty' => 'All categories']) ?></div>
-        <div class="col-md-4"><?= form_select('product', 'Product / model', assets_type_options(), $product, ['empty' => 'All products']) ?></div>
-        <div class="col-md-4"><?= form_select('tracking', 'Tracking', assets_tracking_modes(), $tracking, ['empty' => 'All tracking modes']) ?></div>
-        <div class="col-md-4"><?= form_select('show', 'Products used on show', array_column($shows, 'name', 'id'), $show, ['empty' => 'All shows']) ?></div>
-        <div class="col-md-4 mb-3"><button class="btn btn-primary" type="submit">Filter</button> <a class="btn btn-link" href="<?= e(url('assets/availability')) ?>">Reset</a></div>
+        <div class="col-md-4"><?= form_select('category', 'Category (including children)', assets_category_options(), $category, ['empty' => 'All categories', 'attrs' => ['data-no-ts' => true]]) ?></div>
+        <div class="col-md-4"><?= form_select('product', 'Product / model', assets_type_options(), $product, ['empty' => 'All products', 'attrs' => ['data-no-ts' => true]]) ?></div>
+        <div class="col-md-4"><?= form_select('tracking', 'Tracking', assets_tracking_modes(), $tracking, ['empty' => 'All tracking modes', 'attrs' => ['data-no-ts' => true]]) ?></div>
+        <div class="col-md-4"><?= form_select('show', 'Products used on show', array_column($shows, 'name', 'id'), $show, ['empty' => 'All shows', 'attrs' => ['data-no-ts' => true]]) ?></div>
+        <div class="col-md-4 mb-3"><button class="btn btn-primary" type="submit">Apply filters</button> <a class="btn btn-link" data-availability-reset href="<?= e(url('assets/availability')) ?>">Reset</a></div>
     </form>
-    <p class="text-secondary mb-0 availability-explainer">Daily forecast from <?= e($start) ?> to <?= e($end) ?>. Products are grouped by category. Each cell shows the quantity available that day (large number) and the shows using stock. Maintenance-blocked stock is excluded. During show dates, demand is the greater of planned (required + spare) and outstanding allocations, never both added together. Prepared / picked stock remains occupied on all days until actually returned, even outside show dates. All shows contribute even when filtering. Untracked products are unlimited. Dates are inclusive; this is a conservative day-level forecast, not hourly scheduling.</p>
+    <details class="text-secondary availability-explainer"><summary>How to read this forecast</summary><p class="mt-2 mb-0">Products are grouped by category. Each cell shows the quantity available that day (large number) and the shows using stock. Maintenance-blocked stock is excluded. During show dates, demand is the greater of planned (required + spare) and outstanding allocations, never both added together. Prepared / picked stock remains occupied on all days until actually returned, even outside show dates. All shows contribute even when filtering. Untracked products are unlimited. Dates are inclusive; this is a conservative day-level forecast, not hourly scheduling.</p></details>
 </div></div>
 <style>
 #availability-panel .availability-legend { display: flex; flex-wrap: wrap; gap: .35rem 1rem; align-items: center; font-size: .8125rem; }
@@ -156,7 +176,9 @@ page(['title' => '30-day availability', 'menu' => 'availability', 'actions' => b
 }
 </style>
 <div class="card availability-grid">
-<?php if (!$p['rows']): ?>
+<?php if ($dateError): ?>
+    <div class="card-body"><?= empty_state('Dates need attention', 'Correct the dates above and apply filters.', 'calendar') ?></div>
+<?php elseif (!$p['rows']): ?>
     <div class="card-body"><?= empty_state('No products found', 'Try a different search or filter.', 'calendar') ?></div>
 <?php else: ?>
     <div class="card-body py-2 border-bottom availability-legend" aria-label="Legend">
@@ -238,12 +260,17 @@ page(['title' => '30-day availability', 'menu' => 'availability', 'actions' => b
 <?php endif; ?>
 </div>
 </div>
+</div>
     <script nonce="<?= e(csp_nonce()) ?>">
     (function () {
         var panel = document.getElementById('availability-panel');
         var button = document.getElementById('availability-fullscreen');
         var filterButton = document.getElementById('availability-filter-toggle');
+        var content = document.getElementById('availability-content');
+        var summary = document.getElementById('availability-summary');
+        var status = document.getElementById('availability-status');
         var previousOverflow = '';
+        var requestId = 0;
         function active() {
             return document.fullscreenElement === panel || panel.classList.contains('availability-fullscreen-fallback');
         }
@@ -280,6 +307,69 @@ page(['title' => '30-day availability', 'menu' => 'availability', 'actions' => b
         filterButton.addEventListener('click', function () {
             panel.classList.toggle('availability-show-filters');
             update();
+        });
+        async function refresh(target) {
+            var address = new URL(target, window.location.href);
+            if (address.origin !== window.location.origin ||
+                address.pathname.replace(/\/+$/, '') !== window.location.pathname.replace(/\/+$/, '')) { return; }
+            var id = ++requestId;
+            panel.setAttribute('aria-busy', 'true');
+            status.hidden = true;
+            try {
+                var response = await fetch(address.href, {credentials: 'same-origin', redirect: 'error', headers: {'Accept': 'text/html'}});
+                if (!response.ok) { throw new Error('Request failed'); }
+                var next = new DOMParser().parseFromString(await response.text(), 'text/html');
+                var nextContent = next.getElementById('availability-content');
+                var nextSummary = next.getElementById('availability-summary');
+                if (!nextContent || !nextSummary) { throw new Error('Availability response missing'); }
+                if (id !== requestId) { return; }
+                nextContent.querySelectorAll('script').forEach(function (script) { script.remove(); });
+                content.replaceChildren(...nextContent.childNodes);
+                summary.textContent = nextSummary.textContent;
+                window.history.replaceState(null, '', address.href);
+                content.scrollTop = 0;
+            } catch (error) {
+                if (id === requestId) {
+                    status.textContent = 'Could not update availability. Your previous results are unchanged. Please try again or reload the page.';
+                    status.hidden = false;
+                }
+            } finally {
+                if (id === requestId) { panel.setAttribute('aria-busy', 'false'); }
+            }
+        }
+        panel.addEventListener('submit', function (event) {
+            var form = event.target;
+            if (form.id !== 'availability-filter-form' || !active()) { return; }
+            event.preventDefault();
+            var address = new URL(form.action, window.location.href);
+            address.search = new URLSearchParams(new FormData(form)).toString();
+            refresh(address.href);
+        });
+        panel.addEventListener('click', function (event) {
+            var preset = event.target.closest('[data-availability-days]');
+            if (preset) {
+                var form = document.getElementById('availability-filter-form');
+                var first = form.elements.namedItem('start');
+                var last = form.elements.namedItem('end');
+                if (!first.reportValidity()) { return; }
+                var start = first.value || panel.dataset.today;
+                var end = new Date(start + 'T00:00:00Z');
+                end.setUTCDate(end.getUTCDate() + Number(preset.dataset.availabilityDays) - 1);
+                if (!Number.isFinite(end.getTime()) || end.getUTCFullYear() > 9999) {
+                    status.textContent = 'This preset goes beyond the supported end date (9999-12-31). Choose an earlier start date.';
+                    status.hidden = false;
+                    return;
+                }
+                first.value = start;
+                last.value = end.toISOString().slice(0, 10);
+                status.hidden = true;
+                return;
+            }
+            var link = event.target.closest('a[data-availability-reset], .pagination a');
+            if (!link || !active() || event.button !== 0 || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) { return; }
+            event.preventDefault();
+            if (link.closest('.disabled, .active') || link.getAttribute('href') === '#') { return; }
+            refresh(link.href);
         });
         document.addEventListener('fullscreenchange', update);
         document.addEventListener('keydown', function (event) {

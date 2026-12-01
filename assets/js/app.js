@@ -865,7 +865,7 @@
         try { return !!(h && h.get && h.get().some(function (ed) { return ed.isDirty(); })); } catch (e) { return false; }
     }
     function overlayOpen() {
-        return !!(doc.querySelector('.modal.show, .modal.showing, .offcanvas.show, .offcanvas.showing, .dropdown-menu.show, .ts-dropdown[style*="block"]') ||
+        return !!(doc.querySelector('.modal.show, .modal.showing, .offcanvas.show, .offcanvas.showing, .dropdown-menu.show, .ts-dropdown[style*="block"], .availability-fullscreen-fallback, #availability-panel[aria-busy="true"]') ||
             doc.fullscreenElement);
     }
     function safeToReload() {
