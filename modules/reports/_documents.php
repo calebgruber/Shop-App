@@ -794,10 +794,14 @@ function document_item_fragments(array $row, array $s, array $block, ?array $eff
     }
     $font = ($block['sizing']['text_size'] ?? 0) ?: $s['size'];
     $width = ($block['sizing']['width'] ?? 100) / 100;
-    $split = static function (string $text, int $column) use ($font, $width, $widths, $s): array {
+    $capacity = static function (int $column) use ($font, $width, $widths, $s): array {
         $pixels = $font * 4 / 3 * .9;
         $characters = max(1, (int) floor((680 * $width * $widths[$column] / 100 - 2 * $s['cell_padding']) / ($pixels * .8)));
         $lines = max(1, (int) floor(100 / ($pixels * ($s['layout'] === 'legacy' ? 1.45 : 1.2))));
+        return [$characters, $lines];
+    };
+    $split = static function (string $text, int $column) use ($capacity): array {
+        [$characters, $lines] = $capacity($column);
         $limit = min(600, $characters * $lines);
         if (mb_strlen($text) <= $limit && substr_count($text, "\n") < $lines) {
             return [$text];
@@ -818,20 +822,56 @@ function document_item_fragments(array $row, array $s, array $block, ?array $eff
     $notes = [''];
     if ($s['notes_column'] && $s['show_notes']) {
         $note = trim((string) ($row['note'] ?? ''));
-        // Keep explicit line breaks when fragments are joined across continuation rows.
-        $noteLines = explode("\n", $note);
+        [$characters, $lines] = $capacity(count($widths) - 1);
         $notes = [];
-        foreach ($noteLines as $i => $line) {
-            $parts = $split($line, count($widths) - 1);
-            if ($i < count($noteLines) - 1) {
-                $parts[count($parts) - 1] .= "\n";
+        $part = '';
+        $partLength = 0;
+        $line = 1;
+        $column = 0;
+        foreach (mb_str_split($note) as $character) {
+            if ($partLength >= 600 || ($character !== "\n" && $column >= $characters && $line >= $lines)) {
+                $notes[] = $part;
+                $part = '';
+                $partLength = 0;
+                $line = 1;
+                $column = 0;
+            } elseif ($character !== "\n" && $column >= $characters) {
+                $line++;
+                $column = 0;
             }
-            array_push($notes, ...$parts);
+            $part .= $character;
+            $partLength++;
+            if ($character === "\n") {
+                if ($line >= $lines) {
+                    $notes[] = $part;
+                    $part = '';
+                    $partLength = 0;
+                    $line = 1;
+                } else {
+                    $line++;
+                }
+                $column = 0;
+            } else {
+                $column++;
+            }
         }
+        if ($part !== '' || !$notes) {
+            $notes[] = $part;
+        }
+    }
+    [$nameCapacity] = $capacity($reference ? 1 : 0);
+    $context = preg_replace('/\s+/u', ' ', trim((string) $row['name'])) ?? (string) $row['name'];
+    if (mb_strlen($context) > $nameCapacity) {
+        $context = mb_substr($context, 0, max(1, $nameCapacity - 1)) . '…';
     }
     $out = [];
     for ($i = 0; $i < max(count($names), count($descriptions), count($notes)); $i++) {
-        $out[] = ['name' => $names[$i] ?? '', 'description' => $descriptions[$i] ?? '', 'note' => $notes[$i] ?? '', 'continuation' => $i > 0];
+        $name = $names[$i] ?? '';
+        $description = $descriptions[$i] ?? '';
+        $note = $notes[$i] ?? '';
+        $out[] = ['name' => $name, 'description' => $description, 'note' => $note,
+            'context' => $i > 0 && $name === '' && $description === '' && $note !== '' ? $context : '',
+            'continuation' => $i > 0];
     }
     return $out;
 }
@@ -1032,12 +1072,13 @@ function document_render(array $definition, array $data, array $options = []): s
                     $fragmentWidths[] = 20;
                 }
                 $edgePadding = !$s['notes_column'] && end($indices) === $quantityIndex ? 'padding-right:' . max(12, $s['cell_padding']) . 'px;' : '';
+                $quantityPadding = $s['notes_column'] ? 'padding-right:' . max(8, $s['cell_padding']) . 'px;' : '';
                 foreach ($percent as $width) {
                     $html .= '<col style="width:' . $width . '%">';
                 }
                 $header = '<tr class="document-column-header">';
                 foreach ($labels as $i => $label) {
-                    $header .= '<th class="' . $align[$i] . '" style="width:' . $percent[$i] . '%;' . document_cell_style($s, 'table_header', $font * .9) . ($i === $count - 1 ? $edgePadding : '') . 'background:' . $s['table_header_background'] . ';color:' . $s['table_header_color'] . '">' . e($label) . '</th>';
+                    $header .= '<th class="' . $align[$i] . '" style="width:' . $percent[$i] . '%;' . document_cell_style($s, 'table_header', $font * .9) . ($i === $count - 1 ? $edgePadding : '') . ($s['notes_column'] && $i === $count - 2 ? $quantityPadding : '') . 'background:' . $s['table_header_background'] . ';color:' . $s['table_header_color'] . '">' . e($label) . '</th>';
                 }
                 $header .= '</tr>';
                 $headerMode = $s['table_header_mode'] === 'auto' ? ($reference ? 'repeat' : 'top') : $s['table_header_mode'];
@@ -1070,12 +1111,15 @@ function document_render(array $definition, array $data, array $options = []): s
                         $lines = document_row_lines($r, $s);
                         $values[0] = e($r['name']) . (!$lines ? '' : '<br><small>' . implode('<br>', array_map('e', $lines)) . '</small>');
                     }
+                    if ($fragment['context'] !== '') {
+                        $values[$reference ? 1 : 0] = '<small class="document-item-context">' . e($fragment['context']) . '</small>';
+                    }
                     $values = array_map(fn ($i) => $values[$i], $indices);
                     if ($s['notes_column']) {
                         $values[] = nl2br(e($fragment['note']));
                     }
                     foreach ($values as $i => $value) {
-                        $html .= '<td class="' . $align[$i] . '" style="' . $cell . ($i === $count - 1 ? $edgePadding : '') . 'background:' . $highlight['background'] . ($i === 0 && $highlight['border'] !== '' ? ';' . $highlight['border'] : '') . '">' . $value . '</td>';
+                        $html .= '<td class="' . $align[$i] . '" style="' . $cell . ($i === $count - 1 ? $edgePadding : '') . ($s['notes_column'] && $i === $count - 2 ? $quantityPadding : '') . 'background:' . $highlight['background'] . ($i === 0 && $highlight['border'] !== '' ? ';' . $highlight['border'] : '') . '">' . $value . '</td>';
                     }
                     $html .= '</tr>';
                     }

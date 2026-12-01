@@ -244,7 +244,8 @@ with restricted financial predicates cannot run or reveal those predicates until
    it is embedded as a data URI so PDFs include it. The Table tab controls column headings (automatic, repeated
    under each category, once at the top, or hidden), category rows and column labels. An optional final Notes
    column uses 20% of the table width, with quantity immediately before it and the other visible columns sharing
-   the remaining width. Turn on **Include line notes** to populate it; otherwise it remains empty. Existing
+   the remaining width. Turn on **Include line notes** to populate it; otherwise it remains empty. Long notes
+   continue across rows with the item identified on notes-only continuations. Existing
    templates default to notes under the item instead.
    **Changes & notes** mirrors the product order page: show `+`/`−` changes in the quantity column only, tint
    increased rows (default green) and decreased/removed rows (default red), include order-line notes under the

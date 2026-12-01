@@ -643,6 +643,18 @@ foreach (['reference', 'legacy'] as $layout) {
         doc_check("$prefix notes headers and continuations align", $aligned && $items->length > 1 && $last->textContent === 'Notes'
             && $qty->textContent === ($layout === 'reference' ? 'Qty.' : 'Total qty')
             && $xpath->query('//tr[contains(@class,"document-category")]/th')->item(0)->getAttribute('colspan') === (string) $expectedCount);
+        $quantityPadded = str_contains($qty->getAttribute('style'), 'padding-right:8px;');
+        $contexts = 0;
+        foreach ($items as $index => $item) {
+            $cells = $xpath->query('./td', $item);
+            $quantityPadded = $quantityPadded && str_contains($cells->item($expectedCount - 2)->getAttribute('style'), 'padding-right:8px;');
+            if ($index > 0) {
+                $quantityPadded = $quantityPadded && $cells->item($expectedCount - 2)->textContent === '';
+            }
+            $contexts += $xpath->query('.//small[@class="document-item-context" and text()="Desk"]', $item)->length;
+        }
+        doc_check("$prefix quantity and notes have matching header/data spacing", $quantityPadded);
+        doc_check("$prefix notes-only continuations repeat item context", $contexts > 0);
         doc_check("$prefix long notes escape and survive continuations without duplication", $noteText === $longNote
             && str_contains($html, '&lt;end&gt;') && !str_contains($html, 'Note: ') && str_contains($html, 'document-continuation'));
         doc_check("$prefix notes mode preserves highlights and preview", str_contains($html, 'document-has-note')
@@ -663,7 +675,45 @@ foreach (['reference', 'legacy'] as $layout) {
         if (!$finance) {
             doc_check("$prefix last quantity padded even at zero padding", substr_count($noColumnHtml, 'padding-right:12px;') >= 2);
         }
+        $shortData = ['finance' => $finance, 'rows' => [[
+            'category' => 'Control', 'name' => 'Desk', 'quantity' => 2, 'unit_cost' => 5, 'note' => "First line\nSecond <line>",
+        ]]] + $codeData;
+        $shortHtml = document_render($noteDefinition, $shortData);
+        doc_check("$prefix short multiline note stays together and escaped", substr_count($shortHtml, 'class="document-item') === 1
+            && str_contains($shortHtml, "First line<br />\nSecond &lt;line&gt;") && !str_contains($shortHtml, 'document-item-context'));
     }
+    $fragmentDefinition = $noteDefinition;
+    $fragmentDefinition['styles']['layout'] = $layout;
+    $longName = str_repeat('Long item ', 60) . '<last name>';
+    $fragmentRow = ['name' => $longName, 'note' => str_repeat('N', 3000), 'details' => []];
+    $fragments = document_item_fragments($fragmentRow, $fragmentDefinition['styles'], $fragmentDefinition['blocks'][3]);
+    $reassembledName = implode('', array_column($fragments, 'name'));
+    $reassembledNote = implode('', array_column($fragments, 'note'));
+    $validContexts = true;
+    $contextCount = 0;
+    foreach ($fragments as $fragment) {
+        if ($fragment['context'] !== '') {
+            $contextCount++;
+            $validContexts = $validContexts && $fragment['continuation'] && $fragment['name'] === ''
+                && $fragment['description'] === '' && $fragment['note'] !== ''
+                && mb_strlen($fragment['context']) < mb_strlen($longName);
+        }
+    }
+    doc_check("$layout split long names and notes retain all data and use bounded context only on notes-only rows",
+        $reassembledName === $longName && $reassembledNote === $fragmentRow['note'] && $validContexts && $contextCount > 0);
+    $manyLines = implode("\n", array_fill(0, 40, 'line <x>'));
+    $fragmentRow = ['name' => '<Desk>', 'note' => $manyLines, 'details' => []];
+    $fragments = document_item_fragments($fragmentRow, $fragmentDefinition['styles'], $fragmentDefinition['blocks'][3]);
+    $contextData = ['finance' => false, 'rows' => [$fragmentRow + ['category' => 'A', 'quantity' => 1]]] + $codeData;
+    $contextHtml = document_render($fragmentDefinition, $contextData);
+    doc_check("$layout multiline notes preserve line breaks across fragments and escape repeated context",
+        count($fragments) > 1 && implode('', array_column($fragments, 'note')) === $manyLines
+        && str_contains($contextHtml, '<small class="document-item-context">&lt;Desk&gt;</small>')
+        && !str_contains($contextHtml, '<Desk>'));
+    $fragmentDefinition['styles']['cell_padding'] = 16;
+    $paddedHtml = document_render($fragmentDefinition, $contextData, ['editor' => true]);
+    doc_check("$layout configured larger quantity padding is retained in preview", str_contains($paddedHtml, 'padding-right:16px;')
+        && !str_contains($paddedHtml, 'padding-right:8px;'));
 }
 $highlightDefinition = $noteDefinition;
 $highlightDefinition['styles']['highlight_notes'] = false;
