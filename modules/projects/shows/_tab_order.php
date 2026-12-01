@@ -76,12 +76,17 @@ $importShows = $canOrder && can('projects.view') ? DB::all(
     <details class="mt-2">
         <summary>Product order help</summary>
     <p class="text-secondary small mb-0 mt-2">Products are sorted by full category / subcategory path, then name. Enter required and spare quantities to include a product.</p>
-    <p class="text-secondary small mb-0 mt-2">Quantity changes appear in parentheses beside required, spare and total counts, compared with the immediately preceding revision (the latest saved revision for a draft). Removed products remain visible at zero. The first revision has no comparison.</p>
+    <p class="text-secondary small mb-0 mt-2">Total quantity changes are compared with the preceding revision (the latest saved revision for a draft). Increases are green and decreases red. Rows with notes are blue; their left border still indicates an increase or decrease. Removed products remain visible at zero. The first revision has no comparison.</p>
     <p class="text-secondary small mb-0 mt-2">Edits autosave only the draft. Explicitly create the initial order before revisions or processing new stock. Version-zero legacy shows may process existing allocations without increasing them. Only the manual revision button captures a new immutable snapshot of the current draft; initial and historical snapshots never change. Availability is advisory until physical preparation. Return releases stock; QC records a post-return check.<?php if ($canPrice): ?> Rental is the unit price for the entire show period.<?php endif; ?> Accessories multiply required/spare quantities; packages add declared contents × count.</p>
     </details>
 </div>
 <style>
 #productOrder .order-category-divider th { position: sticky; top: 0; z-index: 1; background: var(--tblr-bg-surface-secondary, #f6f8fb); text-transform: none; font-size: .875rem; letter-spacing: normal; border-top: 2px solid var(--tblr-border-color, #dce1e7); }
+#productOrder tr.order-increase > td { box-shadow: inset 0 0 0 9999px rgba(47, 179, 68, .15); }
+#productOrder tr.order-decrease > td { box-shadow: inset 0 0 0 9999px rgba(214, 57, 57, .15); }
+#productOrder tr.order-note > td { box-shadow: inset 0 0 0 9999px rgba(32, 107, 196, .18); }
+#productOrder tr.order-increase > td:first-child { border-left: 4px solid #2fb344; }
+#productOrder tr.order-decrease > td:first-child { border-left: 4px solid #d63939; }
 </style>
 <div class="table-responsive">
     <table class="table table-vcenter" id="productOrder"><thead><tr><th>Include</th><th>Product / description</th><th>Shop total</th><th>Available</th><th>Required</th><th>Spare</th><th>Total</th><?php if ($canPrice): ?><th>Unit rental</th><th>Line rental</th><?php endif; ?><th>Notes</th></tr></thead><tbody></tbody></table>
@@ -108,7 +113,7 @@ $importShows = $canOrder && can('projects.view') ? DB::all(
             : (canEdit ? 'Editing: ' : 'Viewing: ') + 'Current draft' + (latestRevision ? ' (based on Revision ' + latestRevision.number + ', saved ' + latestRevision.created_at + ')' : ' (no revision saved yet)');
         backToDraft.classList.toggle('d-none', !historical);
         document.getElementById('orderComparison').textContent = comparison
-            ? 'Quantity changes in parentheses vs Revision ' + comparison.revision_number + ' · Required and spare are compared separately.'
+            ? 'Total quantity changes in parentheses vs Revision ' + comparison.revision_number + '.'
             : 'No preceding revision · Quantity changes are not shown.';
         const [state, label, css] = historical ? ['readonly', 'Read-only', 'bg-secondary-lt']
             : !canEdit ? ['readonly', 'View only', 'bg-secondary-lt']
@@ -160,13 +165,13 @@ $importShows = $canOrder && can('projects.view') ? DB::all(
             const included = r.querySelector('[data-field=include]').checked, before = previous.get(Number(r.dataset.id));
             const required = included ? Number(r.querySelector('[data-field=required_quantity]').value) : 0;
             const spare = included ? Number(r.querySelector('[data-field=spare_quantity]').value) : 0, qty = required + spare;
-            for(const [field, quantity] of [['required_quantity', required], ['spare_quantity', spare]]) {
-                const delta = comparison ? quantity - Number(before?.[field] || 0) : 0;
-                r.querySelector('[data-delta="'+field+'"]').textContent = delta ? quantityLabel(quantity, delta).slice(String(quantity).length) : '';
-            }
+            const delta = comparison ? qty - Number(before?.required_quantity || 0) - Number(before?.spare_quantity || 0) : 0;
+            r.classList.toggle('order-increase', delta > 0);
+            r.classList.toggle('order-decrease', delta < 0);
+            r.classList.toggle('order-note', r.querySelector('[data-field=notes]').value.trim() !== '');
             r.dataset.removed = !included && Number(before?.required_quantity || 0) + Number(before?.spare_quantity || 0) > 0 ? '1' : '0';
             r.querySelector('[data-removed]').hidden = r.dataset.removed !== '1';
-            r.querySelector('[data-total]').textContent = quantityLabel(qty, comparison ? qty - Number(before?.required_quantity || 0) - Number(before?.spare_quantity || 0) : 0);
+            r.querySelector('[data-total]').textContent = quantityLabel(qty, delta);
             r.querySelector('[data-total]').className = r.dataset.untracked !== '1' && qty > Number(r.dataset.available) ? 'text-warning fw-bold' : '';
             if (canPrice) {
                 const price = qty * Number(r.querySelector('[data-field=rental_price]').value);
@@ -214,7 +219,6 @@ $importShows = $canOrder && can('projects.view') ? DB::all(
                 el.dataset.field = field; el.disabled = !canEdit || historical; el.setAttribute('aria-label', product.name + ': ' + field.replaceAll('_',' '));
                 if (type === 'checkbox') el.checked = Boolean(line); else { el.value = value; if(type === 'number') { el.min = '0'; el.max = field === 'rental_price' ? '9999999999.99' : '100000'; el.step = field === 'rental_price' ? '0.01' : '1'; el.style.minWidth = '6rem'; } else el.maxLength = 5000; }
                 td.append(el);
-                if(['required_quantity','spare_quantity'].includes(field)) { const delta = document.createElement('span'); delta.dataset.delta = field; delta.className = 'text-nowrap'; td.append(delta); }
                 return el;
             };
             input('include', '', 'checkbox');

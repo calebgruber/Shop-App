@@ -135,8 +135,9 @@ with restricted financial predicates cannot run or reveal those predicates until
    All products are shown initially, including products without stock. Draft changes autosave with version checks,
    but do not automatically create revisions. Create the initial order explicitly before creating any revision;
    each revision is a separate manual action and preserves an immutable snapshot.
-   Required/spare/total counts show changes in parentheses, e.g. `8 (+3)`, against the preceding revision
-   (drafts use the latest frozen revision); removed products remain at zero. Shop-order/pull-sheet print/PDF,
+   The Total column shows changes in parentheses, e.g. `8 (+3)`, against the preceding revision
+   (drafts use the latest frozen revision); removed products remain at zero. Increased rows are green and decreased
+   rows red; rows with notes are blue, with a green or red border when their total also changed. Shop-order/pull-sheet print/PDF,
    grouped CSV and the displayed-order JSON include these comparisons without changing saved quantities or prices.
    Package and accessory controls expand product quantities. Copy another show's draft or a saved revision into
    the current draft only after confirming replacement; saved revisions and the source remain unchanged. The draft
