@@ -58,7 +58,26 @@ function document_style_defaults(bool $modern = false): array
         'category_color' => $modern ? '#ffffff' : '#066fd1', 'table_header_background' => '#ffffff',
         'table_header_color' => '#182433',
         'header_box' => false, 'header_background' => $modern ? '#ffffff' : '#edf4fc', 'header_color' => $modern ? '#182433' : '#066fd1',
+        'header_style' => 'classic', 'show_logo' => false, 'logo_position' => 'left', 'logo_height' => 48,
+        'table_header_mode' => 'auto', 'show_categories' => true,
+        'column_labels' => ['Equipment', 'Total qty', 'Unit cost', 'Line total'],
+        'reference_labels' => ['Line', 'ITEM', 'Description', 'Qty.', 'Item Cost'],
+        'show_deltas' => true, 'highlight_changes' => $modern, 'increase_color' => '#2fb344', 'decrease_color' => '#d63939',
+        'show_notes' => $modern, 'highlight_notes' => $modern, 'note_color' => '#206bc4',
     ];
+}
+
+/** Simplified header presets; classic keeps the original markup for both layouts. */
+function document_header_styles(): array
+{
+    return ['classic' => 'Classic', 'minimal' => 'Minimal', 'band' => 'Colour band', 'split' => 'Split', 'centered' => 'Centered'];
+}
+
+/** Block types offered by the editor palette. */
+function document_block_types(): array
+{
+    return ['heading' => 'Header', 'text' => 'Text', 'details' => 'Show details', 'barcode' => 'Show barcode', 'items' => 'Equipment table',
+        'totals' => 'Totals', 'signature' => 'Signature', 'logo' => 'Logo', 'spacer' => 'Spacer'];
 }
 
 function document_block_defaults(): array
@@ -114,12 +133,29 @@ function document_definition(mixed $data): array
         }
         $extra[$field] = (int) $extra[$field];
     }
-    foreach (['alternate_rows', 'header_box'] as $field) {
+    foreach (['alternate_rows', 'header_box', 'show_logo', 'show_categories', 'show_deltas', 'highlight_changes', 'show_notes', 'highlight_notes'] as $field) {
         if (!is_bool($extra[$field])) {
-            throw new InvalidArgumentException('Row striping and header box must be on or off.');
+            throw new InvalidArgumentException('On/off options must be true or false.');
         }
     }
-    foreach (['row_background', 'alternate_background', 'category_background', 'category_color', 'table_header_background', 'table_header_color', 'header_background', 'header_color'] as $field) {
+    if (!is_string($extra['header_style']) || !isset(document_header_styles()[$extra['header_style']])
+        || !in_array($extra['logo_position'], ['left', 'center', 'right'], true)
+        || !in_array($extra['table_header_mode'], ['auto', 'repeat', 'top', 'hidden'], true)) {
+        throw new InvalidArgumentException('Choose a supported header style, logo position and table header placement.');
+    }
+    $extra['logo_height'] = document_number($extra['logo_height'], 16, 160);
+    foreach (['column_labels' => 4, 'reference_labels' => 5] as $field => $count) {
+        $labels = $extra[$field];
+        if (!is_array($labels) || !array_is_list($labels) || count($labels) !== $count) {
+            throw new InvalidArgumentException('Provide every column heading.');
+        }
+        foreach ($labels as $label) {
+            if (!is_string($label) || mb_strlen($label) > 40 || preg_match('/[\x00-\x1F\x7F]/', $label)) {
+                throw new InvalidArgumentException('Column headings are limited to 40 characters on one line.');
+            }
+        }
+    }
+    foreach (['row_background', 'alternate_background', 'category_background', 'category_color', 'table_header_background', 'table_header_color', 'header_background', 'header_color', 'increase_color', 'decrease_color', 'note_color'] as $field) {
         if (!is_string($extra[$field]) || !preg_match('/^#[0-9a-fA-F]{6}$/D', $extra[$field])) {
             throw new InvalidArgumentException('Choose supported six-digit colours.');
         }
@@ -144,7 +180,7 @@ function document_definition(mixed $data): array
     $blocks = [];
     $items = 0;
     foreach ($data['blocks'] as $block) {
-        if (!is_array($block) || !in_array($block['type'] ?? '', ['heading', 'text', 'details', 'barcode', 'items', 'totals', 'signature'], true)
+        if (!is_array($block) || !is_string($block['type'] ?? null) || !isset(document_block_types()[$block['type']])
             || !is_string($block['text'] ?? null) || mb_strlen($block['text']) > 4000) {
             throw new InvalidArgumentException('Invalid block; text is limited to 4,000 characters.');
         }
@@ -290,22 +326,55 @@ function document_category_code(array $categories, int $id): string
 }
 
 /** Description lines: category code first (when known), then included/linked equipment. */
-function document_row_details(array $row): array
+function document_row_details(array $row, bool $breakdown = false): array
 {
     $code = (string) ($row['category_code'] ?? '');
-    return array_merge($code !== '' ? [$code] : [], array_map('strval', $row['details'] ?? []));
+    $extra = $breakdown && ($row['quantity_breakdown'] ?? '') !== '' ? [(string) $row['quantity_breakdown']] : [];
+    return array_merge($code !== '' ? [$code] : [], $extra, array_map('strval', $row['details'] ?? []));
+}
+
+/** Rendered description lines; the order-line note is appended only when the template shows notes. */
+function document_row_lines(array $row, array $s): array
+{
+    $note = trim((string) ($row['note'] ?? ''));
+    return array_merge(document_row_details($row), $s['show_notes'] && $note !== '' ? ['Note: ' . $note] : []);
+}
+
+/** Solid tint of $color over $background, so print and Dompdf need no alpha support. */
+function document_tint(string $color, string $background, float $alpha): string
+{
+    $out = '#';
+    for ($i = 1; $i < 7; $i += 2) {
+        $out .= sprintf('%02x', (int) round(hexdec(substr($color, $i, 2)) * $alpha + hexdec(substr($background, $i, 2)) * (1 - $alpha)));
+    }
+    return $out;
+}
+
+/** Order-page style highlight: note tint wins; a change then shows as a left border on the first cell. */
+function document_row_highlight(array $row, array $s, string $background): array
+{
+    $delta = (int) ($row['quantity_delta'] ?? 0);
+    $change = !$s['highlight_changes'] ? '' : ($delta > 0 ? 'increase' : ($delta < 0 || !empty($row['removed']) ? 'decrease' : ''));
+    $note = $s['highlight_notes'] && trim((string) ($row['note'] ?? '')) !== '';
+    $changeColor = $change === '' ? '' : $s[$change . '_color'];
+    return [
+        'background' => $note ? document_tint($s['note_color'], $background, .18) : ($change !== '' ? document_tint($changeColor, $background, .15) : $background),
+        'border' => $note && $change !== '' ? 'border-left:4px solid ' . $changeColor . ';' : '',
+        'class' => ($change !== '' ? ' document-change-' . $change : '') . ($note ? ' document-has-note' : ''),
+    ];
 }
 
 function document_element_keys(): array
 {
     return [
         'heading' => ['business' => 'Business name', 'address' => 'Business address', 'show' => 'Show name', 'title' => 'Document title',
-            'contact' => 'Contact', 'dates' => 'Dates', 'reference' => 'Reference', 'total_quantity' => 'Total quantity', 'line_total' => 'Line total'],
+            'contact' => 'Contact', 'dates' => 'Dates', 'reference' => 'Reference', 'total_quantity' => 'Total quantity', 'line_total' => 'Line total', 'logo' => 'Logo'],
         'details' => ['business' => 'Business name', 'show' => 'Show name', 'contact' => 'Contact', 'dates' => 'Dates', 'reference' => 'Reference'],
         'totals' => ['total_quantity' => 'Total quantity', 'line_total' => 'Line total'],
         'text' => ['text' => 'Text'],
         'signature' => ['text' => 'Signature line'],
         'barcode' => ['label' => 'Label', 'image' => 'Barcode image', 'value' => 'Barcode value'],
+        'logo' => ['image' => 'Logo'],
     ];
 }
 
@@ -318,13 +387,15 @@ function document_element_defaults(string $type): ?array
         'heading' => ['height' => 100, 'elements' => [
             $el('business', 0, 0, 33, 'left', 0, true), $el('address', 0, 18, 33), $el('show', 34, 0, 32, 'center', 0, true),
             $el('contact', 34, 25, 32, 'center'), $el('dates', 34, 45, 32, 'center'), $el('title', 67, 0, 33, 'right', 16, true),
-            $el('total_quantity', 67, 30, 33, 'right'), $el('line_total', 67, 48, 33, 'right'), $el('reference', 0, 75, 66, 'left', 0, false, true)]],
+            $el('total_quantity', 67, 30, 33, 'right'), $el('line_total', 67, 48, 33, 'right'), $el('reference', 0, 75, 66, 'left', 0, false, true),
+            $el('logo', 0, 40, 33)]],
         'details' => ['height' => 60, 'elements' => [
             $el('business', 0, 0, 50, 'left', 0, true), $el('show', 50, 0, 50), $el('contact', 0, 35, 50), $el('dates', 50, 35, 50), $el('reference', 0, 70, 100)]],
         'totals' => ['height' => 30, 'elements' => [$el('total_quantity', 0, 0, 50, 'left', 0, true), $el('line_total', 50, 0, 50, 'left', 0, true)]],
         'text' => ['height' => 40, 'elements' => [$el('text', 0, 0, 100)]],
         'signature' => ['height' => 40, 'elements' => [$el('text', 0, 0, 100)]],
         'barcode' => ['height' => 150, 'elements' => [$el('label', 0, 0, 50, 'left', 0, true), $el('image', 0, 15, 50), $el('value', 0, 85, 50)]],
+        'logo' => ['height' => 80, 'elements' => [$el('image', 0, 0, 40)]],
         default => null,
     };
 }
@@ -361,7 +432,7 @@ function document_element_layout(string $type, mixed $layout): array
 }
 
 /** Escaped HTML for each positioned element. Empty strings are omitted. */
-function document_element_values(array $b, array $data, array $s, int $quantity, float $total, float $font): array
+function document_element_values(array $b, array $data, array $s, int $quantity, float $total, float $font, string $logo = ''): array
 {
     $text = e(document_text($b['text'], $data));
     $contact = '<strong>' . e($data['contact_label'] ?? ProductionContact::label()) . ':</strong> ' . e($data['contact'] ?? $data['client'] ?? '');
@@ -378,8 +449,12 @@ function document_element_values(array $b, array $data, array $s, int $quantity,
             return ['label' => $text, 'image' => $uri !== '' ? '<img src="' . e($uri) . '" alt="' . e('PDF417 show barcode ' . $value) . '" style="max-width:100%;height:' . $height . 'px">'
                 : ($value === '' ? 'Show barcode is not assigned.' : 'PDF417 is unavailable. Install the locked Composer dependencies.'), 'value' => e($value)];
         })(),
+        'logo' => ['image' => $logo],
         default => [],
     };
+    if ($b['type'] === 'heading') {
+        $values['logo'] = $s['show_logo'] ? $logo : '';
+    }
     if (in_array($b['type'], ['heading', 'totals'], true)) {
         $values['total_quantity'] = 'Total quantity: ' . $quantity;
         $values['line_total'] = !empty($data['finance']) ? 'Line total: ' . e(money($total)) : '';
@@ -387,10 +462,10 @@ function document_element_values(array $b, array $data, array $s, int $quantity,
     return $values;
 }
 
-function document_element_render(array $b, array $data, array $s, int $quantity, float $total, float $font): string
+function document_element_render(array $b, array $data, array $s, int $quantity, float $total, float $font, string $logo = '', bool $editor = false): string
 {
     $layout = $b['layout'];
-    $values = document_element_values($b, $data, $s, $quantity, $total, $font);
+    $values = document_element_values($b, $data, $s, $quantity, $total, $font, $logo);
     $box = '';
     if ($b['type'] === 'heading') {
         $box = 'color:' . $s['header_color'] . ';' . ($s['header_box'] ? 'background:' . $s['header_background'] . ';border:1px solid ' . $s['accent'] . ';' : '');
@@ -401,7 +476,7 @@ function document_element_render(array $b, array $data, array $s, int $quantity,
             continue;
         }
         $top = round($el['y'] * $layout['height'] / 100, 2);
-        $html .= '<div class="document-element document-element-' . $el['key'] . '" style="position:absolute;left:' . $el['x'] . '%;top:' . $top . 'px;width:' . $el['w']
+        $html .= '<div class="document-element document-element-' . $el['key'] . '"' . ($editor ? ' data-element-key="' . e($el['key']) . '"' : '') . ' style="position:absolute;left:' . $el['x'] . '%;top:' . $top . 'px;width:' . $el['w']
             . '%;text-align:' . $el['align'] . ';line-height:1.2;' . ($el['size'] ? 'font-size:' . $el['size'] . 'pt;' : '') . ($el['bold'] ? 'font-weight:bold;' : '') . '">'
             . $values[$el['key']] . '</div>';
     }
@@ -453,9 +528,18 @@ function document_rows(array $rows, array $categories, bool $finance): array
         }
         $grouped[$key]['quantity'] += $quantity;
         if (isset($r['quantity_delta'])) {
-            $grouped[$key]['quantity_label'] = projects_order_quantity_label($quantity, $r['quantity_delta']);
-            $grouped[$key]['details'][] = 'Required: ' . projects_order_quantity_label($r['required_quantity'], $r['required_delta'])
-                . '; Spare: ' . projects_order_quantity_label($r['spare_quantity'], $r['spare_delta']);
+            $grouped[$key]['quantity_delta'] = ($grouped[$key]['quantity_delta'] ?? 0) + (int) $r['quantity_delta'];
+            $grouped[$key]['quantity_label'] = projects_order_quantity_label($grouped[$key]['quantity'], $grouped[$key]['quantity_delta']);
+            if (isset($r['required_quantity'], $r['spare_quantity'])) {
+                $breakdown = 'Required: ' . projects_order_quantity_label((int) $r['required_quantity'], $r['required_delta'] ?? null)
+                    . '; Spare: ' . projects_order_quantity_label((int) $r['spare_quantity'], $r['spare_delta'] ?? null);
+                $previous = $grouped[$key]['quantity_breakdown'] ?? '';
+                $grouped[$key]['quantity_breakdown'] = $previous === '' || $previous === $breakdown ? $breakdown : $previous . ' | ' . $breakdown;
+            }
+        }
+        $note = trim((string) ($r['notes'] ?? ''));
+        if ($note !== '' && !in_array($note, explode("\n", $grouped[$key]['note'] ?? ''), true)) {
+            $grouped[$key]['note'] = isset($grouped[$key]['note']) ? $grouped[$key]['note'] . "\n" . $note : $note;
         }
         if (!empty($r['removed'])) {
             $grouped[$key]['removed'] = true;
@@ -593,7 +677,7 @@ function document_data(int $projectId, string $kind, int $revisionId = 0, int $o
                 $type['category_code'] = $line['category_code'];
             }
             $rows[] = $type + ($quantityChanges[$line['asset_type_id']] ?? []) + ['quantity' => (int) ($line['required_quantity'] ?? 0) + (int) ($line['spare_quantity'] ?? 0), 'unit_cost' => $line['rental_price'] ?? 0,
-                'components' => $line['components'] ?? [], 'linked_accessories' => $line['linked_accessories'] ?? []];
+                'components' => $line['components'] ?? [], 'linked_accessories' => $line['linked_accessories'] ?? [], 'notes' => is_string($line['notes'] ?? null) ? $line['notes'] : ''];
         }
         if (is_array($snapshot['project'] ?? null)) {
             foreach (['name', 'start_at', 'end_at'] as $field) {
@@ -612,7 +696,7 @@ function document_data(int $projectId, string $kind, int $revisionId = 0, int $o
             $reference .= ' · quantities compared with revision #' . $comparison['revision_number'];
         }
     } else {
-        $rows = DB::all('SELECT t.id AS asset_type_id,t.name,t.category_id,(l.required_quantity+l.spare_quantity) AS quantity,l.rental_price AS unit_cost
+        $rows = DB::all('SELECT t.id AS asset_type_id,t.name,t.category_id,(l.required_quantity+l.spare_quantity) AS quantity,l.rental_price AS unit_cost,l.notes
             FROM project_order_lines l JOIN asset_types t ON t.id=l.asset_type_id WHERE l.project_id=?', [$projectId]);
         $orderVersion = (int) ($order['version'] ?? 0);
         if (!$rows && $orderVersion === 0) {
@@ -725,7 +809,7 @@ function document_item_fragments(array $row, array $s, array $block): array
         }
         return $parts ?: [''];
     };
-    $details = implode("\n", document_row_details($row));
+    $details = implode("\n", document_row_lines($row, $s));
     $names = $split($reference ? (string) $row['name'] : $row['name'] . ($details !== '' ? "\n" . $details : ''), $reference ? 1 : 0);
     $descriptions = $reference ? $split($details, 2) : [''];
     $out = [];
@@ -742,12 +826,99 @@ function document_item_column_classes(bool $reference): array
         : ['document-text-col', 'document-num', 'document-num', 'document-num'];
 }
 
-function document_render(array $definition, array $data): string
+/** Business logo as a data URI (PDF only allows data://). Empty when missing, oversized or not an allowed raster image. */
+function document_logo_uri(?string $path = null): string
+{
+    if ($path === null) {
+        if (!defined('APP_INSTALLED') || !function_exists('brand_logo_path')) {
+            return '';
+        }
+        try {
+            $path = brand_logo_path('logo');
+        } catch (Throwable) {
+            return '';
+        }
+    }
+    if (!is_string($path) || $path === '' || !is_file($path) || !is_readable($path)) {
+        return '';
+    }
+    $size = filesize($path);
+    if (!preg_match('/\.(png|jpe?g|webp|gif)$/iD', $path) || $size === false || $size < 1 || $size > 2 * 1024 * 1024) {
+        return '';
+    }
+    $info = @getimagesize($path);
+    $mime = is_array($info) ? ($info['mime'] ?? '') : '';
+    if (!in_array($mime, ['image/png', 'image/jpeg', 'image/webp', 'image/gif'], true)) {
+        return '';
+    }
+    $bytes = file_get_contents($path);
+    return $bytes === false ? '' : 'data:' . $mime . ';base64,' . base64_encode($bytes);
+}
+
+/** Logo image (or, in the editor only, a placeholder linking to settings). */
+function document_logo_html(array $s, array $data, array $options): string
+{
+    $uri = array_key_exists('logo_uri', $options) ? (string) $options['logo_uri'] : document_logo_uri();
+    if ($uri !== '' && !preg_match('#^data:image/(png|jpeg|webp|gif);base64,[A-Za-z0-9+/=]+$#D', $uri)) {
+        $uri = '';
+    }
+    if ($uri !== '') {
+        return '<img class="document-logo" src="' . e($uri) . '" alt="' . e(($data['business'] ?? '') !== '' ? $data['business'] . ' logo' : 'Logo')
+            . '" style="height:' . $s['logo_height'] . 'px;width:auto;max-width:100%">';
+    }
+    if (empty($options['editor'])) {
+        return '';
+    }
+    return '<span class="document-logo-placeholder" style="display:inline-block;box-sizing:border-box;height:' . $s['logo_height'] . 'px;line-height:' . max(12, $s['logo_height'] - 2)
+        . 'px;padding:0 10px;border:1px dashed #9aa8b8;color:#667382;font-size:8pt">No logo uploaded · <a href="' . e(url('admin/settings')) . '" target="_blank" rel="noopener">Admin › Settings</a></span>';
+}
+
+function document_logo_row(array $s, string $logo, string $extra = ''): string
+{
+    return $logo === '' ? '' : '<div class="document-logo-row" style="text-align:' . $s['logo_position'] . ';margin:0 0 8px;' . $extra . '">' . $logo . '</div>';
+}
+
+/** Modern header presets: tables and inline styles only, so print and Dompdf render identically. */
+function document_header_html(array $s, array $data, string $title, int $quantity, float $total, string $logo): string
+{
+    $reset = 'border:0;padding:0;vertical-align:top;white-space:normal;';
+    $business = '<strong>' . e($data['business'] ?? '') . '</strong>' . (empty($data['business_address']) ? '' : '<br>' . nl2br(e($data['business_address'])));
+    $show = '<strong>' . e($data['show'] ?? '') . '</strong>';
+    $totals = 'Total quantity: ' . $quantity . (!empty($data['finance']) ? '<br>Line total: ' . e(money($total)) : '');
+    $box = $s['header_box'] ? 'background:' . $s['header_background'] . ';border:1px solid ' . $s['accent'] . ';padding:10px;' : '';
+    $h1 = 'margin:0 0 2px;color:inherit;line-height:1.2;';
+    switch ($s['header_style']) {
+        case 'band':
+            $band = $reset . 'background:' . $s['accent'] . ';color:#ffffff;padding:12px 14px;';
+            return '<table class="document-header document-header-band" style="table-layout:fixed;width:100%;border-collapse:collapse;font-size:1em;color:' . $s['header_color'] . '">'
+                . ($logo !== '' ? '<tr><td colspan="2" style="' . $band . 'padding-bottom:0;text-align:' . $s['logo_position'] . '">' . $logo . '</td></tr>' : '')
+                . '<tr><td style="' . $band . 'width:55%">' . $business . '</td><td style="' . $band . 'width:45%;text-align:right"><h1 style="' . $h1 . 'color:#ffffff">' . $title . '</h1></td></tr>'
+                . '<tr><td style="' . $reset . 'padding:8px 14px">' . $show . '</td><td style="' . $reset . 'padding:8px 14px;text-align:right">' . $totals . '</td></tr></table>';
+        case 'split':
+            return '<div class="document-header document-header-split" style="color:' . $s['header_color'] . ';' . $box . '">' . document_logo_row($s, $logo)
+                . '<table style="table-layout:fixed;width:100%;border-collapse:collapse;font-size:1em"><tr><td style="' . $reset . 'width:50%;padding-right:14px">' . $business . '</td>'
+                . '<td style="' . $reset . 'width:50%;padding-left:14px;border-left:3px solid ' . $s['accent'] . '"><h1 style="' . $h1 . '">' . $title . '</h1>' . $show . '<br>' . $totals . '</td></tr></table></div>';
+        case 'centered':
+            return '<div class="document-header document-header-centered" style="text-align:center;color:' . $s['header_color'] . ';padding-bottom:8px;border-bottom:1px solid ' . $s['accent'] . ';' . $box . '">'
+                . document_logo_row($s, $logo) . $business . '<h1 style="' . $h1 . 'margin:6px 0 2px">' . $title . '</h1><div>' . $show . '</div><div style="font-size:.9em">' . $totals . '</div></div>';
+        default:
+            return '<div class="document-header document-header-minimal" style="color:' . $s['header_color'] . ';' . $box . '">' . document_logo_row($s, $logo)
+                . '<table style="table-layout:fixed;width:100%;border-collapse:collapse;font-size:1em"><tr><td style="' . $reset . 'width:60%;padding-bottom:6px;border-bottom:2px solid ' . $s['accent'] . '"><h1 style="' . $h1 . '">' . $title . '</h1>' . $show . '</td>'
+                . '<td style="' . $reset . 'width:40%;padding-bottom:6px;text-align:right;border-bottom:2px solid ' . $s['accent'] . '">' . $business . '<div style="margin-top:4px;font-size:.9em">' . $totals . '</div></td></tr></table></div>';
+    }
+}
+
+/**
+ * $options: editor (bool) adds data-block-index / data-element-key hooks and a logo placeholder for the
+ * visual editor only; logo_uri overrides the uploaded business logo (tests).
+ */
+function document_render(array $definition, array $data, array $options = []): string
 {
     $definition = document_definition($definition);
     if (($data['mode'] ?? '') === 'report') {
-        return document_report_render($definition, $data);
+        return document_report_render($definition, $data, $options);
     }
+    $editor = !empty($options['editor']);
     $data['finance'] = !empty($data['finance']) && values_enabled() && can('projects.finance');
     $s = $definition['styles'];
     $reference = $s['layout'] === 'reference';
@@ -758,17 +929,30 @@ function document_render(array $definition, array $data): string
         $quantity += $r['quantity'];
         $total += $r['quantity'] * ($r['unit_cost'] ?? 0);
     }
-    foreach ($definition['blocks'] as $b) {
+    $needsLogo = $s['show_logo'] || in_array('logo', array_column($definition['blocks'], 'type'), true);
+    $logo = $needsLogo ? document_logo_html($s, $data, $options) : '';
+    foreach ($definition['blocks'] as $index => $b) {
         $text = e(document_text($b['text'], $data));
-        $html .= '<div class="document-content-block document-block-' . $b['type'] . '" style="' . document_block_style($b, $s) . '">';
+        $html .= '<div class="document-content-block document-block-' . $b['type'] . '"' . ($editor ? ' data-block-index="' . $index . '" data-block-type="' . $b['type'] . '"' : '')
+            . ' style="' . document_block_style($b, $s) . '">';
         $font = $b['sizing']['text_size'] ?? 0;
         $font = $font ?: $s['size'];
         if (isset($b['layout'])) {
-            $html .= document_element_render($b, $data, $s, $quantity, (float) $total, $font) . '</div>';
+            $positionedLogo = in_array('logo', array_column($b['layout']['elements'], 'key'), true);
+            if ($b['type'] === 'heading' && $s['show_logo'] && !$positionedLogo) {
+                $html .= document_logo_row($s, $logo);
+            }
+            $html .= document_element_render($b, $data, $s, $quantity, (float) $total, $font, $logo, $editor) . '</div>';
             continue;
         }
         switch ($b['type']) {
             case 'heading':
+                $headerLogo = $s['show_logo'] ? $logo : '';
+                if ($s['header_style'] !== 'classic') {
+                    $html .= document_header_html($s, $data, $text, $quantity, (float) $total, $headerLogo);
+                    break;
+                }
+                $html .= document_logo_row($s, $headerLogo);
                 if ($reference) {
                     $html .= '<table class="document-business-header" style="color:' . $s['header_color'] . ';' . ($s['header_box'] ? 'background:' . $s['header_background'] . ';border:1px solid ' . $s['accent'] . ';' : '') . '"><tr><td style="' . document_cell_style($s, 'heading', $font) . '"><strong>' . e($data['business']) . '</strong>'
                         . (empty($data['business_address']) ? '' : '<br>' . nl2br(e($data['business_address']))) . '</td><td style="text-align:center;' . document_cell_style($s, 'heading', $font)
@@ -782,6 +966,8 @@ function document_render(array $definition, array $data): string
                     . $headingSize . '">' . $text . '</h1>';
                 break;
             case 'text': $html .= '<p class="document-text">' . nl2br($text) . '</p>'; break;
+            case 'logo': $html .= document_logo_row($s, $logo, 'margin:0;'); break;
+            case 'spacer': $html .= '<div class="document-spacer" style="height:' . (isset($b['sizing']) ? 0 : 24) . 'px"></div>'; break;
             case 'details':
                 $html .= '<p>' . ($reference ? '' : '<strong>' . e($data['business']) . '</strong><br>' . e($data['show']) . '<br>')
                     . '<strong>' . e($data['contact_label'] ?? ProductionContact::label()) . ':</strong> '
@@ -809,37 +995,43 @@ function document_render(array $definition, array $data): string
                     $html .= '<col style="width:' . $width . '%">';
                 }
                 $header = '<tr class="document-column-header">';
-                foreach (array_slice($reference ? ['Line', 'ITEM', 'Description', 'Qty.', 'Item Cost'] : ['Equipment', 'Total qty', 'Unit cost', 'Line total'], 0, $count) as $i => $label) {
-                    $header .= '<th class="' . $align[$i] . '" style="width:' . $percent[$i] . '%;' . document_cell_style($s, 'table_header', $font * .9) . 'background:' . $s['table_header_background'] . ';color:' . $s['table_header_color'] . '">' . $label . '</th>';
+                foreach (array_slice($reference ? $s['reference_labels'] : $s['column_labels'], 0, $count) as $i => $label) {
+                    $header .= '<th class="' . $align[$i] . '" style="width:' . $percent[$i] . '%;' . document_cell_style($s, 'table_header', $font * .9) . 'background:' . $s['table_header_background'] . ';color:' . $s['table_header_color'] . '">' . e($label) . '</th>';
                 }
                 $header .= '</tr>';
-                $html .= '</colgroup>' . ($reference ? '<tbody>' : '<thead>' . $header . '</thead><tbody>');
+                $headerMode = $s['table_header_mode'] === 'auto' ? ($reference ? 'repeat' : 'top') : $s['table_header_mode'];
+                if ($headerMode === 'repeat' && !$s['show_categories']) {
+                    $headerMode = 'top';
+                }
+                $html .= '</colgroup>' . ($headerMode === 'top' ? '<thead>' . $header . '</thead>' : '') . '<tbody>';
                 $category = null;
                 $rowIndex = 0;
                 foreach ($data['rows'] as $r) {
                     if ($category !== $r['category']) {
                         $category = $r['category'];
-                        $html .= '<tr class="document-category"><th colspan="' . $count . '" style="' . document_cell_style($s, 'category', $font * .9) . 'background:' . $s['category_background'] . ';color:' . $s['category_color'] . '">' . e($category) . '</th></tr>' . ($reference ? $header : '');
+                        $html .= ($s['show_categories'] ? '<tr class="document-category"><th colspan="' . $count . '" style="' . document_cell_style($s, 'category', $font * .9) . 'background:' . $s['category_background'] . ';color:' . $s['category_color'] . '">' . e($category) . '</th></tr>' : '')
+                            . ($headerMode === 'repeat' ? $header : '');
                     }
                     $background = $s['alternate_rows'] && $rowIndex % 2 ? $s['alternate_background'] : $s['row_background'];
+                    $highlight = document_row_highlight($r, $s, $background);
                     $rowIndex++;
                     $restricted = !$data['finance'] || ($r['unit_cost'] ?? null) === null;
                     $fragments = document_item_fragments($r, $s, $b);
                     foreach ($fragments as $fragment) {
                     $continuation = $fragment['continuation'];
-                    $html .= '<tr class="document-item' . ($continuation ? ' document-continuation' : '') . '">';
-                    $quantityText = e($r['quantity_label'] ?? (string) $r['quantity']);
+                    $html .= '<tr class="document-item' . ($continuation ? ' document-continuation' : '') . $highlight['class'] . '">';
+                    $quantityText = e($s['show_deltas'] ? ($r['quantity_label'] ?? (string) $r['quantity']) : (string) $r['quantity']);
                     $unitText = !empty($r['removed']) ? '—' : ($restricted ? 'Restricted' : e(money($r['unit_cost'])));
                     $lineText = !empty($r['removed']) ? '—' : ($restricted ? 'Restricted' : e(money($r['unit_cost'] * $r['quantity'])));
                     $values = $reference ? [$continuation ? '' : (string) $rowIndex, nl2br(e($fragment['name'])), nl2br(e($fragment['description'])), $continuation ? '' : $quantityText, $continuation ? '' : $unitText]
                         : [nl2br(e($fragment['name'])), $continuation ? '' : $quantityText, $continuation ? '' : $unitText, $continuation ? '' : $lineText];
                     $values = array_slice($values, 0, $count);
                     if (!$reference && count($fragments) === 1) {
-                        $lines = document_row_details($r);
+                        $lines = document_row_lines($r, $s);
                         $values[0] = e($r['name']) . (!$lines ? '' : '<br><small>' . implode('<br>', array_map('e', $lines)) . '</small>');
                     }
                     foreach ($values as $i => $value) {
-                        $html .= '<td class="' . $align[$i] . '" style="' . $cell . 'background:' . $background . '">' . $value . '</td>';
+                        $html .= '<td class="' . $align[$i] . '" style="' . $cell . 'background:' . $highlight['background'] . ($i === 0 && $highlight['border'] !== '' ? ';' . $highlight['border'] : '') . '">' . $value . '</td>';
                     }
                     $html .= '</tr>';
                     }
@@ -863,7 +1055,7 @@ function document_render(array $definition, array $data): string
  * Generic report contract: columns are trusted whitelist metadata; rows contain
  * only selected fields. Equipment-specific blocks never manufacture show data.
  */
-function document_report_render(array $definition, array $data): string
+function document_report_render(array $definition, array $data, array $options = []): string
 {
     $s = $definition['styles'];
     $columns = array_filter($data['columns'], fn ($c) => ($c['type'] ?? 'text') !== 'money'
@@ -916,6 +1108,8 @@ function document_report_render(array $definition, array $data): string
             case 'totals': $html .= '<p><strong>Rows: ' . count($data['rows']) . '</strong></p>'; break;
             case 'signature': $html .= '<p>' . $text . ' __________________________________</p>'; break;
             case 'text': $html .= '<p>' . nl2br($text) . '</p>'; break;
+            case 'logo': $html .= document_logo_row($s, document_logo_html($s, $data, $options), 'margin:0;'); break;
+            case 'spacer': $html .= '<div class="document-spacer" style="height:' . (isset($block['sizing']) ? 0 : 24) . 'px"></div>'; break;
         }
         $html .= '</div>';
     }
@@ -933,12 +1127,15 @@ function document_csv(array $data, string $name): never
     $out = fopen('php://output', 'w');
     $safe = static fn ($v) => preg_match('/^[\s]*[=+@-]/u', (string) $v) ? "'" . $v : $v;
     $finance = !empty($data['finance']) && values_enabled() && can('projects.finance');
-    fputcsv($out, array_merge(['Category', 'Equipment', 'Total quantity'], $finance ? ['Unit cost', 'Line total'] : []));
+    // A Notes column is appended only when at least one row carries an order-line note.
+    $notes = (bool) array_filter($data['rows'], fn ($r) => trim((string) ($r['note'] ?? '')) !== '');
+    fputcsv($out, array_merge(['Category', 'Equipment', 'Total quantity'], $finance ? ['Unit cost', 'Line total'] : [], $notes ? ['Notes'] : []));
     foreach ($data['rows'] as $r) {
-        $lines = document_row_details($r);
+        $lines = document_row_details($r, true);
         $name = $r['name'] . (!$lines ? '' : ' · ' . implode('; ', $lines));
         fputcsv($out, array_merge([$safe($r['category']), $safe($name), $r['quantity_label'] ?? $r['quantity']],
-            $finance ? [$r['unit_cost'] ?? '', ($r['unit_cost'] ?? null) === null ? '' : round($r['quantity'] * $r['unit_cost'], 2)] : []));
+            $finance ? [$r['unit_cost'] ?? '', ($r['unit_cost'] ?? null) === null ? '' : round($r['quantity'] * $r['unit_cost'], 2)] : [],
+            $notes ? [$safe(str_replace("\n", '; ', trim((string) ($r['note'] ?? ''))))] : []));
     }
     fclose($out);
     exit;
@@ -1015,4 +1212,78 @@ function document_pdf(array $definition, array $data, string $name): never
     header('X-Content-Type-Options: nosniff');
     echo $bytes;
     exit;
+}
+
+/** Built-in editor sample; includes an increase, a decrease, a removed line and notes so highlights are visible. */
+function document_sample_data(): array
+{
+    $finance = values_enabled() && can('projects.finance');
+    $data = ['show' => 'Example show', 'contact' => 'Alex Example', 'client' => 'Alex Example', 'contact_label' => ProductionContact::label(),
+        'business' => setting('business.name', 'RMS'), 'business_address' => setting('business.address', ''), 'dates' => 'Show start – show end',
+        'reference' => 'Preview · sample data', 'barcode' => 'SHOW-EXAMPLE', 'finance' => $finance, 'currency' => setting('business.currency_symbol', '£'),
+        'rows' => [
+            ['category' => 'Lighting', 'name' => 'Example wash light', 'category_code' => 'LX - FIX - LED', 'quantity' => 6, 'unit_cost' => 25,
+                'details' => ['Includes 2 × Power cable'], 'quantity_delta' => 2, 'quantity_label' => '6 (+2)'],
+            ['category' => 'Lighting', 'name' => 'Example spot light', 'category_code' => 'LX - SPOT', 'quantity' => 3, 'unit_cost' => 30,
+                'quantity_delta' => 0, 'quantity_label' => '3', 'note' => 'Rig on the upstage truss.'],
+            ['category' => 'Lighting', 'name' => 'Example hazer', 'category_code' => 'LX - FX', 'quantity' => 0, 'unit_cost' => null,
+                'details' => ['Removed from order'], 'quantity_delta' => -1, 'quantity_label' => '0 (-1)', 'removed' => true],
+            ['category' => 'Sound', 'name' => 'Example speaker', 'category_code' => 'SND - SPK', 'quantity' => 2, 'unit_cost' => 40,
+                'quantity_delta' => -1, 'quantity_label' => '2 (-1)', 'note' => 'Bring spare driver.'],
+        ]];
+    if (!$finance) {
+        unset($data['currency']);
+        foreach ($data['rows'] as &$row) {
+            unset($row['unit_cost']);
+        }
+        unset($row);
+    }
+    return $data;
+}
+
+/** Recent shows offered as editor sample data (empty without show access). */
+function document_preview_shows(int $limit = 200): array
+{
+    if (!can('projects.view') || !can('projects.assets')) {
+        return [];
+    }
+    return DB::all('SELECT id,name,start_at FROM projects WHERE deleted_at IS NULL ORDER BY id DESC LIMIT ' . max(1, min(500, $limit)));
+}
+
+/**
+ * Server-rendered editor preview (identical markup to print/PDF plus editor hooks).
+ * Throws InvalidArgumentException (422) for bad input; HttpException for permission failures.
+ */
+function document_preview_payload(mixed $raw, mixed $kind, int $showId): array
+{
+    if (!can('reports.view') || !can('reports.templates')) {
+        abort(403);
+    }
+    if (!is_string($raw) || $raw === '' || strlen($raw) > 150000) {
+        throw new InvalidArgumentException('Template is too large or missing.');
+    }
+    if (!is_string($kind) || !isset(document_visible_kinds()[$kind])) {
+        throw new InvalidArgumentException('Choose a supported document type.');
+    }
+    $definition = document_definition(json_decode($raw, true));
+    $data = document_sample_data();
+    $source = 'example';
+    $notice = '';
+    if ($showId > 0) {
+        if (!can('projects.view') || !can('projects.assets')) {
+            abort(403);
+        }
+        try {
+            $data = document_data($showId, $kind);
+            $source = 'show';
+        } catch (HttpException $ex) {
+            $reason = match ($ex->status) {
+                403 => 'You do not have access to this document type for shows.',
+                404 => 'That show was not found.',
+                default => $ex->getMessage() !== '' ? $ex->getMessage() : 'Show data is unavailable.',
+            };
+            $notice = $reason . ' Showing example data instead.';
+        }
+    }
+    return ['html' => document_render($definition, $data, ['editor' => true]), 'source' => $source, 'notice' => $notice];
 }

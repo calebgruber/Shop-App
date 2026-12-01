@@ -44,7 +44,7 @@ INSERT INTO assets VALUES(1,1,NULL,NULL,'TEST-1',NULL);
 CREATE TABLE asset_type_components(type_id INTEGER,component_type_id INTEGER,quantity INTEGER);
 CREATE TABLE project_assets(project_id INTEGER,asset_id INTEGER,quantity INTEGER,custom_price REAL,discount_pct REAL);
 INSERT INTO project_assets VALUES(1,1,2,NULL,0);
-CREATE TABLE project_order_lines(project_id INTEGER,asset_type_id INTEGER,required_quantity INTEGER,spare_quantity INTEGER,rental_price REAL);
+CREATE TABLE project_order_lines(project_id INTEGER,asset_type_id INTEGER,required_quantity INTEGER,spare_quantity INTEGER,rental_price REAL,notes TEXT);
 CREATE TABLE project_orders(project_id INTEGER PRIMARY KEY,version INTEGER,barcode TEXT);
 INSERT INTO project_orders VALUES(1,0,'SHOW-1');
 CREATE TABLE project_order_revisions(id INTEGER PRIMARY KEY,project_id INTEGER,revision_number INTEGER,snapshot_json TEXT);
@@ -138,6 +138,10 @@ if (in_array('--values-disabled', $argv, true)) {
         doc_check('disabled ' . $layout . ' document keeps equipment but omits monetary headers/totals', str_contains($html, 'Wash light') && str_contains($html, 'Total quantity')
             && !str_contains($html, 'Unit cost') && !str_contains($html, 'Item Cost') && !str_contains($html, 'Line total') && !str_contains($html, '£'));
     }
+    $previewHtml = document_preview_payload(json_encode(document_defaults('pull-sheet')), 'pull-sheet', 0)['html'];
+    doc_check('disabled preview example data omits prices and money headers', !str_contains($previewHtml, '25.00') && !str_contains($previewHtml, 'Item Cost') && !str_contains($previewHtml, '£'));
+    $previewHtml = document_preview_payload(json_encode(document_defaults('pull-sheet')), 'pull-sheet', 1)['html'];
+    doc_check('disabled preview show data omits prices', !str_contains($previewHtml, 'Item Cost') && !str_contains($previewHtml, '£') && str_contains($previewHtml, 'Wash light'));
     foreach (['invoice', 'rental-receipt'] as $kind) {
         doc_check('disabled finance kind denied ' . $kind, !document_can_view($kind) && !isset(document_visible_kinds()[$kind]));
     }
@@ -163,6 +167,20 @@ if (in_array('--restricted', $argv, true)) {
         doc_check('template mutation denied without permission', $ex->status === 403);
     }
     exit($fail ? 1 : 0);
+}
+if (($mode = array_values(preg_grep('/^--preview-endpoint=/', $argv))[0] ?? null) !== null) {
+    $mode = substr($mode, 19);
+    $_SESSION['_csrf'] = 'valid';
+    $_SERVER['REQUEST_METHOD'] = $mode === 'get' ? 'GET' : 'POST';
+    $_POST = ['_csrf' => $mode === 'csrf' ? 'invalid' : 'valid', 'definition_json' => json_encode(document_defaults('pull-sheet')), 'kind' => 'pull-sheet', 'show_id' => $mode === 'show' ? '1' : '0'];
+    if ($mode === 'denied') {
+        DB::update('roles', ['permissions' => json_encode(['reports.view', 'projects.view', 'projects.assets'])], ['id' => 1]);
+    }
+    if ($mode === 'invalid') {
+        $_POST['definition_json'] = '{"styles":{"header_style":"neon"},"blocks":[]}';
+    }
+    require __DIR__ . '/templates/preview.php';
+    exit;
 }
 if (in_array('--csrf', $argv, true)) {
     $_SERVER['REQUEST_METHOD'] = 'POST';
@@ -694,8 +712,9 @@ foreach (['shop-order', 'pull-sheet'] as $kind) {
         $definition = document_defaults($kind);
         $definition['styles']['layout'] = $layout;
         $revisionHtml = document_render($definition, $revisionData);
-        doc_check($kind . ' ' . $layout . ' shows new counts and independent required/spare deltas',
-            str_contains($revisionHtml, '9 (+2)') && str_contains($revisionHtml, 'Required: 8 (+3); Spare: 1 (-1)'));
+        doc_check($kind . ' ' . $layout . ' shows new counts with the delta only in the quantity column (like the order page)',
+            str_contains($revisionHtml, '9 (+2)') && !str_contains($revisionHtml, 'Required: 8') && !str_contains($revisionHtml, 'Spare: 1 (-1)'));
+        doc_check($kind . ' ' . $layout . ' removed rows show dashes instead of costs', $layout === 'legacy' ? substr_count($revisionHtml, '>—</td>') >= 2 : substr_count($revisionHtml, '>—</td>') >= 1);
         doc_check($kind . ' ' . $layout . ' keeps removed identity at zero without historical pricing',
             str_contains($revisionHtml, 'Removed product') && str_contains($revisionHtml, '0 (-4)') && !str_contains($revisionHtml, '987'));
     }
@@ -717,5 +736,170 @@ fclose($csvPipes[2]);
 doc_check('revision CSV exports annotated counts and removed products without past prices', proc_close($csvProcess) === 0 && $revisionCsvError === ''
     && str_contains($revisionCsv, '9 (+2)') && str_contains($revisionCsv, 'Required: 8 (+3); Spare: 1 (-1)')
     && str_contains($revisionCsv, 'Removed') && str_contains($revisionCsv, '0 (-4)') && !str_contains($revisionCsv, '987'));
+// ---- Visual editor features: new style fields, header presets, logo, highlights, notes, preview endpoint ----
+$base = document_defaults('pull-sheet');
+$invalid = function (array $patch) use ($base): bool {
+    $definition = $base;
+    $definition['styles'] = array_replace($definition['styles'], $patch);
+    try {
+        document_definition($definition);
+        return false;
+    } catch (InvalidArgumentException) {
+        return true;
+    }
+};
+doc_check('new style fields reject bad values', $invalid(['header_style' => 'neon']) && $invalid(['logo_position' => 'top']) && $invalid(['logo_height' => 8])
+    && $invalid(['logo_height' => 400]) && $invalid(['table_header_mode' => 'sometimes']) && $invalid(['show_logo' => 'yes']) && $invalid(['show_notes' => 1])
+    && $invalid(['increase_color' => 'green']) && $invalid(['note_color' => '#12345']) && $invalid(['column_labels' => ['a', 'b']])
+    && $invalid(['reference_labels' => ['a', 'b', 'c', 'd', str_repeat('x', 41)]]) && $invalid(['column_labels' => ['a', "b\n", 'c', 'd']]));
+$custom = $base;
+$custom['styles'] = array_replace($custom['styles'], ['header_style' => 'band', 'show_logo' => true, 'logo_position' => 'right', 'logo_height' => 64,
+    'table_header_mode' => 'top', 'show_categories' => false, 'increase_color' => '#AABBCC', 'show_deltas' => false]);
+$validated = document_definition($custom);
+doc_check('new style fields accepted and colours normalised', $validated['styles']['header_style'] === 'band' && $validated['styles']['logo_height'] === 64
+    && $validated['styles']['increase_color'] === '#aabbcc' && $validated['styles']['show_categories'] === false && $validated['styles']['table_header_mode'] === 'top');
+$legacyStored = $base;
+foreach (['header_style', 'show_logo', 'logo_position', 'logo_height', 'table_header_mode', 'show_categories', 'column_labels', 'reference_labels', 'show_deltas',
+    'highlight_changes', 'increase_color', 'decrease_color', 'show_notes', 'highlight_notes', 'note_color'] as $field) {
+    unset($legacyStored['styles'][$field]);
+}
+$legacyDefinition = document_definition($legacyStored);
+doc_check('saved templates without new fields default to the legacy look', $legacyDefinition['styles']['header_style'] === 'classic' && !$legacyDefinition['styles']['show_logo']
+    && !$legacyDefinition['styles']['highlight_changes'] && !$legacyDefinition['styles']['show_notes'] && !$legacyDefinition['styles']['highlight_notes'] && $legacyDefinition['styles']['show_deltas']);
+$sample = document_sample_data();
+doc_check('example data has an increase, a decrease, a removed row and notes', count(array_filter($sample['rows'], fn ($r) => ($r['quantity_delta'] ?? 0) > 0)) >= 1
+    && count(array_filter($sample['rows'], fn ($r) => !empty($r['removed']))) === 1 && count(array_filter($sample['rows'], fn ($r) => trim((string) ($r['note'] ?? '')) !== '')) >= 1);
+$legacySampleHtml = document_render($legacyDefinition, $sample);
+doc_check('legacy templates show deltas but no highlights or notes', str_contains($legacySampleHtml, '6 (+2)') && !str_contains($legacySampleHtml, 'document-change-')
+    && !str_contains($legacySampleHtml, 'document-has-note') && !str_contains($legacySampleHtml, 'Note:') && !str_contains($legacySampleHtml, 'document-logo'));
+doc_check('normal renders carry no editor data attributes', !str_contains($legacySampleHtml, 'data-block-index') && !str_contains($legacySampleHtml, 'data-element-key')
+    && !str_contains(document_render(document_defaults('shop-order'), $sample), 'data-block-'));
+$hl = $base;
+$hl['styles'] = array_replace($hl['styles'], ['highlight_changes' => true, 'highlight_notes' => true, 'show_notes' => true, 'alternate_rows' => false, 'row_background' => '#ffffff']);
+$hlHtml = document_render($hl, $sample);
+$inc = document_tint('#2fb344', '#ffffff', .15);
+$dec = document_tint('#d63939', '#ffffff', .15);
+$noteTint = document_tint('#206bc4', '#ffffff', .18);
+doc_check('increase rows use the increase tint', (bool) preg_match('/<tr class="document-item document-change-increase">.*?background:' . preg_quote($inc, '/') . '"/s', $hlHtml));
+doc_check('removed rows use the decrease tint', (bool) preg_match('/<tr class="document-item document-change-decrease">.*?background:' . preg_quote($dec, '/') . '"/s', $hlHtml));
+doc_check('note highlight wins and the change becomes a left border on the first cell', str_contains($hlHtml, 'document-change-decrease document-has-note')
+    && str_contains($hlHtml, 'background:' . $noteTint . ';border-left:4px solid #d63939;"') && substr_count($hlHtml, 'border-left:4px') === 1);
+doc_check('notes are printed under the item when enabled and escaped', str_contains($hlHtml, 'Note: ') && !str_contains($hlHtml, '<script'));
+doc_check('tints are solid hex colours for Dompdf', preg_match('/^#[0-9a-f]{6}$/', $inc) === 1 && $inc !== '#ffffff');
+$plain = $hl;
+$plain['styles'] = array_replace($plain['styles'], ['show_deltas' => false, 'show_notes' => false, 'highlight_changes' => false, 'highlight_notes' => false]);
+$plainHtml = document_render($plain, $sample);
+doc_check('show_deltas and show_notes off give plain quantities without notes', !str_contains($plainHtml, '(+2)') && !str_contains($plainHtml, '(-1)') && !str_contains($plainHtml, 'Note:')
+    && !str_contains($plainHtml, 'document-change-') && str_contains($plainHtml, '>6</td>'));
+$tables = $base;
+$tables['styles'] = array_replace($tables['styles'], ['table_header_mode' => 'hidden', 'show_categories' => false]);
+$hiddenHtml = document_render($tables, $sample);
+doc_check('table header hidden and category rows off', !str_contains($hiddenHtml, '<th class="document-center"') && !str_contains($hiddenHtml, 'document-category'));
+$tables['styles']['table_header_mode'] = 'top';
+$tables['styles']['show_categories'] = true;
+$tables['styles']['reference_labels'] = ['#', 'Code', 'Kit <b>', 'Count', 'Cost'];
+$topHtml = document_render($tables, $sample);
+doc_check('table header once at top with custom escaped labels', substr_count($topHtml, '<thead>') === 1 && substr_count($topHtml, '>Kit &lt;b&gt;</th>') === 1 && !str_contains($topHtml, '<b></th>'));
+$tables['styles']['table_header_mode'] = 'repeat';
+doc_check('table header repeated under each category', substr_count(document_render($tables, $sample), '>Kit &lt;b&gt;</th>') === 2);
+foreach (document_header_styles() as $preset => $label) {
+    $headed = $base;
+    $headed['styles']['header_style'] = $preset;
+    $presetHtml = document_render($headed, $sample);
+    doc_check('header preset ' . $preset . ' renders without flex/grid', !preg_match('/display:\s*(flex|grid)/', $presetHtml)
+        && ($preset === 'classic' ? str_contains($presetHtml, 'document-business-header') : str_contains($presetHtml, 'document-header-' . $preset)));
+}
+$png = __DIR__ . '/.test-logo.png';
+$gd = function_exists('imagecreatetruecolor');
+file_put_contents($png, base64_decode('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=='));
+$fake = __DIR__ . '/.test-logo-fake.png';
+file_put_contents($fake, '<svg xmlns="http://www.w3.org/2000/svg"></svg>');
+try {
+    $uri = document_logo_uri($png);
+    doc_check('logo file becomes a base64 data URI', str_starts_with($uri, 'data:image/png;base64,'));
+    doc_check('non-raster logo rejected', document_logo_uri($fake) === '' && document_logo_uri(__DIR__ . '/missing.png') === '');
+    $logoDef = $base;
+    $logoDef['styles'] = array_replace($logoDef['styles'], ['show_logo' => true, 'logo_position' => 'center', 'logo_height' => 50]);
+    $logoHtml = document_render($logoDef, $sample, ['logo_uri' => $uri]);
+    doc_check('logo rendered at the top with the requested height and position', str_contains($logoHtml, 'src="' . $uri . '"') && str_contains($logoHtml, 'height:50px') && str_contains($logoHtml, 'text-align:center'));
+    doc_check('untrusted logo URIs ignored', !str_contains(document_render($logoDef, $sample, ['logo_uri' => 'https://evil.test/x.png']), 'evil.test'));
+    doc_check('missing logo shows placeholder only in the editor', str_contains(document_render($logoDef, $sample, ['editor' => true]), 'document-logo-placeholder')
+        && !str_contains(document_render($logoDef, $sample), 'document-logo-placeholder'));
+    doc_check('logo hidden when show_logo is off', !str_contains(document_render($base, $sample, ['logo_uri' => $uri]), $uri));
+    $blockDef = $base;
+    $blockDef['blocks'][] = ['type' => 'logo', 'text' => ''];
+    $blockDef['blocks'][] = ['type' => 'spacer', 'text' => ''];
+    $blockDef = document_definition($blockDef);
+    $blockHtml = document_render($blockDef, $sample, ['logo_uri' => $uri]);
+    doc_check('logo and spacer blocks render', str_contains($blockHtml, 'src="' . $uri . '"') && str_contains($blockHtml, 'height:24px'));
+    $heading = $logoDef;
+    $heading['blocks'][0]['layout'] = document_element_defaults('heading');
+    $positionedLogo = document_render(document_definition($heading), $sample, ['logo_uri' => $uri, 'editor' => true]);
+    doc_check('positioned heading logo is a draggable element in editor mode', str_contains($positionedLogo, 'data-element-key="logo"') && str_contains($positionedLogo, $uri));
+    doc_check('positioned layouts carry no element keys outside editor mode', !str_contains(document_render(document_definition($heading), $sample, ['logo_uri' => $uri]), 'data-element-key'));
+} finally {
+    @unlink($png);
+    @unlink($fake);
+}
+$editorHtml = document_render($base, $sample, ['editor' => true]);
+doc_check('editor mode adds block indexes and types', str_contains($editorHtml, 'data-block-index="0"') && str_contains($editorHtml, 'data-block-type="items"'));
+DB::insert('projects', ['id' => 2, 'name' => 'Noted show', 'client_id' => 1, 'start_at' => '2026-02-01', 'end_at' => '2026-02-02']);
+DB::insert('project_order_lines', ['project_id' => 2, 'asset_type_id' => 1, 'required_quantity' => 2, 'spare_quantity' => 0, 'rental_price' => 10, 'notes' => 'Bring <spare> lamps']);
+DB::insert('projects', ['id' => 3, 'name' => 'Unordered show', 'client_id' => 1, 'start_at' => '2026-03-01', 'end_at' => '2026-03-02']);
+DB::insert('project_orders', ['project_id' => 3, 'version' => 0, 'barcode' => 'SHOW-3']);
+$noted = document_data(2, 'pull-sheet');
+doc_check('current order line notes reach document rows', in_array('Bring <spare> lamps', array_column($noted['rows'], 'note'), true));
+$revisionNoted = $revisionAfter;
+$revisionNoted['lines'][0]['notes'] = 'Revision note';
+DB::insert('project_order_revisions', ['id' => 103, 'project_id' => 1, 'revision_number' => 103, 'snapshot_json' => json_encode($revisionNoted)]);
+doc_check('revision snapshot notes reach document rows', in_array('Revision note', array_column(document_data(1, 'pull-sheet', 103)['rows'], 'note'), true));
+$notedDef = $base;
+$notedDef['styles']['show_notes'] = true;
+doc_check('order notes escaped in documents', str_contains(document_render($notedDef, $noted), 'Note: Bring &lt;spare&gt; lamps'));
+$revisionNotes = document_rows([['asset_type_id' => 1, 'name' => 'A', 'quantity' => 1, 'notes' => ' Fragile '], ['asset_type_id' => 1, 'name' => 'A', 'quantity' => 2, 'notes' => 'Fragile']], [], true);
+doc_check('duplicate notes collapse when rows are grouped', ($revisionNotes[0]['note'] ?? '') === 'Fragile');
+try {
+    document_preview_payload(str_repeat(' ', 150001), 'pull-sheet', 0);
+    doc_check('preview rejects oversized definitions', false);
+} catch (InvalidArgumentException) {
+    doc_check('preview rejects oversized definitions', true);
+}
+try {
+    document_preview_payload(json_encode($base), 'bogus', 0);
+    doc_check('preview rejects unknown kinds', false);
+} catch (InvalidArgumentException) {
+    doc_check('preview rejects unknown kinds', true);
+}
+$payload = document_preview_payload(json_encode($base), 'pull-sheet', 0);
+doc_check('preview returns editor-mode example render', $payload['source'] === 'example' && str_contains($payload['html'], 'data-block-index') && str_contains($payload['html'], 'Example wash light'));
+$payload = document_preview_payload(json_encode($base), 'pull-sheet', 2);
+doc_check('preview loads a chosen show', $payload['source'] === 'show' && str_contains($payload['html'], 'Bring &lt;spare&gt; lamps') && $payload['notice'] === '');
+$payload = document_preview_payload(json_encode($base), 'pull-sheet', 999);
+doc_check('preview falls back to example data for a missing show', $payload['source'] === 'example' && str_contains($payload['notice'], 'Showing example data'));
+$payload = document_preview_payload(json_encode($base), 'shop-order', 3);
+doc_check('preview explains an uncreated order and keeps example data', $payload['source'] === 'example' && str_contains($payload['notice'], 'Create the shop order') && str_contains($payload['html'], 'Example wash light'));
+DB::update('projects', ['deleted_at' => '2026-01-01'], ['id' => 3]);
+doc_check('show picker lists non-deleted shows', !in_array(3, array_map('intval', array_column(document_preview_shows(), 'id')), true) && in_array(1, array_map('intval', array_column(document_preview_shows(), 'id')), true));
+$runEndpoint = function (string $mode): array {
+    $process = proc_open([PHP_BINARY, __FILE__, '--preview-endpoint=' . $mode], [0 => ['pipe', 'r'], 1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes, APP_ROOT);
+    fclose($pipes[0]);
+    $out = stream_get_contents($pipes[1]);
+    $err = stream_get_contents($pipes[2]);
+    fclose($pipes[1]);
+    fclose($pipes[2]);
+    proc_close($process);
+    return [json_decode($out, true), $err];
+};
+[$ok, $err] = $runEndpoint('ok');
+doc_check('preview endpoint returns JSON html', ($ok['ok'] ?? false) === true && str_contains($ok['html'] ?? '', 'data-block-index') && $err === '');
+[$show] = $runEndpoint('show');
+doc_check('preview endpoint renders the chosen show', ($show['source'] ?? '') === 'show');
+[$get] = $runEndpoint('get');
+[$csrf] = $runEndpoint('csrf');
+[$denied] = $runEndpoint('denied');
+[$bad] = $runEndpoint('invalid');
+doc_check('preview endpoint requires POST, CSRF and template permission', ($get['ok'] ?? null) === false && ($csrf['ok'] ?? null) === false
+    && str_contains($csrf['error'] ?? '', 'session') && ($denied['ok'] ?? null) === false && !isset($denied['html']));
+doc_check('preview endpoint reports validation errors', ($bad['ok'] ?? null) === false && ($bad['error'] ?? '') !== '');
 echo "$checks checks, $fail failures\n";
 exit($fail ? 1 : 0);

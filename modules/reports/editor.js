@@ -1,518 +1,687 @@
-'use strict';
-(() => {
-    const form = document.getElementById('document-editor');
-    if (!form) return;
-    const initial = JSON.parse(document.getElementById('document-editor-data').textContent);
-    const definition = initial.definition;
-    const data = initial.data;
-    const blocks = document.getElementById('document-blocks');
-    const preview = document.getElementById('document-live-preview');
-    const labels = {heading: 'Heading', text: 'Text', details: 'Show details', barcode: 'Show barcode', items: 'Equipment (required)', totals: 'Totals', signature: 'Signature'};
-    const node = (tag, text, className) => {
-        const el = document.createElement(tag);
-        if (text !== undefined) el.textContent = text;
-        if (className) el.className = className;
-        return el;
-    };
-    const text = value => value.replace(/\{\{(show|contact|contact_label|client|business|dates|reference)\}\}/g, (_, key) => data[key] || '');
-    const currency = value => data.currency + Number(value).toLocaleString('en-GB', {minimumFractionDigits: 2, maximumFractionDigits: 2});
-    const elementKeys = initial.elementKeys || {};
-    const elementDefaults = initial.elementDefaults || {};
-    const clamp = (value, min, max) => Math.min(max, Math.max(min, Math.round(value)));
-    const rowDetails = row => (row.category_code ? [row.category_code] : []).concat(row.details || []);
-    const totals = () => ({quantity: data.rows.reduce((sum, r) => sum + r.quantity, 0), total: data.rows.reduce((sum, r) => sum + r.quantity * (r.unit_cost ?? 0), 0)});
-    /** Mirrors document_element_values(): returns nodes per element, or null when the PHP renderer omits it. */
-    function elementNodes(b, key, font) {
-        const s = definition.styles;
-        const t = text(b.text);
-        const {quantity, total} = totals();
-        const plain = value => value ? [document.createTextNode(value)] : null;
-        if (b.type === 'heading' || b.type === 'details') {
-            if (key === 'business') return plain(data.business);
-            if (key === 'address') return plain(data.business_address);
-            if (key === 'show') return plain(data.show);
-            if (key === 'title') return plain(t);
-            if (key === 'contact') return [node('strong', data.contact_label + ':'), document.createTextNode(' ' + (data.contact ?? data.client ?? ''))];
-            if (key === 'dates') return plain(data.dates);
-            if (key === 'reference') return plain(data.reference);
-        }
-        if (key === 'total_quantity') return plain('Total quantity: ' + quantity);
-        if (key === 'line_total') return data.finance ? plain('Line total: ' + currency(total)) : null;
-        if (b.type === 'text') return plain(t);
-        if (b.type === 'signature') return plain(t + ' __________________________________');
-        if (b.type === 'barcode') {
-            if (key === 'label') return plain(t);
-            if (key === 'value') return plain(data.barcode);
-            const generatedImage = document.getElementById('document-example-barcode')?.content.querySelector('img');
-            if (!generatedImage) return plain(data.barcode ? 'PDF417 is unavailable. Install the locked Composer dependencies.' : 'Show barcode is not assigned.');
-            const image = generatedImage.cloneNode(true);
-            image.alt = 'PDF417 show barcode ' + data.barcode;
-            image.style.height = Math.max(1, Math.min(s.layout === 'reference' ? 45 : 100, b.layout.height - font * 4 / 3 * 2.4)) + 'px';
-            return [image];
-        }
-        return null;
+/* Visual document template editor.
+ * DocumentEditorCore holds the template definition and every edit operation (pure, testable in Node).
+ * The DOM layer renders nothing itself: the preview is rendered by the server (document_render) so it
+ * always matches print and PDF; drags update the page optimistically until the next preview arrives. */
+(function (root) {
+    'use strict';
+
+    const clone = value => JSON.parse(JSON.stringify(value));
+    const clamp = (value, min, max) => Math.min(max, Math.max(min, value));
+    const HEX = /^#[0-9a-f]{6}$/i;
+    const DEFAULT_TEXT = {heading: 'Document', text: 'Add your text. Tokens such as {{show}} and {{dates}} are replaced.', details: '', barcode: 'Show barcode',
+        totals: '', signature: 'Received by / signature', logo: '', spacer: '', items: 'Equipment'};
+    const NUMBER_FIELDS = {size: [9, 20], cell_padding: [0, 24], cell_spacing: [0, 16], row_height: [0, 100], logo_height: [16, 160],
+        item_min_height: [0, 600], item_max_height: [0, 600], table_header_min_height: [0, 600], table_header_max_height: [0, 600],
+        category_min_height: [0, 600], category_max_height: [0, 600], heading_min_height: [0, 600], heading_max_height: [0, 600]};
+    const SIZING_FIELDS = {width: [5, 100], min_height: [0, 2400], max_height: [0, 2400], padding: [0, 100], text_size: [0, 48], spacing: [0, 200]};
+
+    function createCore(initial) {
+        let definition = clone(initial.definition);
+        const elementKeys = initial.elementKeys || {};
+        const elementDefaults = initial.elementDefaults || {};
+        const blockDefaults = initial.blockDefaults || {width: 100, min_height: 0, max_height: 0, padding: 0, text_size: 0, spacing: 0};
+        const blockTypes = initial.blockTypes || {};
+        const block = index => {
+            const found = definition.blocks[index];
+            if (!found) throw new RangeError('No block at ' + index);
+            return found;
+        };
+        const core = {
+            definition: () => definition,
+            serialize: () => JSON.stringify(definition),
+            blockLabel: index => (blockTypes[block(index).type] || block(index).type),
+            elementLabel: (index, key) => ((elementKeys[block(index).type] || {})[key] || key),
+            supportsLayout: index => !!elementDefaults[block(index).type],
+            addBlock(type, index) {
+                if (!blockTypes[type] || type === 'items') throw new Error('Unsupported block type.');
+                if (definition.blocks.length >= 30) throw new Error('Templates are limited to 30 blocks.');
+                const fresh = {type, text: DEFAULT_TEXT[type] ?? ''};
+                if (type === 'spacer') fresh.sizing = Object.assign({}, blockDefaults, {min_height: 32});
+                const at = index === undefined || index === null ? definition.blocks.length : clamp(index, 0, definition.blocks.length);
+                definition.blocks.splice(at, 0, fresh);
+                return at;
+            },
+            moveBlock(from, to) {
+                block(from);
+                to = clamp(to, 0, definition.blocks.length - 1);
+                if (from === to) return to;
+                const [moved] = definition.blocks.splice(from, 1);
+                definition.blocks.splice(to, 0, moved);
+                return to;
+            },
+            removeBlock(index) {
+                if (block(index).type === 'items') throw new Error('Keep the equipment table; every document needs it.');
+                if (definition.blocks.length <= 1) throw new Error('Keep at least one block.');
+                definition.blocks.splice(index, 1);
+                return Math.min(index, definition.blocks.length - 1);
+            },
+            duplicateBlock(index) {
+                if (block(index).type === 'items') throw new Error('Only one equipment table is allowed.');
+                if (definition.blocks.length >= 30) throw new Error('Templates are limited to 30 blocks.');
+                definition.blocks.splice(index + 1, 0, clone(block(index)));
+                return index + 1;
+            },
+            setBlockText(index, text) {
+                block(index).text = String(text).slice(0, 4000);
+            },
+            setSizing(index, field, value) {
+                const range = SIZING_FIELDS[field];
+                const number = Number(value);
+                if (!range || !Number.isInteger(number) || number < range[0] || number > range[1]) throw new RangeError('Use a whole number from ' + (range ? range[0] + ' to ' + range[1] : '?') + '.');
+                if (field === 'text_size' && number > 0 && number < 6) throw new RangeError('Text size is 0 (automatic) or 6–48 pt.');
+                const target = block(index);
+                const sizing = Object.assign({}, blockDefaults, target.sizing || {}, {[field]: number});
+                if (sizing.max_height && sizing.max_height < sizing.min_height) throw new RangeError('Maximum height must be 0 or at least the minimum.');
+                target.sizing = sizing;
+            },
+            resetSizing(index) {
+                delete block(index).sizing;
+            },
+            setLayout(index, enabled) {
+                const target = block(index);
+                if (!enabled) {
+                    delete target.layout;
+                    return;
+                }
+                if (!elementDefaults[target.type]) throw new Error('This block has no individually positioned text.');
+                if (!target.layout) target.layout = clone(elementDefaults[target.type]);
+            },
+            setLayoutHeight(index, value) {
+                const number = Number(value);
+                if (!Number.isInteger(number) || number < 20 || number > 1200) throw new RangeError('Area height is 20–1200 px.');
+                block(index).layout.height = number;
+            },
+            element(index, key) {
+                const layout = block(index).layout;
+                return layout ? layout.elements.find(el => el.key === key) || null : null;
+            },
+            updateElement(index, key, patch) {
+                const layout = block(index).layout;
+                if (!layout) throw new Error('Turn on free text positioning first.');
+                let el = layout.elements.find(item => item.key === key);
+                if (!el) {
+                    if (!(elementKeys[block(index).type] || {})[key]) throw new Error('Unknown element.');
+                    el = {key, x: 0, y: 0, w: 30, align: 'left', size: 0, bold: false, hidden: false};
+                    layout.elements.push(el);
+                }
+                const next = Object.assign({}, el, patch);
+                next.w = clamp(Math.round(Number(next.w)) || 1, 1, 100);
+                next.x = clamp(Math.round(Number(next.x)) || 0, 0, Math.min(99, 100 - next.w));
+                next.y = clamp(Math.round(Number(next.y)) || 0, 0, 99);
+                next.size = Math.round(Number(next.size)) || 0;
+                if (next.size !== 0 && (next.size < 6 || next.size > 48)) throw new RangeError('Text size is 0 (automatic) or 6–48 pt.');
+                if (!['left', 'center', 'right'].includes(next.align)) next.align = 'left';
+                next.bold = !!next.bold;
+                next.hidden = !!next.hidden;
+                Object.assign(el, next);
+                return el;
+            },
+            nudge(index, key, dx, dy) {
+                const el = core.element(index, key);
+                return core.updateElement(index, key, {x: el.x + dx, y: el.y + dy});
+            },
+            resize(index, key, dw) {
+                const el = core.element(index, key);
+                return core.updateElement(index, key, {w: clamp(el.w + dw, 1, 100 - el.x)});
+            },
+            setStyle(field, value) {
+                const styles = definition.styles;
+                if (!(field in styles) && !['font', 'size', 'accent', 'align'].includes(field)) throw new Error('Unknown setting ' + field);
+                const current = styles[field];
+                if (typeof current === 'boolean') {
+                    styles[field] = !!value;
+                } else if (NUMBER_FIELDS[field]) {
+                    const number = Number(value);
+                    const [min, max] = NUMBER_FIELDS[field];
+                    if (value === '' || !Number.isInteger(number) || number < min || number > max) throw new RangeError('Use a whole number from ' + min + ' to ' + max + '.');
+                    styles[field] = number;
+                    const pair = field.match(/^(.*)_(min|max)_height$/);
+                    if (pair) {
+                        const min = styles[pair[1] + '_min_height'], max = styles[pair[1] + '_max_height'];
+                        if (max && max < min) throw new RangeError('Maximum height must be 0 (automatic) or at least the minimum height.');
+                    }
+                } else if (typeof current === 'string' && HEX.test(current)) {
+                    if (!HEX.test(String(value))) throw new RangeError('Choose a six-digit colour.');
+                    styles[field] = String(value).toLowerCase();
+                } else {
+                    styles[field] = String(value);
+                }
+                return styles[field];
+            },
+            setStyleArray(field, index, value) {
+                const list = definition.styles[field];
+                if (!Array.isArray(list) || index < 0 || index >= list.length) throw new Error('Unknown setting ' + field);
+                if (field.endsWith('_widths')) {
+                    const number = Number(value);
+                    if (!Number.isInteger(number) || number < 5 || number > 85) throw new RangeError('Column widths are 5–85%.');
+                    list[index] = number;
+                } else {
+                    list[index] = String(value).replace(/[\u0000-\u001f\u007f]/g, '').slice(0, 40);
+                }
+                return list[index];
+            },
+            /** Client-side summary of the server rules; the server remains authoritative. */
+            validate() {
+                const styles = definition.styles;
+                for (const field of ['column_widths', 'reference_widths']) {
+                    const sum = styles[field].reduce((a, b) => a + b, 0);
+                    if (sum !== 100) return (field === 'column_widths' ? 'Classic' : 'Compact') + ' column widths total ' + sum + '%; they must total 100%.';
+                }
+                if (definition.blocks.filter(b => b.type === 'items').length !== 1) return 'Keep exactly one equipment table.';
+                return '';
+            },
+        };
+        return core;
     }
-    function elementLayout(b, font) {
-        const s = definition.styles;
-        const box = node('div', undefined, 'document-element-layout');
-        box.style.position = 'relative';
-        box.style.height = b.layout.height + 'px';
-        if (b.type === 'heading') {
-            box.style.color = s.header_color;
-            if (s.header_box) { box.style.backgroundColor = s.header_background; box.style.border = '1px solid ' + s.accent; }
-        }
-        for (const el of b.layout.elements) {
-            const content = el.hidden ? null : elementNodes(b, el.key, font);
-            if (!content) continue;
-            const div = node('div', undefined, 'document-element document-element-' + el.key);
-            Object.assign(div.style, {position: 'absolute', left: el.x + '%', top: (Math.round(el.y * b.layout.height) / 100) + 'px', width: el.w + '%', textAlign: el.align, lineHeight: '1.2', whiteSpace: 'pre-line'});
-            if (el.size) div.style.fontSize = el.size + 'pt';
-            if (el.bold) div.style.fontWeight = 'bold';
-            div.append(...content);
-            box.append(div);
-        }
-        return box;
+
+    /** Debounced, abortable, latest-request-wins preview fetcher. */
+    function createPreviewQueue(options) {
+        const delay = options.delay ?? 200;
+        const setTimer = options.setTimer || ((fn, ms) => setTimeout(fn, ms));
+        const clearTimer = options.clearTimer || (id => clearTimeout(id));
+        let timer = null, controller = null, sequence = 0;
+        const queue = {
+            schedule(immediate) {
+                if (timer !== null) clearTimer(timer);
+                timer = setTimer(() => { timer = null; queue.run(); }, immediate ? 0 : delay);
+            },
+            async run() {
+                if (controller) controller.abort();
+                controller = typeof AbortController === 'function' ? new AbortController() : null;
+                const id = ++sequence;
+                if (options.onStart) options.onStart();
+                try {
+                    const response = await options.fetch(options.payload(), controller ? controller.signal : undefined);
+                    if (id !== sequence) return;
+                    if (response && response.ok) options.onResult(response);
+                    else options.onError((response && response.error) || 'Preview could not be updated.');
+                } catch (error) {
+                    if (id !== sequence || (error && error.name === 'AbortError')) return;
+                    options.onError('Preview could not be updated. Check your connection.');
+                }
+            },
+            pending: () => timer !== null,
+        };
+        return queue;
     }
-    function fragments(row, s, block) {
-        const reference = s.layout === 'reference';
-        const widths = reference ? s.reference_widths : s.column_widths;
-        const pixels = (block.sizing?.text_size || s.size) * 4 / 3 * .9;
-        const split = (value, column) => {
-            const characters = Math.max(1, Math.floor((680 * (block.sizing?.width || 100) / 100 * widths[column] / 100 - 2 * s.cell_padding) / (pixels * .8)));
-            const lines = Math.max(1, Math.floor(100 / (pixels * (reference ? 1.2 : 1.45))));
-            const limit = Math.min(600, characters * lines);
-            const text = Array.from(value);
-            if (text.length <= limit && value.split('\n').length <= lines) return [value];
-            return value.split('\n').flatMap(line => {
-                const chars = Array.from(line), parts = [];
-                do { parts.push(chars.splice(0, limit).join('')); } while (chars.length);
-                return parts;
+
+    const api = {createCore, createPreviewQueue, clamp};
+    root.DocumentEditorCore = api;
+    if (typeof module === 'object' && module.exports) module.exports = api;
+
+    function init() {
+        const form = document.getElementById('document-editor');
+        const dataNode = document.getElementById('document-editor-data');
+        if (!form || !dataNode) return;
+        const initial = JSON.parse(dataNode.textContent);
+        const core = createCore(initial);
+        const preview = document.getElementById('document-live-preview');
+        const stage = document.getElementById('document-stage');
+        const status = document.getElementById('document-preview-status');
+        const hidden = document.getElementById('document-definition');
+        const selectionLabel = document.getElementById('document-selection-label');
+        const selectedPanel = document.getElementById('document-selected-panel');
+        const kindSelect = document.getElementById('template-kind');
+        const showSelect = document.getElementById('document-sample-show');
+        const csrf = (form.querySelector('input[name="_csrf"]') || {}).value || '';
+        const Sortable = root.Sortable;
+        let selected = {block: null, element: null};
+        let blockSortable = null;
+        let previewError = '';
+
+        const setStatus = (message, isError) => {
+            status.textContent = message || '';
+            status.classList.toggle('is-error', !!isError);
+        };
+        const sync = () => { hidden.value = core.serialize(); };
+        const queue = createPreviewQueue({
+            delay: 200,
+            payload: () => ({definition_json: core.serialize(), kind: kindSelect.value, show_id: showSelect ? showSelect.value : '0'}),
+            fetch: async (payload, signal) => {
+                const body = new URLSearchParams(Object.assign({_csrf: csrf}, payload));
+                const response = await fetch(form.dataset.previewUrl, {method: 'POST', body, signal, credentials: 'same-origin',
+                    headers: {'Accept': 'application/json', 'X-CSRF-Token': csrf, 'X-Requested-With': 'fetch'}});
+                try {
+                    return await response.json();
+                } catch (error) {
+                    return {ok: false, error: 'Preview could not be updated (HTTP ' + response.status + ').'};
+                }
+            },
+            onStart: () => preview.classList.add('is-loading'),
+            onResult: result => {
+                preview.classList.remove('is-loading');
+                previewError = '';
+                showPreview(result.html);
+                setStatus(result.notice || core.validate(), false);
+            },
+            onError: message => {
+                preview.classList.remove('is-loading');
+                previewError = message;
+                setStatus(message + ' The last valid preview is still shown.', true);
+            },
+        });
+        const changed = immediate => {
+            sync();
+            queue.schedule(immediate);
+        };
+        const attempt = fn => {
+            try {
+                const result = fn();
+                return result === undefined ? true : result;
+            } catch (error) {
+                setStatus(error.message, true);
+                return false;
+            }
+        };
+
+        // ---- Preview decoration, selection and focus restore -------------------------------------------
+        const article = () => preview.querySelector('.document-paper');
+        const blockNodes = () => Array.from(preview.querySelectorAll('[data-block-index]'));
+        const blockNode = index => preview.querySelector('[data-block-index="' + index + '"]');
+        const elementNode = (index, key) => {
+            const node = blockNode(index);
+            return node ? node.querySelector('[data-element-key="' + key + '"]') : null;
+        };
+        function decorate() {
+            const total = core.definition().blocks.length;
+            blockNodes().forEach(node => {
+                const index = Number(node.dataset.blockIndex);
+                node.tabIndex = 0;
+                node.setAttribute('role', 'group');
+                node.setAttribute('aria-label', core.blockLabel(index) + ' block, ' + (index + 1) + ' of ' + total + '. Drag to reorder.');
+                node.classList.toggle('is-selected', selected.block === index && !selected.element);
+                node.querySelectorAll('[data-element-key]').forEach(el => {
+                    el.tabIndex = 0;
+                    el.setAttribute('role', 'button');
+                    el.setAttribute('aria-label', core.elementLabel(index, el.dataset.elementKey) + ' text. Drag or use arrow keys to move.');
+                    const active = selected.block === index && selected.element === el.dataset.elementKey;
+                    el.classList.toggle('is-selected', active);
+                    const handle = el.querySelector('.doc-resize-handle');
+                    if (active && !handle) {
+                        const grip = document.createElement('span');
+                        grip.className = 'doc-resize-handle';
+                        grip.setAttribute('aria-hidden', 'true');
+                        el.appendChild(grip);
+                    } else if (!active && handle) {
+                        handle.remove();
+                    }
+                });
             });
+            bindSortable();
+        }
+        function showPreview(html) {
+            const focused = document.activeElement;
+            let restore = null;
+            if (focused && preview.contains(focused)) {
+                const holder = focused.closest('[data-block-index]');
+                restore = {block: holder ? holder.dataset.blockIndex : null, element: focused.dataset ? focused.dataset.elementKey || null : null};
+            }
+            const scroll = stage.scrollTop;
+            preview.innerHTML = html;
+            stage.scrollTop = scroll;
+            decorate();
+            if (restore && restore.block !== null) {
+                const target = restore.element ? elementNode(restore.block, restore.element) : blockNode(restore.block);
+                if (target) target.focus({preventScroll: true});
+            }
+        }
+        function select(blockIndex, elementKey) {
+            selected = {block: blockIndex, element: elementKey || null};
+            decorate();
+            renderSelectedPanel();
+            if (blockIndex === null) {
+                selectionLabel.textContent = 'Click a block or a piece of text on the page to edit it.';
+            } else {
+                selectionLabel.textContent = 'Selected: ' + core.blockLabel(blockIndex) + (elementKey ? ' › ' + core.elementLabel(blockIndex, elementKey) : '')
+                    + ' (block ' + (blockIndex + 1) + ' of ' + core.definition().blocks.length + ')';
+            }
+            const type = blockIndex === null ? null : core.definition().blocks[blockIndex].type;
+            form.querySelectorAll('[data-block-action]').forEach(button => {
+                const action = button.dataset.blockAction;
+                button.disabled = blockIndex === null || (type === 'items' && ['delete', 'duplicate', 'layout'].includes(action))
+                    || (action === 'layout' && !core.supportsLayout(blockIndex));
+                if (action === 'layout') button.setAttribute('aria-pressed', blockIndex !== null && core.definition().blocks[blockIndex].layout ? 'true' : 'false');
+            });
+        }
+
+        // ---- Block drag and drop (SortableJS) ---------------------------------------------------------
+        function bindSortable() {
+            const paper = article();
+            if (!Sortable || !paper) return;
+            if (blockSortable && blockSortable.el === paper) return;
+            if (blockSortable) blockSortable.destroy();
+            blockSortable = Sortable.create(paper, {
+                draggable: '[data-block-index]', animation: 150, filter: '[data-element-key],.doc-resize-handle,a', preventOnFilter: false,
+                group: {name: 'document-blocks', pull: false, put: ['document-palette']}, ghostClass: 'sortable-ghost',
+                onEnd(event) {
+                    const from = event.oldDraggableIndex ?? event.oldIndex, to = event.newDraggableIndex ?? event.newIndex;
+                    if (event.from !== event.to || from === to) return;
+                    const at = core.moveBlock(from, to);
+                    renumber();
+                    select(at, null);
+                    changed(true);
+                },
+                onAdd(event) {
+                    const type = event.item.dataset.addBlock;
+                    const at = event.newDraggableIndex ?? event.newIndex;
+                    event.item.remove();
+                    addBlock(type, at);
+                },
+            });
+        }
+        // Keep the optimistic DOM consistent with the definition until the server preview arrives.
+        function renumber() {
+            blockNodes().forEach((node, i) => { node.dataset.blockIndex = String(i); });
+        }
+        function addBlock(type, at) {
+            attempt(() => {
+                const index = core.addBlock(type, at);
+                select(index, null);
+                changed(true);
+                activateTab('selected');
+            });
+        }
+        const palette = document.getElementById('document-palette');
+        if (palette) {
+            if (Sortable) {
+                Sortable.create(palette, {group: {name: 'document-palette', pull: 'clone', put: false}, sort: false, draggable: '[data-add-block]'});
+            }
+            palette.addEventListener('click', event => {
+                const button = event.target.closest('[data-add-block]');
+                if (button) addBlock(button.dataset.addBlock, selected.block === null ? null : selected.block + 1);
+            });
+        }
+
+        // ---- Element dragging (pointer events) --------------------------------------------------------
+        let drag = null;
+        preview.addEventListener('pointerdown', event => {
+            if (event.button !== 0) return;
+            const elementEl = event.target.closest('[data-element-key]');
+            const holder = event.target.closest('[data-block-index]');
+            if (!holder) return;
+            const index = Number(holder.dataset.blockIndex);
+            if (!elementEl) {
+                if (!event.target.closest('a')) select(index, null);
+                return;
+            }
+            const key = elementEl.dataset.elementKey;
+            const el = core.element(index, key);
+            const area = elementEl.closest('.document-element-layout');
+            if (!el || !area) return;
+            event.preventDefault();
+            event.stopPropagation();
+            select(index, key);
+            const node = elementNode(index, key);
+            const rect = area.getBoundingClientRect();
+            drag = {index, key, node, startX: event.clientX, startY: event.clientY, origin: Object.assign({}, el), rect,
+                resize: !!event.target.closest('.doc-resize-handle'), moved: false, pointer: event.pointerId};
+            if (node && node.setPointerCapture) node.setPointerCapture(event.pointerId);
+        }, true);
+        preview.addEventListener('pointermove', event => {
+            if (!drag || event.pointerId !== drag.pointer) return;
+            const dx = (event.clientX - drag.startX) / Math.max(1, drag.rect.width) * 100;
+            const dy = (event.clientY - drag.startY) / Math.max(1, drag.rect.height) * 100;
+            if (Math.abs(dx) + Math.abs(dy) < .5 && !drag.moved) return;
+            drag.moved = true;
+            const o = drag.origin;
+            const patch = drag.resize ? {w: clamp(Math.round(o.w + dx), 1, 100 - o.x)} : {x: clamp(Math.round(o.x + dx), 0, 100 - o.w), y: clamp(Math.round(o.y + dy), 0, 99)};
+            const next = Object.assign({}, o, patch);
+            if (drag.node) {
+                drag.node.style.left = next.x + '%';
+                drag.node.style.width = next.w + '%';
+                drag.node.style.top = (next.y * drag.rect.height / 100) + 'px';
+            }
+            drag.patch = patch;
+        });
+        const endDrag = event => {
+            if (!drag || (event && event.pointerId !== drag.pointer)) return;
+            const done = drag;
+            drag = null;
+            if (done.moved && done.patch) {
+                attempt(() => core.updateElement(done.index, done.key, done.patch));
+                renderSelectedPanel();
+                changed(true);
+            }
         };
-        const details = rowDetails(row).join('\n');
-        const names = split(reference ? row.name : row.name + (details ? '\n' + details : ''), reference ? 1 : 0);
-        const descriptions = reference ? split(details, 2) : [''];
-        return Array.from({length: Math.max(names.length, descriptions.length)}, (_, i) => ({name: names[i] || '', description: descriptions[i] || '', continuation: i > 0}));
-    }
-    function renderPreview() {
-        document.getElementById('document-definition').value = JSON.stringify(definition);
-        const paper = node('article', undefined, 'document-paper document-' + definition.styles.layout);
-        paper.style.fontFamily = definition.styles.font;
-        paper.style.fontSize = definition.styles.size + 'pt';
-        paper.style.textAlign = definition.styles.align;
-        paper.style.setProperty('--doc-accent', definition.styles.accent);
-        const s = definition.styles;
-        const reference = s.layout === 'reference';
-        let font = s.size;
-        const cellStyle = (cell, part = 'item') => {
-            const max = s[part + '_max_height'];
-            const padding = s.cell_padding;
-            const lineHeight = !reference && part !== 'heading' ? 1.45 : 1.2;
-            const vertical = max ? Math.min(padding, Math.max(0, (max - font * 4 / 3 * lineHeight) / 2)) : padding;
-            cell.style.padding = vertical + 'px ' + padding + 'px';
-            const height = s[part + '_min_height'] || (part === 'item' || !reference ? s.row_height : 0);
-            let bounded = max ? Math.min(height, max) : height;
-            if (s[part + '_min_height'] || max) bounded = Math.max(0, bounded - 2 * vertical - (part === 'heading' || part === 'table_header' && reference ? 0 : 1));
-            cell.style.height = bounded + 'px';
-            cell.style.lineHeight = String(lineHeight);
+        preview.addEventListener('pointerup', endDrag);
+        preview.addEventListener('pointercancel', endDrag);
+        preview.addEventListener('click', event => {
+            if (event.target.closest('[data-element-key]')) event.preventDefault();
+        });
+
+        // ---- Keyboard ---------------------------------------------------------------------------------
+        preview.addEventListener('keydown', event => {
+            const elementEl = event.target.closest('[data-element-key]');
+            const holder = event.target.closest('[data-block-index]');
+            if (!holder) return;
+            const index = Number(holder.dataset.blockIndex);
+            const arrows = {ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1]};
+            if (elementEl && arrows[event.key]) {
+                event.preventDefault();
+                event.stopPropagation();
+                const key = elementEl.dataset.elementKey;
+                const step = event.shiftKey ? 5 : 1;
+                const [dx, dy] = arrows[event.key];
+                attempt(() => event.altKey && dx ? core.resize(index, key, dx * step) : core.nudge(index, key, dx * step, dy * step));
+                select(index, key);
+                changed(false);
+                return;
+            }
+            if (elementEl) return;
+            if (event.altKey && (event.key === 'ArrowUp' || event.key === 'ArrowDown')) {
+                event.preventDefault();
+                blockAction(event.key === 'ArrowUp' ? 'up' : 'down', index);
+            } else if (event.key === 'Delete' && event.target === holder) {
+                event.preventDefault();
+                blockAction('delete', index);
+            } else if ((event.key === 'Enter' || event.key === ' ') && event.target === holder) {
+                event.preventDefault();
+                select(index, null);
+                activateTab('selected');
+            }
+        });
+        preview.addEventListener('focusin', event => {
+            const elementEl = event.target.closest('[data-element-key]');
+            const holder = event.target.closest('[data-block-index]');
+            if (!holder) return;
+            const index = Number(holder.dataset.blockIndex);
+            const key = elementEl ? elementEl.dataset.elementKey : null;
+            if (selected.block !== index || selected.element !== key) select(index, key);
+        });
+
+        // ---- Block toolbar ----------------------------------------------------------------------------
+        function blockAction(action, index) {
+            if (index === null || index === undefined) return;
+            const ok = attempt(() => {
+                let next = index;
+                if (action === 'up') next = core.moveBlock(index, index - 1);
+                else if (action === 'down') next = core.moveBlock(index, index + 1);
+                else if (action === 'duplicate') next = core.duplicateBlock(index);
+                else if (action === 'delete') next = core.removeBlock(index);
+                else if (action === 'layout') core.setLayout(index, !core.definition().blocks[index].layout);
+                selected = {block: next, element: null};
+                return true;
+            });
+            if (!ok) return;
+            select(selected.block, null);
+            changed(true);
+            const target = blockNode(selected.block);
+            if (target && action !== 'layout') target.focus({preventScroll: false});
+        }
+        form.querySelectorAll('[data-block-action]').forEach(button => button.addEventListener('click', () => blockAction(button.dataset.blockAction, selected.block)));
+
+        // ---- Inspector: tabs and style bindings --------------------------------------------------------
+        const tabs = Array.from(form.querySelectorAll('[data-tab]'));
+        function activateTab(name) {
+            tabs.forEach(tab => {
+                const active = tab.dataset.tab === name;
+                tab.setAttribute('aria-selected', active ? 'true' : 'false');
+                tab.tabIndex = active ? 0 : -1;
+                const panel = document.getElementById(tab.getAttribute('aria-controls'));
+                if (panel) panel.hidden = !active;
+            });
+        }
+        tabs.forEach((tab, i) => {
+            tab.addEventListener('click', () => activateTab(tab.dataset.tab));
+            tab.addEventListener('keydown', event => {
+                if (event.key !== 'ArrowRight' && event.key !== 'ArrowLeft') return;
+                const next = tabs[(i + (event.key === 'ArrowRight' ? 1 : tabs.length - 1)) % tabs.length];
+                activateTab(next.dataset.tab);
+                next.focus();
+            });
+        });
+        activateTab('page');
+
+        const styleInputs = Array.from(form.querySelectorAll('[data-style]'));
+        const arrayInputs = Array.from(form.querySelectorAll('[data-style-array]'));
+        function fillStyles() {
+            const styles = core.definition().styles;
+            styleInputs.forEach(input => {
+                const value = styles[input.dataset.style];
+                if (input.type === 'checkbox') input.checked = !!value;
+                else input.value = value;
+            });
+            arrayInputs.forEach(input => { input.value = styles[input.dataset.styleArray][Number(input.dataset.index)]; });
+            form.querySelectorAll('[data-header-style]').forEach(button => button.setAttribute('aria-pressed', button.dataset.headerStyle === styles.header_style ? 'true' : 'false'));
+        }
+        const onStyle = input => () => {
+            const ok = attempt(() => core.setStyle(input.dataset.style, input.type === 'checkbox' ? input.checked : input.value));
+            input.setCustomValidity(ok === false ? status.textContent : '');
+            if (ok === false) return;
+            if (input.dataset.style === 'header_style') fillStyles();
+            changed(false);
         };
-        for (const b of definition.blocks) {
-            const container = node('div', undefined, 'document-content-block document-block-' + b.type);
-            font = b.sizing?.text_size || s.size;
-            if (b.sizing) {
-                const v = b.sizing;
-                const padding = v.max_height ? Math.min(v.padding, Math.max(0, (v.max_height - font * 4 / 3 * 1.2) / 2)) : v.padding;
-                container.style.cssText = `width:${v.width}%;min-height:${v.min_height}px;padding:${padding}px;box-sizing:border-box;margin:0 0 ${v.spacing}px;font-size:${font}pt`;
+        styleInputs.forEach(input => {
+            input.addEventListener(input.type === 'checkbox' || input.tagName === 'SELECT' ? 'change' : 'input', onStyle(input));
+        });
+        arrayInputs.forEach(input => input.addEventListener('input', () => {
+            const ok = attempt(() => core.setStyleArray(input.dataset.styleArray, Number(input.dataset.index), input.value));
+            input.setCustomValidity(ok === false ? status.textContent : '');
+            if (ok !== false) changed(false);
+        }));
+        form.querySelectorAll('[data-header-style]').forEach(button => button.addEventListener('click', () => {
+            attempt(() => core.setStyle('header_style', button.dataset.headerStyle));
+            fillStyles();
+            changed(true);
+        }));
+        fillStyles();
+
+        // ---- Inspector: selected block / element -------------------------------------------------------
+        const el = (tag, attrs, children) => {
+            const node = document.createElement(tag);
+            Object.entries(attrs || {}).forEach(([key, value]) => {
+                if (key === 'text') node.textContent = value;
+                else if (key === 'checked') node.checked = !!value;
+                else if (key === 'value') node.value = value;
+                else node.setAttribute(key, value);
+            });
+            (children || []).forEach(child => node.appendChild(child));
+            return node;
+        };
+        let fieldId = 0;
+        const labelled = (labelText, input, wrapClass) => {
+            input.id = input.id || 'doc-field-' + (++fieldId);
+            if (input.type === 'checkbox') return el('label', {class: 'form-check mb-1 ' + (wrapClass || '')}, [input, el('span', {class: 'form-check-label', text: labelText})]);
+            return el('div', {class: wrapClass || 'col-6'}, [el('label', {class: 'form-label small mb-1', for: input.id, text: labelText}), input]);
+        };
+        const numberInput = (value, min, max, onChange) => {
+            const input = el('input', {type: 'number', class: 'form-control form-control-sm', min: String(min), max: String(max), step: '1', value: String(value)});
+            input.addEventListener('input', () => {
+                const ok = attempt(() => onChange(input.value));
+                input.setCustomValidity(ok === false ? status.textContent : '');
+                if (ok !== false) changed(false);
+            });
+            return input;
+        };
+        function renderSelectedPanel() {
+            selectedPanel.replaceChildren();
+            if (selected.block === null || !core.definition().blocks[selected.block]) {
+                selectedPanel.appendChild(el('p', {class: 'small text-secondary', text: 'Select a block or text item on the page.'}));
+                return;
+            }
+            const index = selected.block;
+            const b = core.definition().blocks[index];
+            selectedPanel.appendChild(el('h4', {text: core.blockLabel(index) + ' block'}));
+            if (!['spacer', 'logo', 'totals', 'details'].includes(b.type)) {
+                const area = el('textarea', {class: 'form-control form-control-sm', rows: b.type === 'text' ? '4' : '2', maxlength: '4000', value: b.text});
+                area.value = b.text;
+                area.addEventListener('input', () => { core.setBlockText(index, area.value); changed(false); });
+                selectedPanel.appendChild(labelled({heading: 'Title', items: 'Table heading', barcode: 'Barcode label', signature: 'Signature label'}[b.type] || 'Text', area, 'mb-2'));
+            }
+            const sizing = Object.assign({}, initial.blockDefaults, b.sizing || {});
+            const sizeRow = el('div', {class: 'row g-2 mb-2'});
+            Object.entries({width: 'Width %', min_height: 'Min height px', max_height: 'Max height px', padding: 'Padding px', text_size: 'Text pt (0 = auto)', spacing: 'Space after px'}).forEach(([field, text]) => {
+                sizeRow.appendChild(labelled(text, numberInput(sizing[field], SIZING_FIELDS[field][0], SIZING_FIELDS[field][1], value => core.setSizing(index, field, value))));
+            });
+            selectedPanel.appendChild(sizeRow);
+            if (core.supportsLayout(index)) {
+                const toggle = el('input', {type: 'checkbox', class: 'form-check-input', checked: !!b.layout});
+                toggle.checked = !!b.layout;
+                toggle.addEventListener('change', () => { blockAction('layout', index); });
+                selectedPanel.appendChild(labelled('Free text positioning (drag each item on the page)', toggle));
             }
             if (b.layout) {
-                container.append(elementLayout(b, font));
-                paper.append(container);
-                continue;
-            }
-            if (b.type === 'heading') {
-                const heading = node('h1', text(b.text));
-                if (reference) {
-                    const table = node('table', undefined, 'document-business-header');
-                    table.style.color = s.header_color;
-                    if (s.header_box) { table.style.backgroundColor = s.header_background; table.style.border = '1px solid ' + s.accent; }
-                    const row = node('tr');
-                    const business = node('td'); cellStyle(business, 'heading');
-                    business.append(node('strong', data.business));
-                    if (data.business_address) business.append(node('br'), node('span', data.business_address));
-                    const show = node('td'); cellStyle(show, 'heading'); show.style.textAlign = 'center'; show.append(node('strong', data.show));
-                    const summary = node('td'); cellStyle(summary, 'heading'); summary.style.textAlign = 'right';
-                    summary.append(heading, document.createTextNode('Total quantity: ' + data.rows.reduce((sum, r) => sum + r.quantity, 0)));
-                    if (data.finance) summary.append(node('br'), document.createTextNode('Line total: ' + currency(data.rows.reduce((sum, r) => sum + r.quantity * (r.unit_cost ?? 0), 0))));
-                    row.append(business, show, summary); table.append(row); container.append(table);
-                } else {
-                heading.style.color = s.header_color;
-                if (s.header_box) {
-                    heading.style.backgroundColor = s.header_background;
-                    heading.style.border = '1px solid ' + s.accent;
-                    heading.style.borderRadius = '8px';
-                    heading.style.padding = '16px 20px';
-                }
-                if (s.heading_min_height || s.heading_max_height) { font *= 2; cellStyle(heading, 'heading'); font /= 2; }
-                container.append(heading);
-                }
-            }
-            if (b.type === 'text') {
-                const p = node('p', text(b.text), 'document-text');
-                p.style.whiteSpace = 'pre-line';
-                container.append(p);
-            }
-            if (b.type === 'details') {
-                const p = node('p');
-                if (!reference) p.append(node('strong', data.business), node('br'), node('span', data.show), node('br'));
-                p.append(node('strong', data.contact_label + ':'), document.createTextNode(' ' + (data.contact ?? data.client ?? '')),
-                    reference ? document.createTextNode(' · ') : node('br'), node('span', data.dates), reference ? document.createTextNode(' · ') : node('br'), node('span', data.reference));
-                container.append(p);
-            }
-            if (b.type === 'barcode') {
-                const panel = node('div', undefined, 'document-barcode');
-                panel.append(node('strong', text(b.text)), node('br'));
-                const generatedImage = document.getElementById('document-example-barcode')?.content.querySelector('img');
-                if (generatedImage) {
-                    const image = generatedImage.cloneNode(true);
-                    image.alt = 'PDF417 show barcode ' + data.barcode;
-                    let height = reference ? 45 : 100;
-                    if (b.sizing?.max_height) height = Math.max(1, Math.min(height, b.sizing.max_height - 2 * b.sizing.padding - font * 4 / 3 * 2.4));
-                    image.style.height = height + 'px';
-                    panel.append(image, node('br'), node('span', data.barcode));
-                } else panel.append(node('span', data.barcode ? 'PDF417 is unavailable. Install the locked Composer dependencies.' : 'Show barcode is not assigned.'));
-                container.append(panel);
-            }
-            if (b.type === 'items') {
-                const count = data.finance ? (reference ? 5 : 4) : (reference ? 4 : 2);
-                container.append(node('h2', text(b.text)));
-                const table = node('table');
-                table.style.tableLayout = 'fixed';
-                table.style.borderCollapse = s.cell_spacing ? 'separate' : 'collapse';
-                table.style.borderSpacing = s.cell_spacing + 'px';
-                const columns = node('colgroup');
-                const widths = (reference ? s.reference_widths : s.column_widths).slice(0, count);
-                const percent = widths.map(width => Math.round(width / widths.reduce((sum, w) => sum + w, 0) * 1e6) / 1e4);
-                const align = (reference ? ['document-center', 'document-text-col', 'document-text-col', 'document-num', 'document-num'] : ['document-text-col', 'document-num', 'document-num', 'document-num']).slice(0, count);
-                for (const width of percent) {
-                    const col = node('col'); col.style.width = width + '%'; columns.append(col);
-                }
-                table.append(columns);
-                const head = node('thead');
-                const header = node('tr');
-                const tableFont = font; font *= .9;
-                for (const [i, label] of (reference ? ['Line', 'ITEM', 'Description', 'Qty.', 'Item Cost'] : ['Equipment', 'Total qty', 'Unit cost', 'Line total']).slice(0, count).entries()) {
-                    const th = node('th', label, align[i]); th.style.width = percent[i] + '%'; cellStyle(th, 'table_header');
-                    th.style.backgroundColor = s.table_header_background; th.style.color = s.table_header_color; header.append(th);
-                }
-                if (!reference) { head.append(header); table.append(head); }
-                const body = node('tbody');
-                let category;
-                let rowIndex = 0;
-                for (const row of data.rows) {
-                    if (category !== row.category) {
-                        category = row.category;
-                        const tr = node('tr', undefined, 'document-category');
-                        const th = node('th', category); th.colSpan = count; cellStyle(th, 'category');
-                        th.style.backgroundColor = s.category_background; th.style.color = s.category_color;
-                        tr.append(th); body.append(tr);
-                        if (reference) body.append(header.cloneNode(true));
+                selectedPanel.appendChild(el('div', {class: 'row g-2 mb-2'}, [labelled('Area height px', numberInput(b.layout.height, 20, 1200, value => core.setLayoutHeight(index, value)))]));
+                const keys = Object.keys(initial.elementKeys[b.type] || {});
+                keys.forEach(key => {
+                    const item = core.element(index, key);
+                    const row = el('div', {class: 'doc-element-row' + (selected.element === key ? ' is-selected' : '')});
+                    const head = el('div', {class: 'd-flex justify-content-between align-items-center mb-1'});
+                    const pick = el('button', {type: 'button', class: 'btn btn-sm btn-link p-0', text: core.elementLabel(index, key)});
+                    pick.addEventListener('click', () => {
+                        if (!core.element(index, key)) attempt(() => core.updateElement(index, key, {}));
+                        select(index, key);
+                        const node = elementNode(index, key);
+                        if (node) node.focus();
+                    });
+                    const show = el('input', {type: 'checkbox', class: 'form-check-input'});
+                    show.checked = !!item && !item.hidden;
+                    show.addEventListener('change', () => { attempt(() => core.updateElement(index, key, {hidden: !show.checked})); changed(true); });
+                    head.append(pick, labelled('Show', show, 'mb-0'));
+                    row.appendChild(head);
+                    if (item && selected.element === key) {
+                        const grid = el('div', {class: 'row g-1'});
+                        ['x', 'y', 'w'].forEach(axis => grid.appendChild(labelled({x: 'Left %', y: 'Top %', w: 'Width %'}[axis],
+                            numberInput(item[axis], axis === 'w' ? 1 : 0, axis === 'w' ? 100 : 99, value => core.updateElement(index, key, {[axis]: Number(value)})), 'col-4')));
+                        grid.appendChild(labelled('Size pt', numberInput(item.size, 0, 48, value => core.updateElement(index, key, {size: Number(value)})), 'col-4'));
+                        const align = el('select', {class: 'form-select form-select-sm'}, ['left', 'center', 'right'].map(v => el('option', {value: v, text: v[0].toUpperCase() + v.slice(1)})));
+                        align.value = item.align;
+                        align.addEventListener('change', () => { attempt(() => core.updateElement(index, key, {align: align.value})); changed(false); });
+                        grid.appendChild(labelled('Align', align, 'col-4'));
+                        const bold = el('input', {type: 'checkbox', class: 'form-check-input'});
+                        bold.checked = item.bold;
+                        bold.addEventListener('change', () => { attempt(() => core.updateElement(index, key, {bold: bold.checked})); changed(false); });
+                        grid.appendChild(el('div', {class: 'col-4 d-flex align-items-end'}, [labelled('Bold', bold)]));
+                        row.appendChild(grid);
                     }
-                    const background = s.alternate_rows && rowIndex % 2 ? s.alternate_background : s.row_background;
-                    rowIndex++;
-                    const restricted = !data.finance || row.unit_cost === null;
-                    const parts = fragments(row, s, b);
-                    for (const part of parts) {
-                    const tr = node('tr', undefined, 'document-item' + (part.continuation ? ' document-continuation' : ''));
-                    const values = reference ? [part.continuation ? '' : rowIndex, part.name, part.description, part.continuation ? '' : row.quantity, part.continuation ? '' : restricted ? 'Restricted' : currency(row.unit_cost)]
-                        : [parts.length === 1 ? row.name : part.name, part.continuation ? '' : row.quantity, part.continuation ? '' : restricted ? 'Restricted' : currency(row.unit_cost), part.continuation ? '' : restricted ? 'Restricted' : currency(row.quantity * row.unit_cost)];
-                    for (const [i, value] of values.slice(0, count).entries()) {
-                        const td = node('td', String(value), align[i]); cellStyle(td); td.style.backgroundColor = background;
-                        if (reference && i === 2 || i === (reference ? 1 : 0)) td.style.whiteSpace = 'pre-line';
-                        if (!reference && parts.length === 1 && i === 0 && rowDetails(row).length) {
-                            td.append(node('br'));
-                            const details = node('small');
-                            rowDetails(row).forEach((detail, j) => { if (j) details.append(node('br')); details.append(document.createTextNode(detail)); });
-                            td.append(details);
-                        }
-                        tr.append(td);
-                    }
-                    body.append(tr);
-                    }
-                }
-                if (!data.rows.length) {
-                    const tr = node('tr'); const td = node('td', 'No equipment recorded.');
-                    td.colSpan = count; cellStyle(td); td.style.backgroundColor = s.row_background; tr.append(td); body.append(tr);
-                }
-                table.append(body); container.append(table); font = tableFont;
+                    selectedPanel.appendChild(row);
+                });
+            } else if (b.type === 'heading') {
+                selectedPanel.appendChild(el('p', {class: 'small text-secondary', text: 'Header style, logo and colours are in the Header tab. Turn on free text positioning to drag the business name, address, show, dates, totals and logo anywhere.'}));
             }
-            if (b.type === 'totals') {
-                const p = node('p');
-                p.append(node('strong', 'Total quantity: ' + data.rows.reduce((sum, r) => sum + r.quantity, 0) + (data.finance ? ' · Line total: ' + currency(data.rows.reduce((sum, r) => sum + r.quantity * r.unit_cost, 0)) : '')));
-                container.append(p);
-            }
-            if (b.type === 'signature') container.append(node('p', text(b.text) + ' __________________________________', 'document-signature'));
-            paper.append(container);
         }
-        preview.replaceChildren(paper);
-    }
-    /** Per-element drag editor: pointer drag (mouse/touch/pen), arrow-key nudging and numeric fallbacks, snapped to 1%. */
-    function layoutEditor(b, index) {
-        const wrap = node('div', undefined, 'document-layout-editor mt-2');
-        const toggleLabel = node('label', undefined, 'form-check');
-        const toggle = node('input', undefined, 'form-check-input');
-        toggle.type = 'checkbox'; toggle.id = 'block-' + index + '-layout'; toggle.checked = !!b.layout;
-        toggleLabel.append(toggle, node('span', 'Position individual elements', 'form-check-label'));
-        toggle.addEventListener('change', () => {
-            if (toggle.checked) b.layout = JSON.parse(JSON.stringify(elementDefaults[b.type]));
-            else delete b.layout;
-            renderBlocks(); renderPreview();
-        });
-        wrap.append(toggleLabel);
-        if (!b.layout) return wrap;
-        const keys = elementKeys[b.type];
-        for (const key of Object.keys(keys)) {
-            if (!b.layout.elements.some(el => el.key === key)) b.layout.elements.push({key, x: 0, y: 0, w: 100, align: 'left', size: 0, bold: false, hidden: true});
-        }
-        const heightLabel = node('label', 'Element area height (px)', 'form-label');
-        const height = node('input', undefined, 'form-control mb-2');
-        height.id = heightLabel.htmlFor = 'block-' + index + '-layout_height';
-        height.type = 'number'; height.min = 20; height.max = 1200; height.step = 1; height.required = true; height.value = b.layout.height;
-        const canvas = node('div', undefined, 'document-layout-canvas');
-        canvas.setAttribute('role', 'group');
-        canvas.setAttribute('aria-label', labels[b.type] + ' element positions');
-        const place = (item, el) => {
-            Object.assign(item.style, {left: el.x + '%', top: el.y + '%', width: el.w + '%', textAlign: el.align, fontWeight: el.bold ? 'bold' : 'normal', opacity: el.hidden ? '.4' : '1'});
-            item.setAttribute('aria-label', keys[el.key] + ': left ' + el.x + '%, top ' + el.y + '%, width ' + el.w + '%' + (el.hidden ? ', hidden' : '') + '. Arrow keys move, Alt+Left/Right resize.');
-        };
-        const inputs = {};
-        const sync = el => {
-            for (const field of ['x', 'y', 'w']) if (inputs[el.key]?.[field]) inputs[el.key][field].value = el[field];
-        };
-        const items = {};
-        const changed = (el, live) => { place(items[el.key], el); if (!live) sync(el); renderPreview(); };
-        height.addEventListener('input', () => {
-            if (!height.checkValidity() || height.value === '') return;
-            b.layout.height = Number(height.value); canvas.style.height = b.layout.height + 'px'; renderPreview();
-        });
-        canvas.style.height = b.layout.height + 'px';
-        for (const el of b.layout.elements) {
-            const item = node('div', keys[el.key], 'document-layout-element');
-            item.id = 'block-' + index + '-element-' + el.key;
-            item.tabIndex = 0;
-            item.setAttribute('role', 'button');
-            const handle = node('span', undefined, 'document-layout-resize');
-            handle.setAttribute('aria-hidden', 'true');
-            item.append(handle);
-            const drag = (event, mode) => {
-                if (event.button !== undefined && event.button !== 0) return;
-                event.preventDefault(); event.stopPropagation();
-                const target = event.currentTarget;
-                const rect = canvas.getBoundingClientRect();
-                const start = {x: event.clientX, y: event.clientY, ex: el.x, ey: el.y, ew: el.w};
-                target.setPointerCapture?.(event.pointerId);
-                const move = e => {
-                    const dx = (e.clientX - start.x) / Math.max(1, rect.width) * 100;
-                    const dy = (e.clientY - start.y) / Math.max(1, rect.height) * 100;
-                    if (mode === 'move') { el.x = clamp(start.ex + dx, 0, 100 - el.w); el.y = clamp(start.ey + dy, 0, 99); }
-                    else el.w = clamp(start.ew + dx, 1, 100 - el.x);
-                    changed(el, true);
-                };
-                const end = () => {
-                    target.removeEventListener('pointermove', move); target.removeEventListener('pointerup', end); target.removeEventListener('pointercancel', end);
-                    sync(el);
-                };
-                target.addEventListener('pointermove', move); target.addEventListener('pointerup', end); target.addEventListener('pointercancel', end);
-            };
-            item.addEventListener('pointerdown', event => drag(event, 'move'));
-            handle.addEventListener('pointerdown', event => drag(event, 'resize'));
-            item.addEventListener('keydown', event => {
-                const step = event.shiftKey ? 5 : 1;
-                const moves = {ArrowLeft: [-step, 0], ArrowRight: [step, 0], ArrowUp: [0, -step], ArrowDown: [0, step]};
-                if (!moves[event.key]) return;
+
+        // ---- Data source, kind, save -------------------------------------------------------------------
+        if (showSelect) showSelect.addEventListener('change', () => { setStatus('Loading preview data…', false); queue.schedule(true); });
+        kindSelect.addEventListener('change', () => queue.schedule(true));
+        form.addEventListener('submit', event => {
+            sync();
+            const problem = core.validate();
+            if (problem) {
                 event.preventDefault();
-                if (event.altKey && ['ArrowLeft', 'ArrowRight'].includes(event.key)) el.w = clamp(el.w + moves[event.key][0], 1, 100 - el.x);
-                else { el.x = clamp(el.x + moves[event.key][0], 0, 100 - el.w); el.y = clamp(el.y + moves[event.key][1], 0, 99); }
-                changed(el);
-            });
-            items[el.key] = item;
-            place(item, el);
-            canvas.append(item);
-        }
-        wrap.append(heightLabel, height, canvas);
-        const list = node('div', undefined, 'document-layout-fields small');
-        for (const el of b.layout.elements) {
-            const row = node('fieldset', undefined, 'row g-1 align-items-end mb-1');
-            row.append(node('legend', keys[el.key], 'col-12 small fw-bold mb-0'));
-            inputs[el.key] = {};
-            const field = (name, caption, control) => {
-                const column = node('div', undefined, name === 'align' ? 'col-3' : 'col-2');
-                const label = node('label', caption, 'form-label small mb-0');
-                control.id = label.htmlFor = 'block-' + index + '-element-' + el.key + '-' + name;
-                column.append(label, control); row.append(column);
-                inputs[el.key][name] = control;
-            };
-            for (const [name, caption, min, max] of [['x', 'Left %', 0, 99], ['y', 'Top %', 0, 99], ['w', 'Width %', 1, 100], ['size', 'Size pt', 0, 48]]) {
-                const input = node('input', undefined, 'form-control form-control-sm');
-                input.type = 'number'; input.min = min; input.max = max; input.step = 1; input.required = true; input.value = el[name];
-                input.addEventListener('input', () => {
-                    const value = Number(input.value);
-                    if (name === 'size') input.setCustomValidity(value > 0 && value < 6 ? 'Use 0 or 6–48 pt.' : '');
-                    if (name === 'x' || name === 'w') {
-                        const message = Number(inputs[el.key].x.value) + Number(inputs[el.key].w.value) > 100 ? 'Left + width must not exceed 100%.' : '';
-                        inputs[el.key].x.setCustomValidity(message); inputs[el.key].w.setCustomValidity(message);
-                        if (!message && inputs[el.key].x.value !== '' && inputs[el.key].w.value !== '' && inputs[el.key].x.checkValidity() && inputs[el.key].w.checkValidity()) {
-                            el.x = Number(inputs[el.key].x.value); el.w = Number(inputs[el.key].w.value); changed(el, true);
-                        }
-                        return;
-                    }
-                    if (input.value === '' || !input.checkValidity()) return;
-                    el[name] = value; changed(el, true);
-                });
-                field(name, caption, input);
-            }
-            const align = node('select', undefined, 'form-select form-select-sm');
-            for (const value of ['left', 'center', 'right']) { const option = node('option', value[0].toUpperCase() + value.slice(1)); option.value = value; align.append(option); }
-            align.value = el.align;
-            align.addEventListener('change', () => { if (['left', 'center', 'right'].includes(align.value)) { el.align = align.value; changed(el, true); } });
-            field('align', 'Align', align);
-            for (const [name, caption] of [['bold', 'Bold'], ['hidden', 'Hide']]) {
-                const column = node('div', undefined, 'col-auto');
-                const label = node('label', undefined, 'form-check form-check-inline mb-0');
-                const box = node('input', undefined, 'form-check-input');
-                box.type = 'checkbox'; box.checked = el[name]; box.id = 'block-' + index + '-element-' + el.key + '-' + name;
-                box.addEventListener('change', () => { el[name] = !!box.checked; changed(el, true); });
-                label.append(box, node('span', caption, 'form-check-label')); column.append(label); row.append(column);
-                inputs[el.key][name] = box;
-            }
-            list.append(row);
-        }
-        wrap.append(list);
-        return wrap;
-    }
-    function renderBlocks() {
-        blocks.replaceChildren();
-        definition.blocks.forEach((b, index) => {
-            const panel = node('div', undefined, 'document-block');
-            const handle = node('span', '⠿ ', 'document-drag-handle');
-            handle.title = 'Drag to reorder block';
-            panel.append(handle, node('strong', labels[b.type]));
-            const tools = node('div', undefined, 'btn-list my-2');
-            const button = (label, disabled, action) => {
-                const btn = node('button', label, 'btn btn-sm'); btn.type = 'button'; btn.disabled = disabled; btn.addEventListener('click', action); tools.append(btn);
-            };
-            const move = offset => {
-                [definition.blocks[index], definition.blocks[index + offset]] = [definition.blocks[index + offset], definition.blocks[index]];
-                renderBlocks(); renderPreview();
-            };
-            button('↑ Move up', index === 0, () => move(-1));
-            button('↓ Move down', index === definition.blocks.length - 1, () => move(1));
-            button('Remove', b.type === 'items', () => { definition.blocks.splice(index, 1); renderBlocks(); renderPreview(); });
-            panel.append(tools);
-            if (!['details', 'totals'].includes(b.type)) {
-                const input = node('textarea', undefined, 'form-control');
-                input.value = b.text; input.maxLength = 4000; input.setAttribute('aria-label', labels[b.type] + ' text');
-                input.addEventListener('input', () => { b.text = input.value; renderPreview(); });
-                panel.append(input);
-            }
-            const sizing = b.sizing || {width: 100, min_height: 0, max_height: 0, padding: 0, text_size: 0, spacing: 0};
-            const dimensions = node('div', undefined, 'row g-2 mt-2');
-            const controls = {};
-            const limits = {width: [5, 100], min_height: [0, 2400], max_height: [0, 2400], padding: [0, 100], text_size: [0, 48], spacing: [0, 200]};
-            const captions = {width: 'Width (%)', min_height: 'Minimum height (px)', max_height: 'Maximum height (px; 0 auto)', padding: 'Padding (px)', text_size: 'Text size (pt; 0 inherit)', spacing: 'Space after (px)'};
-            for (const [key, [min, max]] of Object.entries(limits)) {
-                const column = node('div', undefined, 'col-6');
-                const id = 'block-' + index + '-' + key;
-                const label = node('label', captions[key], 'form-label'); label.htmlFor = id;
-                const input = node('input', undefined, 'form-control');
-                input.id = id; input.type = 'number'; input.min = min; input.max = max; input.step = 1; input.required = true; input.value = sizing[key];
-                controls[key] = input;
-                input.addEventListener('input', () => {
-                    controls.max_height.setCustomValidity(Number(controls.max_height.value) && Number(controls.max_height.value) < Number(controls.min_height.value) ? 'Maximum must be at least minimum.' : '');
-                    controls.text_size.setCustomValidity(Number(controls.text_size.value) > 0 && Number(controls.text_size.value) < 6 ? 'Use 0 or 6–48 pt.' : '');
-                    if (!Object.values(controls).every(control => control.value !== '' && control.checkValidity())) return;
-                    b.sizing = Object.fromEntries(Object.entries(controls).map(([field, control]) => [field, Number(control.value)]));
-                    renderPreview();
-                });
-                column.append(label, input); dimensions.append(column);
-            }
-            panel.append(dimensions);
-            if (elementKeys[b.type] && elementDefaults[b.type]) panel.append(layoutEditor(b, index));
-            blocks.append(panel);
-        });
-    }
-    for (const field of Object.keys(definition.styles).filter(key => !['column_widths', 'reference_widths'].includes(key))) {
-        const control = document.getElementById('style-' + field);
-        if (!control) continue;
-        if (control.type === 'checkbox') control.checked = definition.styles[field];
-        else control.value = definition.styles[field];
-        const update = () => {
-            if (field.endsWith('_height') && field !== 'row_height') {
-                const part = field.replace(/_(min|max)_height$/, '');
-                const min = document.getElementById('style-' + part + '_min_height');
-                const max = document.getElementById('style-' + part + '_max_height');
-                max.setCustomValidity(Number(max.value) && Number(max.value) < Number(min.value) ? 'Maximum must be at least minimum.' : '');
-                if (!min.checkValidity() || !max.checkValidity()) return;
-                if (!min.value || !max.value) return;
-                definition.styles[part + '_min_height'] = Number(min.value);
-                definition.styles[part + '_max_height'] = Number(max.value);
-            }
-            if (control.type === 'number' && (!control.checkValidity() || !control.value)) return;
-            definition.styles[field] = control.type === 'checkbox' ? control.checked : control.type === 'number' ? Number(control.value) : control.value;
-            renderPreview();
-        };
-        control.addEventListener('input', update);
-        control.addEventListener('change', update);
-    }
-    for (const [field, prefix] of [['column_widths', 'column'], ['reference_widths', 'reference-column']]) {
-    const widthControls = definition.styles[field].map((width, i) => {
-        const control = document.getElementById('style-' + prefix + '-' + i);
-        if (control) control.value = width;
-        return control;
-    }).filter(Boolean);
-    const expectedTotal = widthControls.reduce((sum, control) => sum + Number(control.value), 0);
-    const updateWidths = () => {
-        const total = widthControls.reduce((sum, control) => sum + Number(control.value), 0);
-        const supported = widthControls.every(control => control.value && control.validity.rangeUnderflow === false && control.validity.rangeOverflow === false && control.validity.stepMismatch === false);
-        const valid = total === expectedTotal && supported;
-        widthControls[0].setCustomValidity(valid ? '' : 'Column widths must total ' + expectedTotal + '%.');
-        document.getElementById('document-' + prefix + '-warning').textContent = valid ? '' : 'Column widths total ' + total + '%; use ' + expectedTotal + '% to save.';
-        if (valid) {
-            definition.styles[field] = definition.styles[field].map((width, i) => {
-                const control = document.getElementById('style-' + prefix + '-' + i);
-                return control ? Number(control.value) : width;
-            });
-            renderPreview();
-        }
-    };
-    widthControls.forEach(control => {
-        control.addEventListener('input', updateWidths);
-        control.addEventListener('change', updateWidths);
-    });
-    }
-    document.getElementById('add-block').addEventListener('click', () => {
-        if (definition.blocks.length >= 30) return;
-        const type = document.getElementById('add-block-type').value;
-        definition.blocks.push({type, text: labels[type]}); renderBlocks(); renderPreview();
-    });
-    form.addEventListener('submit', event => {
-        if (!form.checkValidity()) { event.preventDefault(); form.reportValidity(); return; }
-        renderPreview();
-    });
-    const initSortable = () => {
-        if (!window.Sortable) return;
-        window.Sortable.create(blocks, {
-            handle: '.document-drag-handle',
-            animation: 150,
-            ghostClass: 'sortable-ghost',
-            onEnd: event => {
-                if (event.oldIndex === event.newIndex) return;
-                const moved = definition.blocks.splice(event.oldIndex, 1)[0];
-                definition.blocks.splice(event.newIndex, 0, moved);
-                renderBlocks(); renderPreview();
+                setStatus(problem, true);
             }
         });
-    };
-    if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', initSortable, {once: true});
-    else initSortable();
-    renderBlocks(); renderPreview();
-})();
+
+        sync();
+        decorate();
+        select(null, null);
+        if (showSelect && showSelect.value !== '0') queue.schedule(true);
+        api.instance = {core, queue, select, blockAction, addBlock, activateTab, previewError: () => previewError};
+    }
+
+    if (typeof document !== 'undefined') {
+        if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', init);
+        else init();
+    }
+})(typeof window !== 'undefined' ? window : globalThis);

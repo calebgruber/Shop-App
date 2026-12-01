@@ -226,6 +226,29 @@ with restricted financial predicates cannot run or reveal those predicates until
    **Reports › Templates** sets a default template per action (for example pick or return receipts); receipts use it
    unless a template is chosen explicitly, falling back to the built-in. Header and text blocks can optionally use a
    free layout: drag (or arrow-key nudge) each element such as business name, show, dates and contact, and resize its width.
+   The editor is fully drag and drop with three columns: a **block palette** (header, text, show details, barcode,
+   totals, signature, logo, spacer) that you drag onto the page or click to insert; the **live preview**, which is
+   itself the canvas (drag blocks to reorder anything, e.g. the header below the equipment table; click a block or
+   text item to select it; turn on **Free text** to drag each text item, including the logo, anywhere within its block);
+   and an **inspector** with Page, Header, Table, Changes & notes and Selected tabs that scrolls on its own. The preview
+   stays pinned beside the settings on desktop and above them (45% of the screen) on small screens, so it is always
+   visible. Keyboard: Alt+↑/↓ moves a focused block, Delete removes it, arrows nudge a focused text item (Shift = 5%)
+   and Alt+←/→ changes its width; toolbar buttons also move, duplicate and delete the selected block.
+   The preview is rendered by the server with the same code as print/PDF (debounced, latest request wins; on a
+   validation error the last good preview stays visible with the message). **Preview data** shows built-in example
+   data (including a +2 row, a −1 row, a removed row and notes) or a real show you choose; shows whose order is not
+   created yet, or document types you cannot access, fall back to the example with an explanation. Finance-restricted
+   users never receive prices in the preview.
+   Header presets: **Classic** (default for existing templates), **Minimal**, **Colour band**, **Split** and
+   **Centered**. Optionally show the business logo uploaded in **Admin › Settings** (left/centre/right, 16–160 px);
+   it is embedded as a data URI so PDFs include it. The Table tab controls column headings (automatic, repeated
+   under each category, once at the top, or hidden), category rows and every column label.
+   **Changes & notes** mirrors the product order page: show `+`/`−` changes in the quantity column only, tint
+   increased rows (default green) and decreased/removed rows (default red), include order-line notes under the
+   item and tint noted rows (default blue; the note colour wins and a change then shows as a left border). Existing
+   saved templates keep their previous look (deltas shown; no highlights, notes or logo) until these are switched on.
+   The separate “Required: x; Spare: y” breakdown is no longer printed in documents; grouped CSV keeps it, and CSV
+   adds a Notes column only when at least one row has a note.
    Printed and PDF paperwork uses 8 mm page margins; table headers share column widths and alignment with their data.
    Equipment descriptions start with the category path built from short names, main category first, e.g. `CONSOLE - DIGITAL - LF`. Categories without a short name use the automatic abbreviation shown in category settings. Category headings show only the main category.
 7. **Projects › Calendar** supports fullscreen viewing, a 3-month view, and refreshes events while the page is visible.
@@ -399,7 +422,7 @@ php tests/bulk-delete.php                           # admin-only bulk delete of 
 php modules/assets/_inventory_test.php              # inventory/barcode/category checks
 php modules/projects/shows/_order_test.php           # order/scan/revision checks
 php modules/reports/_documents_test.php              # safe templates and document checks
-php tests/documents-editor.php                        # editor sizing/pair correction/Sortable checks (requires Node)
+php tests/documents-editor.php                        # drag-and-drop editor page, pinned preview and editor core checks (requires Node)
 php tests/calendar-production.php                    # project dates, calendar feed and production calendar upload
 php tests/operation-status.php                       # automatic show status rules
 php tests/order-import.php                           # product order spreadsheet import

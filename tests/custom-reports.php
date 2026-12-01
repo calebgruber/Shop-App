@@ -114,7 +114,9 @@ $_GET = ['template' => 'builtin:pull-sheet'];
 ob_start(); require APP_ROOT . '/modules/reports/templates/edit.php'; $html = ob_get_clean();
 preg_match('/id="document-editor-data">(.*?)<\/script>/s', $html, $match);
 $sample = json_decode($match[1] ?? '', true);
-report_check('disabled editor sample has no money/currency payload', isset($sample['data']) && !isset($sample['data']['currency']) && !array_key_exists('unit_cost', $sample['data']['rows'][0]));
+$livePreview = preg_match('/id="document-live-preview".*?<\/section>/s', $html, $previewMatch) ? $previewMatch[0] : '';
+report_check('disabled editor sample has no money/currency payload', is_array($sample) && ($sample['finance'] ?? null) === false && !isset($sample['data'])
+    && $livePreview !== '' && str_contains($livePreview, 'Example wash light') && !str_contains($livePreview, 'Item Cost') && !preg_match('/\d\.\d\d</', $livePreview));
 report_check('disabled editor has no monetary width controls', !str_contains($html, 'id="style-column-2"') && !str_contains($html, 'id="style-reference-column-4"'));
 $selected = custom_report_document($off, 'Stock names');
 $template = document_defaults('pull-sheet');
