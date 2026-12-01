@@ -59,7 +59,7 @@ function projects_status_options(): array
 }
 
 /** Locations as an indented tree ("Parent › Child"). */
-function projects_location_options(?int $excludeId = null, ?int $keep = null): array
+function projects_location_options(?int $excludeId = null, ?int $keep = null, bool $forParent = false): array
 {
     $rows = DB::all('SELECT id, name, parent_id, archived FROM locations ORDER BY name');
     $byId = array_column($rows, null, 'id');
@@ -71,7 +71,16 @@ function projects_location_options(?int $excludeId = null, ?int $keep = null): a
         if ($r['archived'] && (int) $r['id'] !== (int) $keep) {
             continue;
         }
+        if ($forParent && projects_location_parent_error((int) $r['id'], (int) $excludeId, $byId) !== null) {
+            if ((int) $r['id'] === (int) $keep) {
+                $out[$r['id']] = ['label' => projects_location_path((int) $r['id'], $byId) . ' (invalid parent — choose another)', 'disabled' => true];
+            }
+            continue;
+        }
         $out[$r['id']] = ['label' => projects_location_path((int) $r['id'], $byId), 'icon' => 'map-pin'];
+    }
+    if ($forParent && $keep && !isset($out[$keep])) {
+        $out[$keep] = ['label' => (isset($byId[$keep]) ? projects_location_path($keep, $byId) : 'Missing location #' . $keep) . ' (invalid parent — choose another)', 'disabled' => true];
     }
     uasort($out, fn ($a, $b) => strcasecmp($a['label'], $b['label']));
     return $out;
@@ -80,8 +89,9 @@ function projects_location_options(?int $excludeId = null, ?int $keep = null): a
 /** True when $id is $ancestorId or one of its descendants. */
 function projects_location_is_within(int $id, int $ancestorId, array $byId): bool
 {
-    $guard = 0;
-    while ($id && $guard++ < 50) {
+    $seen = [];
+    while ($id && !isset($seen[$id])) {
+        $seen[$id] = true;
         if ($id === $ancestorId) {
             return true;
         }
@@ -93,12 +103,113 @@ function projects_location_is_within(int $id, int $ancestorId, array $byId): boo
 function projects_location_path(int $id, array $byId): string
 {
     $parts = [];
-    $guard = 0;
-    while ($id && isset($byId[$id]) && $guard++ < 20) {
+    $seen = [];
+    while ($id && isset($byId[$id]) && !isset($seen[$id])) {
+        $seen[$id] = true;
         array_unshift($parts, $byId[$id]['name']);
         $id = (int) $byId[$id]['parent_id'];
     }
     return implode(' › ', $parts);
+}
+
+/** A null depth denotes a missing ancestor or a cycle in legacy data. */
+function projects_location_depth(int $id, array $byId): ?int
+{
+    $seen = [];
+    while ($id) {
+        if (!isset($byId[$id]) || isset($seen[$id])) {
+            return null;
+        }
+        $seen[$id] = true;
+        $id = (int) $byId[$id]['parent_id'];
+    }
+    return count($seen);
+}
+
+/** Validate the proposed ancestry and the entire existing subtree, not just this row. */
+function projects_location_parent_error(?int $parentId, int $locationId, array $byId): ?string
+{
+    if ($parentId && !isset($byId[$parentId])) {
+        return 'That parent location no longer exists.';
+    }
+    if ($parentId && $locationId && projects_location_is_within($parentId, $locationId, $byId)) {
+        return 'A location cannot sit inside itself or one of its children.';
+    }
+    $depth = $parentId ? projects_location_depth($parentId, $byId) : 0;
+    if ($depth === null) {
+        return 'That parent has a missing ancestor or a cycle. Repair its hierarchy first.';
+    }
+    $children = [];
+    foreach ($byId as $row) {
+        if ((int) $row['id'] !== $locationId) {
+            $children[(int) $row['parent_id']][] = (int) $row['id'];
+        }
+    }
+    $pending = [[$locationId, $depth + 1]];
+    while ($pending) {
+        [$id, $level] = array_pop($pending);
+        if ($level > 3) {
+            return 'Locations allow at most three levels (location, child, grandchild). Move deeper children first.';
+        }
+        if ($id) {
+            foreach ($children[$id] ?? [] as $childId) {
+                $pending[] = [$childId, $level + 1];
+            }
+        }
+    }
+    return null;
+}
+
+/** Preorder all rows before filtering/paging; never drop orphaned or cyclic legacy rows. */
+function projects_location_tree(array $rows): array
+{
+    $byId = array_column($rows, null, 'id');
+    $children = [];
+    $roots = [];
+    foreach ($rows as $row) {
+        $parent = (int) $row['parent_id'];
+        if (!$parent || !isset($byId[$parent])) {
+            $roots[] = (int) $row['id'];
+        } else {
+            $children[$parent][] = (int) $row['id'];
+        }
+    }
+    $out = [];
+    $seen = [];
+    // The second pass recovers components without a root (cycles).
+    foreach ([$roots, array_keys($byId)] as $starts) {
+        foreach ($starts as $start) {
+            $pending = [[$start, 1]];
+            while ($pending) {
+                [$id, $level] = array_pop($pending);
+                if (isset($seen[$id])) {
+                    continue;
+                }
+                $seen[$id] = true;
+                $row = $byId[$id];
+                $depth = projects_location_depth($id, $byId);
+                $row['tree_level'] = $depth ?? $level;
+                $row['tree_warning'] = $depth === null ? 'Missing ancestor or cycle — repair hierarchy' : ($depth > 3 ? 'Legacy location exceeds three levels — move to repair' : '');
+                $row['tree_path'] = projects_location_path($id, $byId);
+                $out[] = $row;
+                foreach (array_reverse($children[$id] ?? []) as $childId) {
+                    $pending[] = [$childId, $level + 1];
+                }
+            }
+        }
+    }
+    return $out;
+}
+
+/** Slice matching rows only after tree ordering; ancestors remain available as path context. */
+function projects_location_page(array $rows, int $page = 1, int $perPage = 25): array
+{
+    $rows = array_values(array_filter(projects_location_tree($rows), fn ($row) => !empty($row['location_matches'])));
+    $perPage = max(5, min(200, $perPage));
+    $total = count($rows);
+    $pages = max(1, (int) ceil($total / $perPage));
+    $page = max(1, min($pages, $page));
+    return ['rows' => array_slice($rows, ($page - 1) * $perPage, $perPage)] + compact('total', 'page', 'pages') + ['per_page' => $perPage];
 }
 
 /** Validate inline location creation without truncating submitted data. */
@@ -127,6 +238,10 @@ function projects_location_creation_data(): array
             $errors['parent_id'] = 'That parent location is unavailable.';
         } else {
             $data['parent_id'] = (int) $rawParent;
+            $error = projects_location_parent_error($data['parent_id'], 0, array_column(DB::all('SELECT id, parent_id FROM locations'), null, 'id'));
+            if ($error !== null) {
+                $errors['parent_id'] = $error;
+            }
         }
     }
     return [$data, $errors];

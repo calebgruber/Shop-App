@@ -14,7 +14,7 @@ const assert = require('node:assert/strict');
 const vm = require('node:vm');
 function fixture(native) {
     const classes = new Set();
-    const panel = {events: {}, attributes: {}, dataset: {today: '2026-12-01'},
+    const panel = {events: {}, attributes: {}, dataset: {today: '2026-12-01', login: '/login?next=%2Fassets%2Favailability'},
         setAttribute(name, value) { this.attributes[name] = value; },
         addEventListener(name, handler) { this.events[name] = handler; },
         classList: {
@@ -35,7 +35,7 @@ function fixture(native) {
     }
     const button = control(), filters = control();
     const content = {childNodes: ['original'], replaceChildren(...children) { this.childNodes = children; }};
-    const summary = {textContent: 'Original dates'};
+    const summary = {textContent: 'Original dates', focusCalls: [], focus(options) { this.focusCalls.push(options); }};
     const status = {hidden: true};
     const start = {value: '', reportValidity: () => true}, end = {value: ''};
     const form = {
@@ -57,7 +57,7 @@ function fixture(native) {
             document.events.fullscreenchange();
         };
     }
-    const requests = [], history = [], replies = [];
+    const requests = [], history = [], replies = [], redirects = [];
     let removedScripts = 0;
     const updated = {
         childNodes: ['new filters', 'new grid with pagination'],
@@ -67,7 +67,8 @@ function fixture(native) {
         }
     };
     const window = {
-        location: {href: form.action + '?page=4', origin: 'https://shop.example', pathname: '/assets/availability'},
+        location: {href: form.action + '?page=4', origin: 'https://shop.example', pathname: '/assets/availability',
+            assign(url) { redirects.push(url); }},
         history: {replaceState(state, title, url) { history.push(url); }}
     };
     const parsed = {getElementById: id => ({'availability-content': updated, 'availability-summary': {textContent: 'Updated dates'}}[id])};
@@ -99,7 +100,7 @@ function fixture(native) {
         return event;
     };
     const preset = days => panel.events.click({target: {closest: () => ({dataset: {availabilityDays: String(days)}})}});
-    return {document, window, panel, button, filters, content, summary, status, form, start, end, requests, history, replies,
+    return {document, window, panel, button, filters, content, summary, status, form, start, end, requests, history, replies, redirects,
         submit, clickLink, preset, removedScripts: () => removedScripts};
 }
 const settle = () => new Promise(resolve => setImmediate(resolve));
@@ -118,6 +119,8 @@ const settle = () => new Promise(resolve => setImmediate(resolve));
     assert.equal(native.panel.attributes['aria-busy'], 'false');
     assert.deepEqual(native.content.childNodes, ['new filters', 'new grid with pagination']);
     assert.equal(native.summary.textContent, 'Updated dates');
+    assert.equal(native.summary.focusCalls.length, 1, 'Focus moves out of replaced controls to the persistent summary');
+    assert.equal(native.summary.focusCalls[0].preventScroll, true);
     assert.equal(native.filters.attributes['aria-expanded'], 'true');
     assert.equal(native.removedScripts(), 1, 'Fetched scripts must be removed, never executed');
     const query = new URL(native.requests[0].url).searchParams;
@@ -125,11 +128,13 @@ const settle = () => new Promise(resolve => setImmediate(resolve));
     assert.equal(query.has('page'), false, 'Applying filters resets pagination');
     assert.equal(native.requests[0].opts.credentials, 'same-origin');
     assert.equal(native.requests[0].opts.redirect, 'error');
+    assert.equal(native.requests[0].opts.headers.Accept, 'application/json', 'Expired sessions must return 401 rather than an HTML redirect');
     assert.equal(native.history[0], native.requests[0].url);
     native.clickLink('https://shop.example/assets/availability?q=speaker&start=2028-02-29&page=2');
     await settle();
     assert.equal(new URL(native.requests[1].url).searchParams.get('page'), '2');
     assert.equal(native.document.fullscreenElement, native.panel);
+    assert.equal(native.summary.focusCalls.length, 2, 'Pagination restores focus to the summary');
     native.clickLink('https://shop.example/assets/availability');
     await settle();
     assert.equal(new URL(native.requests[2].url).search, '', 'Reset stays in fullscreen with blank filters');
@@ -139,6 +144,26 @@ const settle = () => new Promise(resolve => setImmediate(resolve));
     native.clickLink('#', {disabled: true});
     assert.equal(native.clickLink(native.form.action, {ctrlKey: true}).prevented, false);
     assert.equal(native.requests.length, before, 'No external, disabled or modified navigation is fetched');
+    for (const [login, destination] of [
+        ['/login?next=%2Fassets%2Favailability', 'https://shop.example/login?next=%2Fassets%2Favailability'],
+        ['/rms/login?next=%2Fassets%2Favailability', 'https://shop.example/rms/login?next=%2Fassets%2Favailability'],
+        ['https://other.example/login', 'https://shop.example/'],
+        ['//other.example/login', 'https://shop.example/'],
+        ['/\\other.example/login', 'https://shop.example/'],
+        ['/\n/other.example/login', 'https://shop.example/'],
+    ]) {
+        native.panel.dataset.login = login;
+        const previous = native.content.childNodes;
+        const focusCount = native.summary.focusCalls.length;
+        native.replies.push({ok: false, status: 401});
+        native.submit();
+        await settle();
+        assert.equal(native.redirects[native.redirects.length - 1], destination, '401 redirects only to a safe local login');
+        assert.equal(native.status.hidden, true, 'An expired session is not shown as a network error');
+        assert.equal(native.content.childNodes, previous, '401 must not replace the results');
+        assert.equal(native.summary.focusCalls.length, focusCount, '401 must not focus stale results');
+        assert.equal(native.panel.attributes['aria-busy'], 'false');
+    }
     for (const failure of [new Error('offline'), {ok: false}, {ok: true, text: async () => 'login'}]) {
         const previous = native.content.childNodes;
         native.replies.push(failure);

@@ -16,12 +16,13 @@ function location_form_data(int $locationId = 0): array
     if ($data['name'] === '') {
         $errors['name'] = 'Please enter a name.';
     }
-    if ($data['parent_id']) {
-        $byId = array_column(DB::all('SELECT id, parent_id FROM locations'), null, 'id');
-        if (!isset($byId[$data['parent_id']])) {
-            $errors['parent_id'] = 'That parent location no longer exists.';
-        } elseif ($locationId && projects_location_is_within($data['parent_id'], $locationId, $byId)) {
-            $errors['parent_id'] = 'A location cannot sit inside itself or one of its children.';
+    $rawParent = $_POST['parent_id'] ?? '';
+    if (($locationId && !array_key_exists('parent_id', $_POST)) || ($rawParent !== '' && (!is_string($rawParent) || !ctype_digit($rawParent) || strlen($rawParent) > 10 || (int) $rawParent < 1))) {
+        $errors['parent_id'] = 'Please choose a valid parent location.';
+    } else {
+        $error = projects_location_parent_error($data['parent_id'], $locationId, array_column(DB::all('SELECT id, parent_id FROM locations'), null, 'id'));
+        if ($error !== null) {
+            $errors['parent_id'] = $error;
         }
     }
     return [$data, $errors];

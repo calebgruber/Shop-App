@@ -18,4 +18,5 @@ if ($errors) {
 $id = DB::insert('locations', $data);
 audit('location.create', 'location', $id, ['name' => $data['name']]);
 $options = projects_location_options(null, $id);
-json_response(['location' => ['id' => $id, 'name' => $data['name'], 'label' => $options[$id]['label']]], 201);
+$parentOptions = projects_location_options(null, null, true);
+json_response(['location' => ['id' => $id, 'name' => $data['name'], 'label' => $options[$id]['label'], 'can_parent' => isset($parentOptions[$id])]], 201);

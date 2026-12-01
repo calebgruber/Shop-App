@@ -185,6 +185,7 @@ function form_select(string $name, string $label, array $options, mixed $selecte
         $lbl = is_array($opt) ? ($opt['label'] ?? '') : $opt;
         $data = [];
         if (is_array($opt)) {
+            $data['disabled'] = !empty($opt['disabled']);
             if (!empty($opt['color'])) {
                 $data['data-color'] = hex_color($opt['color']);
             }

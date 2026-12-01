@@ -75,8 +75,9 @@ $pid = (int) ($project['id'] ?? 0);
                 <div class="mb-3"><label class="form-label" for="new-location-parent">Inside location</label>
                     <select class="form-select" id="new-location-parent" name="parent_id">
                         <option value="">— Top level —</option>
-                        <?php foreach (projects_location_options() as $id => $option): ?><option value="<?= (int) $id ?>" data-icon="map-pin"><?= e($option['label']) ?></option><?php endforeach; ?>
+                        <?php foreach (projects_location_options(null, null, true) as $id => $option): ?><option value="<?= (int) $id ?>" data-icon="map-pin"><?= e($option['label']) ?></option><?php endforeach; ?>
                     </select>
+                    <div class="form-hint">Maximum three levels: location, child, grandchild.</div>
                 </div>
                 <div class="mb-3"><label class="form-label" for="new-location-address">Address</label><textarea id="new-location-address" name="address" class="form-control" rows="3" maxlength="2000"></textarea></div>
                 <div class="mb-3"><label class="form-label" for="new-location-phone">Phone</label><input id="new-location-phone" name="phone" class="form-control" type="tel" maxlength="50"></div>
@@ -109,6 +110,7 @@ $pid = (int) ($project['id'] ?? 0);
             if (!response.ok || !data.location) throw new Error(data.error || 'Could not create this location. Please try again.');
             var location = data.location;
             [document.getElementById('f_location_id'), document.getElementById('new-location-parent')].forEach(function (select, index) {
+                if (index === 1 && !location.can_parent) return;
                 if (select.tomselect) {
                     select.tomselect.addOption({value: String(location.id), text: location.label, icon: 'map-pin'});
                     select.tomselect.refreshOptions(false);

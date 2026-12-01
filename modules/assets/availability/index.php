@@ -106,9 +106,9 @@ $cellState = function (bool $untracked, int $usable, int $available): string {
 };
 page(['title' => 'Stock availability', 'menu' => 'availability', 'actions' => btn('Products / models', url('assets/types'), 'category', 'btn-outline-primary')]);
 ?>
-<div id="availability-panel" data-today="<?= e($today) ?>">
+<div id="availability-panel" data-today="<?= e($today) ?>" data-login="<?= e(url('login', ['next' => '/assets/availability'])) ?>">
 <div class="d-flex align-items-center justify-content-between gap-2 mb-3 availability-toolbar">
-    <div><h3 class="mb-0">Daily stock forecast</h3><div id="availability-summary" class="text-secondary small" aria-live="polite"><?= $dateError ? 'Choose valid dates to view availability.' : e($start . ($start === $end ? '' : ' — ' . $end) . ' · ' . count($days) . (count($days) === 1 ? ' day' : ' days')) ?></div></div>
+    <div><h3 class="mb-0">Daily stock forecast</h3><div id="availability-summary" class="text-secondary small" aria-live="polite" tabindex="-1"><?= $dateError ? 'Choose valid dates to view availability.' : e($start . ($start === $end ? '' : ' — ' . $end) . ' · ' . count($days) . (count($days) === 1 ? ' day' : ' days')) ?></div></div>
     <div class="btn-list">
         <button type="button" class="btn btn-outline-secondary availability-filter-toggle" id="availability-filter-toggle" aria-controls="availability-filters" aria-expanded="false"><?= icon('filter') ?> Filters</button>
         <button type="button" class="btn btn-outline-secondary" id="availability-fullscreen" aria-controls="availability-panel" aria-pressed="false"><?= icon('arrows-maximize') ?><span>Full screen</span></button>
@@ -316,7 +316,15 @@ page(['title' => 'Stock availability', 'menu' => 'availability', 'actions' => bt
             panel.setAttribute('aria-busy', 'true');
             status.hidden = true;
             try {
-                var response = await fetch(address.href, {credentials: 'same-origin', redirect: 'error', headers: {'Accept': 'text/html'}});
+                var response = await fetch(address.href, {credentials: 'same-origin', redirect: 'error', headers: {'Accept': 'application/json'}});
+                if (response.status === 401) {
+                    var login = panel.dataset.login || '/';
+                    if (login.charAt(0) !== '/' || login.charAt(1) === '/' || login.indexOf('\\') !== -1) { login = '/'; }
+                    var destination = new URL(login, window.location.origin);
+                    if (destination.origin !== window.location.origin) { destination = new URL('/', window.location.origin); }
+                    window.location.assign(destination.href);
+                    return;
+                }
                 if (!response.ok) { throw new Error('Request failed'); }
                 var next = new DOMParser().parseFromString(await response.text(), 'text/html');
                 var nextContent = next.getElementById('availability-content');
@@ -328,6 +336,7 @@ page(['title' => 'Stock availability', 'menu' => 'availability', 'actions' => bt
                 summary.textContent = nextSummary.textContent;
                 window.history.replaceState(null, '', address.href);
                 content.scrollTop = 0;
+                summary.focus({preventScroll: true});
             } catch (error) {
                 if (id === requestId) {
                     status.textContent = 'Could not update availability. Your previous results are unchanged. Please try again or reload the page.';

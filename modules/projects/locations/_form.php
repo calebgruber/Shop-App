@@ -10,7 +10,7 @@ $lid = (int) ($location['id'] ?? 0);
         <div class="row">
             <div class="col-md-6"><?= form_input('name', 'Name', $location['name'] ?? '', ['required' => true, 'icon' => 'map-pin', 'maxlength' => 190, 'placeholder' => 'e.g. Royal Albert Hall']) ?></div>
             <div class="col-md-6"><?= form_input('phone', 'Phone', $location['phone'] ?? '', ['type' => 'tel', 'icon' => 'phone', 'maxlength' => 50]) ?></div>
-            <div class="col-md-6"><?= form_select('parent_id', 'Inside location', projects_location_options($lid ?: null, isset($location['parent_id']) ? (int) $location['parent_id'] : null), $location['parent_id'] ?? null, ['empty' => '— Top level —', 'hint' => 'e.g. a room or stage within a venue.']) ?></div>
+            <div class="col-md-6"><?= form_select('parent_id', 'Inside location', projects_location_options($lid ?: null, isset($location['parent_id']) ? (int) $location['parent_id'] : null, true), $location['parent_id'] ?? null, ['empty' => '— Top level —', 'hint' => 'Maximum three levels: location, child, grandchild. Moving a location also moves its children.']) ?></div>
             <div class="col-md-6"><?= form_textarea('address', 'Address', $location['address'] ?? '', ['rows' => 4]) ?></div>
             <div class="col-md-6"><?= form_textarea('notes', 'Notes', $location['notes'] ?? '', ['rows' => 4, 'placeholder' => 'Access, parking, load-in, power…']) ?></div>
         </div>

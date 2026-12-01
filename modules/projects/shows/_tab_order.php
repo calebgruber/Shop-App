@@ -4,7 +4,7 @@ $orderHeader = projects_order_header($pid);
 $catalog = projects_order_catalog($project);
 $orderCategories = array_unique(array_column($catalog, 'category_name'));
 natcasesort($orderCategories);
-$orderSnapshot = projects_order_public_snapshot(projects_order_snapshot($project));
+$orderSnapshot = projects_order_public_snapshot(projects_order_comparison_snapshot(projects_order_snapshot($project), $pid));
 $revisions = DB::all('SELECT id,revision_number,created_at FROM project_order_revisions WHERE project_id=? ORDER BY revision_number DESC LIMIT 200', [$pid]);
 $canOrder = can('projects.assets');
 $canPrice = can('projects.finance');
@@ -28,6 +28,7 @@ $importShows = $canOrder && can('projects.view') ? DB::all(
         <span class="badge bg-green-lt" id="orderAutosave" data-state="saved" role="status" aria-live="polite" title="Draft autosave state">Saved</span>
         <button class="btn btn-sm btn-outline-secondary d-none" id="orderBackToDraft" type="button">Back to current draft</button>
     </div>
+    <p class="text-secondary small" id="orderComparison" aria-live="polite"></p>
     <div class="row g-2 align-items-end">
         <div class="col-md-5"><label class="form-label" for="orderSearch">Search products</label><input class="form-control" id="orderSearch" type="search" placeholder="Product code, name or description"></div>
         <div class="col-md-4"><label class="form-label" for="orderCategory">Category / subcategory</label><select id="orderCategory" class="form-select"><option value="">All categories</option><?php foreach ($orderCategories as $category): ?><option value="<?= e($category ?? '') ?>"><?= e($category ?: 'Uncategorised') ?></option><?php endforeach; ?></select></div>
@@ -75,6 +76,7 @@ $importShows = $canOrder && can('projects.view') ? DB::all(
     <details class="mt-2">
         <summary>Product order help</summary>
     <p class="text-secondary small mb-0 mt-2">Products are sorted by full category / subcategory path, then name. Enter required and spare quantities to include a product.</p>
+    <p class="text-secondary small mb-0 mt-2">Quantity changes appear in parentheses beside required, spare and total counts, compared with the immediately preceding revision (the latest saved revision for a draft). Removed products remain visible at zero. The first revision has no comparison.</p>
     <p class="text-secondary small mb-0 mt-2">Edits autosave only the draft. Explicitly create the initial order before revisions or processing new stock. Version-zero legacy shows may process existing allocations without increasing them. Only the manual revision button captures a new immutable snapshot of the current draft; initial and historical snapshots never change. Availability is advisory until physical preparation. Return releases stock; QC records a post-return check.<?php if ($canPrice): ?> Rental is the unit price for the entire show period.<?php endif; ?> Accessories multiply required/spare quantities; packages add declared contents × count.</p>
     </details>
 </div>
@@ -88,6 +90,8 @@ $importShows = $canOrder && can('projects.view') ? DB::all(
 (() => {
     const catalog = <?= json_encode($catalog, JSON_HEX_TAG|JSON_HEX_AMP|JSON_HEX_APOS|JSON_HEX_QUOT) ?>;
     const initial = <?= json_encode($orderSnapshot, JSON_HEX_TAG|JSON_HEX_AMP|JSON_HEX_APOS|JSON_HEX_QUOT) ?>;
+    let comparison = initial.comparison;
+    const quantityLabel = (quantity, delta) => String(quantity) + (delta ? ' (' + (delta > 0 ? '+' : '') + delta + ')' : '');
     const packages = <?= json_encode($packages, JSON_HEX_TAG|JSON_HEX_AMP|JSON_HEX_APOS|JSON_HEX_QUOT) ?>;
     const canEdit = <?= $canOrder && !$legacyBlock ? 'true' : 'false' ?>, canPrice = <?= $canPrice ? 'true' : 'false' ?>;
     const endpoint = <?= json_encode(url('projects/shows/'.$pid), JSON_HEX_TAG) ?>, csrf = <?= json_encode(csrf_token()) ?>;
@@ -103,6 +107,9 @@ $importShows = $canOrder && can('projects.view') ? DB::all(
             ? 'Viewing Revision ' + displayedNumber + ' (read-only)' + (canEdit ? ' · switch back to the current draft to edit' : '')
             : (canEdit ? 'Editing: ' : 'Viewing: ') + 'Current draft' + (latestRevision ? ' (based on Revision ' + latestRevision.number + ', saved ' + latestRevision.created_at + ')' : ' (no revision saved yet)');
         backToDraft.classList.toggle('d-none', !historical);
+        document.getElementById('orderComparison').textContent = comparison
+            ? 'Quantity changes in parentheses vs Revision ' + comparison.revision_number + ' · Required and spare are compared separately.'
+            : 'No preceding revision · Quantity changes are not shown.';
         const [state, label, css] = historical ? ['readonly', 'Read-only', 'bg-secondary-lt']
             : !canEdit ? ['readonly', 'View only', 'bg-secondary-lt']
             : saveError || conflict ? ['error', 'Error · not saved', 'bg-red text-red-fg']
@@ -125,7 +132,7 @@ $importShows = $canOrder && can('projects.view') ? DB::all(
     function filter() {
         const q = document.getElementById('orderSearch').value.toLowerCase(), cat = document.getElementById('orderCategory').value, scope = document.getElementById('orderScope').value;
         body.querySelectorAll('tr[data-id]').forEach(row => {
-            row.hidden = !row.dataset.search.includes(q) || (cat && row.dataset.category !== cat) || (scope === 'order' && !row.querySelector('[data-field=include]').checked) || (scope === 'available' && row.dataset.untracked !== '1' && Number(row.dataset.available) < 1);
+            row.hidden = !row.dataset.search.includes(q) || (cat && row.dataset.category !== cat) || (scope === 'order' && !row.querySelector('[data-field=include]').checked && row.dataset.removed !== '1') || (scope === 'available' && row.dataset.untracked !== '1' && Number(row.dataset.available) < 1);
         });
         // Category dividers only show when at least one of their products is visible.
         body.querySelectorAll('tr[data-divider]').forEach(divider => {
@@ -148,13 +155,22 @@ $importShows = $canOrder && can('projects.view') ? DB::all(
     }
     function totals() {
         let total = 0;
+        const previous = new Map((comparison?.lines || []).map(line => [Number(line.asset_type_id), line]));
         body.querySelectorAll('tr[data-id]').forEach(r => {
-            const qty = Number(r.querySelector('[data-field=required_quantity]').value) + Number(r.querySelector('[data-field=spare_quantity]').value);
-            r.querySelector('[data-total]').textContent = String(qty);
+            const included = r.querySelector('[data-field=include]').checked, before = previous.get(Number(r.dataset.id));
+            const required = included ? Number(r.querySelector('[data-field=required_quantity]').value) : 0;
+            const spare = included ? Number(r.querySelector('[data-field=spare_quantity]').value) : 0, qty = required + spare;
+            for(const [field, quantity] of [['required_quantity', required], ['spare_quantity', spare]]) {
+                const delta = comparison ? quantity - Number(before?.[field] || 0) : 0;
+                r.querySelector('[data-delta="'+field+'"]').textContent = delta ? quantityLabel(quantity, delta).slice(String(quantity).length) : '';
+            }
+            r.dataset.removed = !included && Number(before?.required_quantity || 0) + Number(before?.spare_quantity || 0) > 0 ? '1' : '0';
+            r.querySelector('[data-removed]').hidden = r.dataset.removed !== '1';
+            r.querySelector('[data-total]').textContent = quantityLabel(qty, comparison ? qty - Number(before?.required_quantity || 0) - Number(before?.spare_quantity || 0) : 0);
             r.querySelector('[data-total]').className = r.dataset.untracked !== '1' && qty > Number(r.dataset.available) ? 'text-warning fw-bold' : '';
             if (canPrice) {
                 const price = qty * Number(r.querySelector('[data-field=rental_price]').value);
-                r.querySelector('[data-rental]').textContent = price.toFixed(2);
+                r.querySelector('[data-rental]').textContent = historical && !included ? '—' : price.toFixed(2);
                 if (r.querySelector('[data-field=include]').checked) total += price;
             }
         });
@@ -162,14 +178,15 @@ $importShows = $canOrder && can('projects.view') ? DB::all(
     }
     function render(lines) {
         const selected = new Map(lines.map(l => [Number(l.asset_type_id), l]));
+        const removed = (comparison?.lines || []).filter(line => !selected.has(Number(line.asset_type_id)) && Number(line.required_quantity) + Number(line.spare_quantity) > 0);
         body.replaceChildren();
         const liveProducts = new Map(catalog.map(product=>[Number(product.id),product]));
-        const products = historical ? lines.map(line=>({
+        const products = historical ? [...lines, ...removed].map(line=>({
             ...(liveProducts.get(Number(line.asset_type_id)) || {shop_total:0,available:0}),
             ...line,id:line.asset_type_id,name:line.name,description:line.description,category_name:line.category_name,
             product_code:line.product_code || '',
             components:line.components || [],linked_accessories:line.linked_accessories || []
-        })) : catalog;
+        })) : [...catalog, ...removed.filter(line=>!liveProducts.has(Number(line.asset_type_id))).map(line=>({...line,id:line.asset_type_id,shop_total:0,available:0}))];
         const columns = document.querySelectorAll('#productOrder thead th').length;
         let lastCategory = null;
         // Sort a display copy: historical snapshot order and export data stay untouched.
@@ -196,10 +213,13 @@ $importShows = $canOrder && can('projects.view') ? DB::all(
                 const td = cell(''), el = document.createElement('input'); el.type = type; el.className = type === 'checkbox' ? 'form-check-input' : 'form-control form-control-sm';
                 el.dataset.field = field; el.disabled = !canEdit || historical; el.setAttribute('aria-label', product.name + ': ' + field.replaceAll('_',' '));
                 if (type === 'checkbox') el.checked = Boolean(line); else { el.value = value; if(type === 'number') { el.min = '0'; el.max = field === 'rental_price' ? '9999999999.99' : '100000'; el.step = field === 'rental_price' ? '0.01' : '1'; el.style.minWidth = '6rem'; } else el.maxLength = 5000; }
-                td.append(el); return el;
+                td.append(el);
+                if(['required_quantity','spare_quantity'].includes(field)) { const delta = document.createElement('span'); delta.dataset.delta = field; delta.className = 'text-nowrap'; td.append(delta); }
+                return el;
             };
             input('include', '', 'checkbox');
             const identity = cell(line?.name || product.name), detail = document.createElement('div'); detail.className = 'text-secondary small'; detail.textContent = (line?.description || product.description || '') + ' · ' + (line?.category_name || product.category_name || 'Uncategorised'); identity.append(detail);
+            const removedLabel = document.createElement('div'); removedLabel.dataset.removed = ''; removedLabel.textContent = 'Removed from order'; removedLabel.className = 'text-secondary small'; removedLabel.hidden = true; identity.append(removedLabel);
             if(product.product_code) { const code = document.createElement('div'); code.className = 'text-secondary small text-break'; code.textContent = product.product_code; identity.append(code); }
             const components = line?.components || product.components || [], links = line?.linked_accessories || product.linked_accessories || [];
             row.dataset.search += ' ' + components.map(c=>c.name).join(' ').toLowerCase() + ' ' + links.map(a=>a.name+' '+a.tag).join(' ').toLowerCase();
@@ -210,7 +230,7 @@ $importShows = $canOrder && can('projects.view') ? DB::all(
             input('required_quantity', line?.required_quantity || 0); input('spare_quantity', line?.spare_quantity || 0); cell('').dataset.total = '';
             if(canPrice) {
                 const price = Number(product.default_rental_price || 0);
-                input('rental_price', line?.rental_price ?? price); cell('').dataset.rental = '';
+                input('rental_price', historical && !line ? '' : (line?.rental_price ?? price)); cell('').dataset.rental = '';
             }
             input('notes', line?.notes || '', 'text'); body.append(row);
         });
@@ -231,7 +251,11 @@ $importShows = $canOrder && can('projects.view') ? DB::all(
         try {
             const result = await post(action,{lines:JSON.stringify(saved)}); version = result.version; latest = structuredClone(saved);
             saveError = false; savedAt = new Date().toLocaleTimeString([], {hour:'2-digit', minute:'2-digit'});
-            if(result.revision_id) latestRevision = {number: result.revision_number, created_at: new Date().toLocaleString()};
+            if(result.revision_id) {
+                latestRevision = {number: result.revision_number, created_at: new Date().toLocaleString()};
+                comparison = {revision_number:result.revision_number, lines:structuredClone(saved)};
+                totals(); filter();
+            }
             if(captured === generation) { dirty = false; msg(result.revision_id ? 'Immutable snapshot '+result.revision_number+' created' : 'Draft saved · No revision created'); } else { msg('Unsaved changes…'); }
             if(result.revision_id) { addRevision(result); created=true; document.getElementById('orderSnapshot').textContent='Save as new revision'; }
         } catch(error) { conflict = error.status === 409; saveError = true; msg(error.message + (conflict ? ' Download your edits before reloading.' : ' Click Save draft to retry.'),true); }
@@ -239,6 +263,10 @@ $importShows = $canOrder && can('projects.view') ? DB::all(
     }
     body.addEventListener('input', event => {
         if(!canEdit || historical || revisionLoading) return;
+        if(event.target.dataset.field === 'include' && !event.target.checked) {
+            event.target.closest('tr').querySelector('[data-field=required_quantity]').value = '0';
+            event.target.closest('tr').querySelector('[data-field=spare_quantity]').value = '0';
+        }
         if(['required_quantity','spare_quantity'].includes(event.target.dataset.field) && Number(event.target.value)>0) event.target.closest('tr').querySelector('[data-field=include]').checked = true;
         if(event.target.dataset.field === 'include' && event.target.checked) {
             const required = event.target.closest('tr').querySelector('[data-field=required_quantity]'); if(Number(required.value) === 0) required.value = '1';
@@ -342,7 +370,7 @@ $importShows = $canOrder && can('projects.view') ? DB::all(
             if(request !== revisionRequest || revision.value !== requestedRevision) return;
             if(!res.ok) throw new Error(data.error);
             historical = Boolean(requestedRevision); displayedRevision = requestedRevision; draft = data.lines;
-            displayedProject = data.project; displayedNumber = data.revision_number ?? null;
+            displayedProject = data.project; displayedNumber = data.revision_number ?? null; comparison = data.comparison;
             if(!historical) { version = data.version; latest = structuredClone(draft); conflict = false; }
             render(draft); document.getElementById('orderSnapshot')?.toggleAttribute('disabled',!canEdit || historical || conflict); msg(historical ? 'Earlier revision · Read-only' : 'Tracking current draft');
         } catch(error) {
@@ -352,7 +380,16 @@ $importShows = $canOrder && can('projects.view') ? DB::all(
     });
     backToDraft.addEventListener('click', () => { selectRevision(''); revision.dispatchEvent(new Event('change')); });
     document.getElementById('orderExport').addEventListener('click',() => {
-        const blob = new Blob([JSON.stringify({project:displayedProject,draft_version:historical ? null : version,revision_id:displayedRevision || null,revision_number:displayedNumber,lines:historical ? draft : collect()},null,2)],{type:'application/json'}), a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = 'show-order-<?= $pid ?>.json'; a.click(); URL.revokeObjectURL(a.href);
+        const previous = new Map((comparison?.lines || []).map(line=>[Number(line.asset_type_id),line]));
+        const quantityChanges = [...body.querySelectorAll('tr[data-id]')].filter(row=>row.querySelector('[data-field=include]').checked || row.dataset.removed === '1').map(row=>{
+            const id = Number(row.dataset.id), before = previous.get(id);
+            const required = Number(row.querySelector('[data-field=required_quantity]').value), spare = Number(row.querySelector('[data-field=spare_quantity]').value);
+            return {asset_type_id:id, required_quantity:required, spare_quantity:spare, quantity:required+spare,
+                ...(comparison ? {required_delta:required-Number(before?.required_quantity || 0), spare_delta:spare-Number(before?.spare_quantity || 0),
+                    quantity_delta:required+spare-Number(before?.required_quantity || 0)-Number(before?.spare_quantity || 0)} : {}),
+                removed:row.dataset.removed === '1', quantity_label:row.querySelector('[data-total]').textContent};
+        });
+        const blob = new Blob([JSON.stringify({project:displayedProject,draft_version:historical ? null : version,revision_id:displayedRevision || null,revision_number:displayedNumber,comparison_revision_number:comparison?.revision_number ?? null,quantity_changes:quantityChanges,lines:historical ? draft : collect()},null,2)],{type:'application/json'}), a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = 'show-order-<?= $pid ?>.json'; a.click(); URL.revokeObjectURL(a.href);
     });
     window.addEventListener('beforeunload',event => { if(dirty || busy) { event.preventDefault(); event.returnValue = ''; } });
     let checkingVersion = false;

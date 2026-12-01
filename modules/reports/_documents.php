@@ -1,6 +1,7 @@
 <?php
 defined('APP_ROOT') || exit;
 require_once APP_ROOT . '/app/lib/ProductionContact.php';
+require_once APP_ROOT . '/modules/projects/shows/_order_revision.php';
 
 function document_kinds(): array
 {
@@ -436,14 +437,14 @@ function document_rows(array $rows, array $categories, bool $finance): array
     $grouped = [];
     foreach ($rows as $r) {
         $quantity = max(0, (int) ($r['quantity'] ?? 0));
-        if (!$quantity) {
+        if (!$quantity && empty($r['removed'])) {
             continue;
         }
         $category = array_key_exists('category_name', $r)
             ? (explode(' - ', (string) $r['category_name'], 2)[0] ?: 'Uncategorised')
             : document_main_category($categories, (int) ($r['category_id'] ?? 0));
         $code = document_category_code($categories, (int) ($r['category_id'] ?? 0));
-        $cost = $finance ? max(0, (float) ($r['unit_cost'] ?? 0)) : null;
+        $cost = $finance && empty($r['removed']) ? max(0, (float) ($r['unit_cost'] ?? 0)) : null;
         $key = json_encode([$category, (int) $r['asset_type_id'], $cost]);
         if (!isset($grouped[$key])) {
             $grouped[$key] = ['category' => $category, 'name' => (string) $r['name'], 'quantity' => 0, 'details' => []]
@@ -451,6 +452,15 @@ function document_rows(array $rows, array $categories, bool $finance): array
                 + ($finance ? ['unit_cost' => $cost] : []);
         }
         $grouped[$key]['quantity'] += $quantity;
+        if (isset($r['quantity_delta'])) {
+            $grouped[$key]['quantity_label'] = projects_order_quantity_label($quantity, $r['quantity_delta']);
+            $grouped[$key]['details'][] = 'Required: ' . projects_order_quantity_label($r['required_quantity'], $r['required_delta'])
+                . '; Spare: ' . projects_order_quantity_label($r['spare_quantity'], $r['spare_delta']);
+        }
+        if (!empty($r['removed'])) {
+            $grouped[$key]['removed'] = true;
+            $grouped[$key]['details'][] = 'Removed from order';
+        }
         foreach ($r['components'] ?? [] as $component) {
             $grouped[$key]['details'][] = 'Includes ' . (int) ($component['quantity'] ?? 1) . ' × ' . (string) ($component['name'] ?? 'Component');
         }
@@ -564,6 +574,14 @@ function document_data(int $projectId, string $kind, int $revisionId = 0, int $o
         $revision = DB::one('SELECT * FROM project_order_revisions WHERE id=? AND project_id=?', [$revisionId, $projectId]) ?? abort(404);
         $snapshot = json_decode($revision['snapshot_json'], true);
         $lines = is_array($snapshot) ? ($snapshot['lines'] ?? []) : [];
+        $quantityChanges = [];
+        if (in_array($kind, ['shop-order', 'pull-sheet'], true)) {
+            $comparison = projects_order_revision_comparison($projectId, (int) $revision['revision_number']);
+            $quantityChanges = projects_order_quantity_changes($lines, $comparison);
+            $byType = array_column($lines, null, 'asset_type_id');
+            $lines = array_map(fn ($row) => $byType[$row['asset_type_id']] ?? $row, $quantityChanges);
+            $quantityChanges = array_column($quantityChanges, null, 'asset_type_id');
+        }
         foreach ($lines as $line) {
             $type = DB::one('SELECT id AS asset_type_id,name,category_id FROM asset_types WHERE id=?', [(int) ($line['asset_type_id'] ?? 0)]);
             $type ??= ['asset_type_id' => (int) ($line['asset_type_id'] ?? 0), 'name' => $line['name'] ?? 'Removed product', 'category_id' => 0];
@@ -574,7 +592,7 @@ function document_data(int $projectId, string $kind, int $revisionId = 0, int $o
             if (array_key_exists('category_code', $line)) {
                 $type['category_code'] = $line['category_code'];
             }
-            $rows[] = $type + ['quantity' => (int) ($line['required_quantity'] ?? 0) + (int) ($line['spare_quantity'] ?? 0), 'unit_cost' => $line['rental_price'] ?? 0,
+            $rows[] = $type + ($quantityChanges[$line['asset_type_id']] ?? []) + ['quantity' => (int) ($line['required_quantity'] ?? 0) + (int) ($line['spare_quantity'] ?? 0), 'unit_cost' => $line['rental_price'] ?? 0,
                 'components' => $line['components'] ?? [], 'linked_accessories' => $line['linked_accessories'] ?? []];
         }
         if (is_array($snapshot['project'] ?? null)) {
@@ -590,6 +608,9 @@ function document_data(int $projectId, string $kind, int $revisionId = 0, int $o
             }
         }
         $reference = 'Order revision #' . $revision['revision_number'];
+        if (isset($comparison) && $comparison !== null) {
+            $reference .= ' · quantities compared with revision #' . $comparison['revision_number'];
+        }
     } else {
         $rows = DB::all('SELECT t.id AS asset_type_id,t.name,t.category_id,(l.required_quantity+l.spare_quantity) AS quantity,l.rental_price AS unit_cost
             FROM project_order_lines l JOIN asset_types t ON t.id=l.asset_type_id WHERE l.project_id=?', [$projectId]);
@@ -807,8 +828,11 @@ function document_render(array $definition, array $data): string
                     foreach ($fragments as $fragment) {
                     $continuation = $fragment['continuation'];
                     $html .= '<tr class="document-item' . ($continuation ? ' document-continuation' : '') . '">';
-                    $values = $reference ? [$continuation ? '' : (string) $rowIndex, nl2br(e($fragment['name'])), nl2br(e($fragment['description'])), $continuation ? '' : (string) $r['quantity'], $continuation ? '' : ($restricted ? 'Restricted' : e(money($r['unit_cost'])))]
-                        : [nl2br(e($fragment['name'])), $continuation ? '' : (string) $r['quantity'], $continuation ? '' : ($restricted ? 'Restricted' : e(money($r['unit_cost']))), $continuation ? '' : ($restricted ? 'Restricted' : e(money($r['unit_cost'] * $r['quantity'])))];
+                    $quantityText = e($r['quantity_label'] ?? (string) $r['quantity']);
+                    $unitText = !empty($r['removed']) ? '—' : ($restricted ? 'Restricted' : e(money($r['unit_cost'])));
+                    $lineText = !empty($r['removed']) ? '—' : ($restricted ? 'Restricted' : e(money($r['unit_cost'] * $r['quantity'])));
+                    $values = $reference ? [$continuation ? '' : (string) $rowIndex, nl2br(e($fragment['name'])), nl2br(e($fragment['description'])), $continuation ? '' : $quantityText, $continuation ? '' : $unitText]
+                        : [nl2br(e($fragment['name'])), $continuation ? '' : $quantityText, $continuation ? '' : $unitText, $continuation ? '' : $lineText];
                     $values = array_slice($values, 0, $count);
                     if (!$reference && count($fragments) === 1) {
                         $lines = document_row_details($r);
@@ -913,7 +937,7 @@ function document_csv(array $data, string $name): never
     foreach ($data['rows'] as $r) {
         $lines = document_row_details($r);
         $name = $r['name'] . (!$lines ? '' : ' · ' . implode('; ', $lines));
-        fputcsv($out, array_merge([$safe($r['category']), $safe($name), $r['quantity']],
+        fputcsv($out, array_merge([$safe($r['category']), $safe($name), $r['quantity_label'] ?? $r['quantity']],
             $finance ? [$r['unit_cost'] ?? '', ($r['unit_cost'] ?? null) === null ? '' : round($r['quantity'] * $r['unit_cost'], 2)] : []));
     }
     fclose($out);

@@ -135,6 +135,9 @@ with restricted financial predicates cannot run or reveal those predicates until
    All products are shown initially, including products without stock. Draft changes autosave with version checks,
    but do not automatically create revisions. Create the initial order explicitly before creating any revision;
    each revision is a separate manual action and preserves an immutable snapshot.
+   Required/spare/total counts show changes in parentheses, e.g. `8 (+3)`, against the preceding revision
+   (drafts use the latest frozen revision); removed products remain at zero. Shop-order/pull-sheet print/PDF,
+   grouped CSV and the displayed-order JSON include these comparisons without changing saved quantities or prices.
    Package and accessory controls expand product quantities. Copy another show's draft or a saved revision into
    the current draft only after confirming replacement; saved revisions and the source remain unchanged. The draft
    still uses version checks and prepared-stock limits, and requires a separate snapshot action. Without finance
@@ -151,6 +154,8 @@ with restricted financial predicates cannot run or reveal those predicates until
    Shows use a free-text **Production Electrician** instead of a client selector; rename this field in
    **Admin › Settings › Business** to match your company. Existing show client names are migrated into this field.
    The location field has a create button that opens a modal and selects the new location without leaving the form.
+   **Locations** groups children beneath their parents, with at most three levels (location, child, grandchild).
+   Existing invalid hierarchies stay visible with warnings so administrators can repair them.
 5. Open **Operations** and choose the step page (Pick, Return, QC, …). Each step has its own page, so you cannot
    switch steps by accident; scanning another show's label keeps you on the same step. Scan or choose the show, then
    scan stock with a keyboard-wedge scanner, type a tag/serial/barcode, or search for a product and click a result.
@@ -381,6 +386,10 @@ php -S localhost:8000 -t . tests/dev-router.php   # local dev server (Apache use
 php tests/run.php                                  # run the test-suite
 php tests/availability-fullscreen.php               # fullscreen interaction regressions (requires Node)
 php tests/availability-dates.php                    # inclusive date ranges and validation
+php tests/locations.php                             # location grouping, depth and subtree validation
+node tests/location-creation.js                      # inline location parent choices
+php tests/order-revision.php                         # revision quantity comparisons and immutable snapshots
+node tests/order-revision.js                         # live draft and historical quantity deltas
 node tests/live-updates.js                          # live reload relevance, dirty forms and fullscreen guards
 node tests/scan-fullscreen.js                        # scanner fullscreen progression and controls
 node tests/scan-search.js                            # operation stock search and selection

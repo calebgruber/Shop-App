@@ -55,6 +55,16 @@ if (in_array('--values-disabled', $argv, true)) {
     DB::insert('settings', ['key' => 'business.values_enabled', 'value' => '0']);
     setting('__flush__');
 }
+if (in_array('--revision-csv', $argv, true)) {
+    $changes = projects_order_quantity_changes([
+        ['asset_type_id' => 1, 'name' => 'Changed', 'required_quantity' => 8, 'spare_quantity' => 1],
+    ], ['lines' => [
+        ['asset_type_id' => 1, 'name' => 'Changed', 'required_quantity' => 5, 'spare_quantity' => 2],
+        ['asset_type_id' => 2, 'name' => 'Removed', 'required_quantity' => 3, 'spare_quantity' => 1, 'rental_price' => 987],
+    ]]);
+    $rows = array_map(fn ($row) => $row + ['unit_cost' => 20], $changes);
+    document_csv(['finance' => true, 'rows' => document_rows($rows, [], true)], 'revision-test');
+}
 if (in_array('--shared-csv', $argv, true)) {
     DB::insert('project_asset_operations', ['id' => 1, 'project_id' => 1, 'asset_id' => 1, 'operation' => 'prep', 'quantity' => 5,
         'receipt_json' => json_encode(['product' => 'Recorded shared product', 'category_name' => 'Recorded', 'unit_cost' => 999,
@@ -666,5 +676,46 @@ if (document_pdf_available()) {
     $positionedPdf = document_pdf_bytes($positioned, $positionedData);
     doc_check('positioned layout produces real PDF', str_starts_with($positionedPdf, '%PDF-') && strlen($positionedPdf) > 1000);
 }
+$revisionBefore = ['project' => ['name' => 'Revision quantity fixture'], 'lines' => [
+    ['asset_type_id' => 1, 'name' => 'Changed product', 'category_name' => 'Frozen', 'required_quantity' => 5, 'spare_quantity' => 2, 'rental_price' => 10],
+    ['asset_type_id' => 77, 'name' => 'Removed product', 'category_name' => 'Frozen', 'required_quantity' => 3, 'spare_quantity' => 1, 'rental_price' => 987],
+]];
+$revisionAfter = ['project' => ['name' => 'Revision quantity fixture'], 'lines' => [
+    ['asset_type_id' => 1, 'name' => 'Changed product', 'category_name' => 'Frozen', 'required_quantity' => 8, 'spare_quantity' => 1, 'rental_price' => 20],
+    ['asset_type_id' => 78, 'name' => 'Added product', 'category_name' => 'Frozen', 'required_quantity' => 2, 'spare_quantity' => 0, 'rental_price' => 5],
+]];
+DB::insert('project_order_revisions', ['id' => 101, 'project_id' => 1, 'revision_number' => 101, 'snapshot_json' => json_encode($revisionBefore)]);
+DB::insert('project_order_revisions', ['id' => 102, 'project_id' => 1, 'revision_number' => 102, 'snapshot_json' => json_encode($revisionAfter)]);
+foreach (['shop-order', 'pull-sheet'] as $kind) {
+    $revisionData = document_data(1, $kind, 102);
+    doc_check($kind . ' quantity comparison includes removed products', count($revisionData['rows']) === 3);
+    doc_check($kind . ' identifies immediately preceding revision', str_contains($revisionData['reference'], 'compared with revision #101'));
+    foreach (['reference', 'legacy'] as $layout) {
+        $definition = document_defaults($kind);
+        $definition['styles']['layout'] = $layout;
+        $revisionHtml = document_render($definition, $revisionData);
+        doc_check($kind . ' ' . $layout . ' shows new counts and independent required/spare deltas',
+            str_contains($revisionHtml, '9 (+2)') && str_contains($revisionHtml, 'Required: 8 (+3); Spare: 1 (-1)'));
+        doc_check($kind . ' ' . $layout . ' keeps removed identity at zero without historical pricing',
+            str_contains($revisionHtml, 'Removed product') && str_contains($revisionHtml, '0 (-4)') && !str_contains($revisionHtml, '987'));
+    }
+    doc_check($kind . ' totals use only current quantities and prices', array_sum(array_column($revisionData['rows'], 'quantity')) === 11
+        && array_sum(array_map(fn ($row) => $row['quantity'] * ($row['unit_cost'] ?? 0), $revisionData['rows'])) === 190.0);
+}
+$invoiceRows = document_data(1, 'invoice', 102)['rows'];
+doc_check('invoice quantities and prices are not changed by comparison rows', count($invoiceRows) === 2 && !isset($invoiceRows[0]['quantity_label']));
+doc_check('document comparison never rewrites historical snapshot', DB::value('SELECT snapshot_json FROM project_order_revisions WHERE id=101') === json_encode($revisionBefore));
+$restrictedRows = document_rows([['asset_type_id' => 77, 'name' => 'Removed product', 'quantity' => 0, 'removed' => true,
+    'required_quantity' => 0, 'spare_quantity' => 0, 'required_delta' => -3, 'spare_delta' => -1, 'quantity_delta' => -4, 'unit_cost' => 987]], [], false);
+doc_check('removed document rows preserve financial redaction', !array_key_exists('unit_cost', $restrictedRows[0]) && $restrictedRows[0]['quantity_label'] === '0 (-4)');
+$csvProcess = proc_open([PHP_BINARY, __FILE__, '--revision-csv'], [0 => ['pipe', 'r'], 1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $csvPipes, APP_ROOT);
+fclose($csvPipes[0]);
+$revisionCsv = stream_get_contents($csvPipes[1]);
+$revisionCsvError = stream_get_contents($csvPipes[2]);
+fclose($csvPipes[1]);
+fclose($csvPipes[2]);
+doc_check('revision CSV exports annotated counts and removed products without past prices', proc_close($csvProcess) === 0 && $revisionCsvError === ''
+    && str_contains($revisionCsv, '9 (+2)') && str_contains($revisionCsv, 'Required: 8 (+3); Spare: 1 (-1)')
+    && str_contains($revisionCsv, 'Removed') && str_contains($revisionCsv, '0 (-4)') && !str_contains($revisionCsv, '987'));
 echo "$checks checks, $fail failures\n";
 exit($fail ? 1 : 0);

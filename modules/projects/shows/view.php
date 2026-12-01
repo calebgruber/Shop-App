@@ -78,13 +78,13 @@ if (in_array(query('order_api'),['revision','latest','version','import_options',
     }
     if (query('order_api') === 'latest') {
         $header = projects_order_header($pid);
-        json_response(projects_order_public_snapshot(projects_order_snapshot($project)) + ['version'=>(int)$header['version']]);
+        json_response(projects_order_public_snapshot(projects_order_comparison_snapshot(projects_order_snapshot($project), $pid)) + ['version'=>(int)$header['version']]);
     }
     $revision = DB::one('SELECT id,revision_number,snapshot_json FROM project_order_revisions WHERE id=? AND project_id=?', [id_in('revision_id', 'get'), $pid]);
     if (!$revision) {
         json_response(['error'=>'Revision not found.'], 404);
     }
-    json_response(projects_order_public_snapshot(json_decode($revision['snapshot_json'], true)) + ['revision_id'=>(int)$revision['id'],'revision_number'=>(int)$revision['revision_number']]);
+    json_response(projects_order_public_snapshot(projects_order_comparison_snapshot(json_decode($revision['snapshot_json'], true), $pid, (int)$revision['revision_number'])) + ['revision_id'=>(int)$revision['id'],'revision_number'=>(int)$revision['revision_number']]);
 }
 
 // Tabs – hidden when the project type does not use the feature.

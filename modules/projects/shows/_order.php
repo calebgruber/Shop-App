@@ -2,6 +2,7 @@
 defined('APP_ROOT') || exit;
 require_once APP_ROOT . '/modules/assets/_lib.php';
 require_once __DIR__ . '/_operation_sessions.php';
+require_once __DIR__ . '/_order_revision.php';
 
 /** Shared PDF417 show label renderer. */
 function projects_order_barcode_svg(string $value): string
