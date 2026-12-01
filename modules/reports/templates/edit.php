@@ -163,6 +163,8 @@ $blockIcons = ['heading' => 'layout-navbar', 'text' => 'align-left', 'details' =
                 <?= $select('table_header_mode', 'Column headers', ['auto' => 'Automatic (layout default)', 'repeat' => 'Repeat under each category', 'top' => 'Once at the top', 'hidden' => 'Hidden']) ?>
             </div>
             <?= $field('show_categories', 'Show category rows', 'checkbox') ?>
+            <?= $field('notes_column', 'Put notes in a separate final column', 'checkbox') ?>
+            <p class="small text-secondary">The Notes column uses 20% of the table width; other columns share the remaining space. Include line notes must also be enabled to show their content.</p>
             <h4 class="mt-3" id="doc-columns-reference">Compact columns</h4>
             <div class="row g-2 mb-2">
             <?php foreach (['Line', 'Item', 'Description', 'Quantity', 'Cost'] as $i => $label): ?><?php if (!$finance && $i > 3) continue; ?>
@@ -194,7 +196,7 @@ $blockIcons = ['heading' => 'layout-navbar', 'text' => 'align-left', 'details' =
             <?= $field('show_deltas', 'Show + / − quantity changes', 'checkbox') ?>
             <?= $field('highlight_changes', 'Highlight changed rows', 'checkbox') ?>
             <div class="row g-2 mb-3"><?= $field('increase_color', 'Increase colour', 'color') ?><?= $field('decrease_color', 'Decrease / removed colour', 'color') ?></div>
-            <?= $field('show_notes', 'Include line notes under the item', 'checkbox') ?>
+            <?= $field('show_notes', 'Include line notes (under the item or in the Notes column)', 'checkbox') ?>
             <?= $field('highlight_notes', 'Highlight rows with notes', 'checkbox') ?>
             <div class="row g-2"><?= $field('note_color', 'Note colour', 'color') ?></div>
         </section>

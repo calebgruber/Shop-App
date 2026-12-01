@@ -142,6 +142,11 @@ if (in_array('--values-disabled', $argv, true)) {
     doc_check('disabled preview example data omits prices and money headers', !str_contains($previewHtml, '25.00') && !str_contains($previewHtml, 'Item Cost') && !str_contains($previewHtml, '£'));
     $previewHtml = document_preview_payload(json_encode(document_defaults('pull-sheet')), 'pull-sheet', 1)['html'];
     doc_check('disabled preview show data omits prices', !str_contains($previewHtml, 'Item Cost') && !str_contains($previewHtml, '£') && str_contains($previewHtml, 'Wash light'));
+    $notesDef = document_defaults('pull-sheet');
+    $notesDef['styles']['notes_column'] = true;
+    $previewHtml = document_preview_payload(json_encode($notesDef), 'pull-sheet', 0)['html'];
+    doc_check('disabled values notes-column preview keeps notes but never prices', str_contains($previewHtml, '>Notes</th>')
+        && str_contains($previewHtml, 'Rig on the upstage truss.') && !str_contains($previewHtml, 'Item Cost') && !str_contains($previewHtml, '25.00'));
     foreach (['invoice', 'rental-receipt'] as $kind) {
         doc_check('disabled finance kind denied ' . $kind, !document_can_view($kind) && !isset(document_visible_kinds()[$kind]));
     }
@@ -151,6 +156,12 @@ if (in_array('--restricted', $argv, true)) {
     DB::update('roles', ['permissions' => json_encode(['reports.view', 'projects.view', 'projects.assets'])], ['id' => 1]);
     $restricted = document_data(1, 'pull-sheet');
     doc_check('operational user cost redaction', !array_key_exists('unit_cost', $restricted['rows'][0]));
+    $notesDef = document_defaults('pull-sheet');
+    $notesDef['styles']['notes_column'] = true;
+    $restrictedHtml = document_render($notesDef, ['finance' => true, 'rows' => [['category' => 'A', 'name' => 'Item', 'quantity' => 1, 'unit_cost' => 99, 'note' => 'Private note']]]
+        + $restricted);
+    doc_check('notes column cannot bypass finance permission', str_contains($restrictedHtml, '>Notes</th>') && str_contains($restrictedHtml, 'Private note')
+        && !str_contains($restrictedHtml, 'Item Cost') && !str_contains($restrictedHtml, '99.00'));
     try {
         document_data(1, 'invoice');
         doc_check('financial document denied without finance', false);
@@ -581,6 +592,117 @@ foreach ([['reference', true], ['legacy', true], ['reference', false], ['legacy'
 }
 doc_check('reference description column shows category code before includes', str_contains($referenceCodeHtml, 'CONSOLE - DIGITAL<br />' . "\n" . 'Includes 1 × PSU'));
 doc_check('legacy description line shows category code before includes', str_contains($legacyCodeHtml, 'Desk<br><small>CONSOLE - DIGITAL<br>Includes 1 × PSU</small>'));
+
+$noteDefinition = document_defaults('pull-sheet');
+doc_check('notes column defaults off for built-in and older templates', !$noteDefinition['styles']['notes_column']
+    && !document_definition(['styles' => ['font' => 'sans-serif', 'size' => 9, 'accent' => '#066fd1', 'align' => 'left'], 'blocks' => [['type' => 'items', 'text' => '']]])['styles']['notes_column']);
+$invalidNotes = $noteDefinition;
+$invalidNotes['styles']['notes_column'] = 'true';
+try {
+    document_definition($invalidNotes);
+    doc_check('notes column requires a boolean', false);
+} catch (InvalidArgumentException) {
+    doc_check('notes column requires a boolean', true);
+}
+$longNote = str_repeat('Long-note-', 150) . "\n" . str_repeat('More-', 50) . '<end>';
+$noteRows = [['category' => 'Control', 'name' => 'Desk', 'quantity' => 2, 'quantity_delta' => 1, 'quantity_label' => '2 (+1)',
+    'unit_cost' => 5, 'note' => $longNote, 'details' => ['Cable']]];
+foreach (['reference', 'legacy'] as $layout) {
+    foreach ([false, true] as $finance) {
+        $noteDefinition['styles'] = array_replace($noteDefinition['styles'], ['layout' => $layout, 'notes_column' => true,
+            'show_notes' => true, 'highlight_notes' => true, 'highlight_changes' => true, 'note_color' => '#123456',
+            'increase_color' => '#abcdef', 'decrease_color' => '#ff0000', 'cell_padding' => 0, 'table_header_mode' => 'top']);
+        $noteData = ['finance' => $finance, 'rows' => $noteRows] + $codeData;
+        $html = document_render($noteDefinition, $noteData);
+        $preview = document_render($noteDefinition, $noteData, ['editor' => true]);
+        $dom = new DOMDocument();
+        $dom->loadHTML('<?xml encoding="UTF-8">' . $html, LIBXML_NOERROR | LIBXML_NOWARNING);
+        $xpath = new DOMXPath($dom);
+        $headers = $xpath->query('//tr[contains(@class,"document-column-header")]/th');
+        $items = $xpath->query('//tr[contains(@class,"document-item")]');
+        $cols = $xpath->query('//div[contains(@class,"document-block-items")]//col');
+        $expectedCount = ($finance ? ($layout === 'reference' ? 5 : 4) : ($layout === 'reference' ? 4 : 2)) + 1;
+        $last = $headers->item($expectedCount - 1);
+        $qty = $headers->item($expectedCount - 2);
+        $noteText = '';
+        $aligned = $headers->length === $expectedCount && $cols->length === $expectedCount;
+        foreach ($items as $item) {
+            $cells = $xpath->query('./td', $item);
+            $aligned = $aligned && $cells->length === $expectedCount;
+            foreach ($cells as $i => $cellNode) {
+                $aligned = $aligned && $cellNode->getAttribute('class') === $headers->item($i)->getAttribute('class');
+            }
+            $noteText .= $cells->item($expectedCount - 1)->textContent;
+        }
+        foreach ($headers as $i => $headerNode) {
+            preg_match('/width:([\d.]+)%/', $headerNode->getAttribute('style'), $headerWidth);
+            preg_match('/width:([\d.]+)%/', $cols->item($i)->getAttribute('style'), $colWidth);
+            $aligned = $aligned && ($headerWidth[1] ?? null) === ($colWidth[1] ?? null);
+        }
+        $prefix = "$layout " . ($finance ? 'finance' : 'no finance');
+        doc_check("$prefix notes headers and continuations align", $aligned && $items->length > 1 && $last->textContent === 'Notes'
+            && $qty->textContent === ($layout === 'reference' ? 'Qty.' : 'Total qty')
+            && $xpath->query('//tr[contains(@class,"document-category")]/th')->item(0)->getAttribute('colspan') === (string) $expectedCount);
+        doc_check("$prefix long notes escape and survive continuations without duplication", $noteText === $longNote
+            && str_contains($html, '&lt;end&gt;') && !str_contains($html, 'Note: ') && str_contains($html, 'document-continuation'));
+        doc_check("$prefix notes mode preserves highlights and preview", str_contains($html, 'document-has-note')
+            && str_contains($html, 'document-change-increase') && str_contains($html, 'border-left:4px solid #abcdef;')
+            && str_contains($html, document_tint('#123456', '#ffffff', .18)) && str_contains($preview, 'border-left:4px solid #abcdef;')
+            && str_contains($preview, '&lt;end&gt;'));
+        doc_check("$prefix finance columns remain permission dependent", $finance ? str_contains($html, $layout === 'reference' ? 'Item Cost' : 'Unit cost') : !str_contains($html, 'Item Cost') && !str_contains($html, 'Unit cost') && !str_contains($html, '5.00'));
+        $hiddenDefinition = $noteDefinition;
+        $hiddenDefinition['styles']['show_notes'] = false;
+        $hidden = document_render($hiddenDefinition, $noteData);
+        doc_check("$prefix hidden note content keeps optional highlight", !str_contains($hidden, '&lt;end&gt;') && str_contains($hidden, 'document-has-note') && str_contains($hidden, '>Notes</th>'));
+        $empty = document_render($noteDefinition, ['finance' => $finance, 'rows' => []] + $codeData);
+        doc_check("$prefix empty table colspan includes notes", str_contains($empty, 'colspan="' . $expectedCount . '"') && str_contains($empty, 'No equipment recorded.'));
+        $noColumn = $noteDefinition;
+        $noColumn['styles']['notes_column'] = false;
+        $noColumnHtml = document_render($noColumn, $noteData);
+        doc_check("$prefix legacy inline notes preserved", str_contains($noColumnHtml, 'Note: Long-note-') && !str_contains($noColumnHtml, '>Notes</th>'));
+        if (!$finance) {
+            doc_check("$prefix last quantity padded even at zero padding", substr_count($noColumnHtml, 'padding-right:12px;') >= 2);
+        }
+    }
+}
+$highlightDefinition = $noteDefinition;
+$highlightDefinition['styles']['highlight_notes'] = false;
+$highlightData = ['finance' => false, 'rows' => [
+    ['category' => 'Control', 'name' => 'Up', 'quantity' => 1, 'quantity_delta' => 1, 'note' => 'Note'],
+    ['category' => 'Control', 'name' => 'Down', 'quantity' => 1, 'quantity_delta' => -1],
+    ['category' => 'Control', 'name' => 'Removed', 'quantity' => 0, 'removed' => true],
+]] + $codeData;
+$highlightHtml = document_render($highlightDefinition, $highlightData);
+doc_check('notes column uses configured increase and decrease highlights when note highlighting is off',
+    str_contains($highlightHtml, document_tint('#abcdef', '#ffffff', .15))
+    && str_contains($highlightHtml, document_tint('#ff0000', '#ffffff', .15))
+    && substr_count($highlightHtml, 'document-change-decrease') === 2 && !str_contains($highlightHtml, 'document-has-note'));
+$highlightDefinition['styles']['highlight_changes'] = false;
+$highlightDefinition['styles']['highlight_notes'] = true;
+$highlightHtml = document_render($highlightDefinition, $highlightData);
+doc_check('notes column supports note highlight without change highlights',
+    str_contains($highlightHtml, 'document-has-note') && !str_contains($highlightHtml, 'document-change-') && !str_contains($highlightHtml, 'border-left:4px'));
+if (document_pdf_available()) {
+    foreach (['reference', 'legacy'] as $layout) {
+        $pdfDefinition = $noteDefinition;
+        $pdfDefinition['styles']['layout'] = $layout;
+        $pdfData = ['finance' => true, 'rows' => [[
+            'category' => 'A', 'name' => 'Long note', 'quantity' => 1, 'unit_cost' => 5,
+            'note' => str_repeat('note text ', 1000) . 'END-OF-NOTES',
+        ]]] + $codeData;
+        $pdf = document_pdf_bytes($pdfDefinition, $pdfData);
+        $pdfText = '';
+        preg_match_all('/stream\r?\n(.*?)\r?\nendstream/s', $pdf, $streams);
+        foreach ($streams[1] as $stream) {
+            $decoded = @gzuncompress($stream);
+            if ($decoded !== false) {
+                $pdfText .= str_replace("\0", '', $decoded);
+            }
+        }
+        doc_check("$layout PDF continues long notes through final marker", str_starts_with($pdf, '%PDF-')
+            && preg_match('/\/Count\s+([2-9]|\d{2,})\b/', $pdf) === 1 && str_contains($pdfText, 'END-OF-NOTES'));
+    }
+}
 $pdo->exec("ALTER TABLE asset_categories ADD COLUMN short_name TEXT");
 DB::update('asset_categories', ['short_name' => 'LX'], ['id' => 1]);
 DB::update('asset_categories', ['short_name' => 'FIX'], ['id' => 2]);

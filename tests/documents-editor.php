@@ -35,7 +35,7 @@ $check(str_contains($css, '.doc-editor-stage{order:-1;position:sticky;top:0;z-in
 foreach (['id="document-editor"', 'data-preview-url=', 'id="document-palette"', 'data-add-block="text"', 'data-add-block="logo"', 'data-add-block="spacer"',
     'id="document-live-preview"', 'id="document-stage"', 'id="document-preview-status"', 'role="status"', 'id="document-sample-show"', '>Example data (with changes',
     'data-tab="page"', 'data-tab="header"', 'data-tab="table"', 'data-tab="changes"', 'data-tab="selected"', 'role="tablist"',
-    'data-header-style="band"', 'data-header-style="split"', 'data-style="show_logo"', 'data-style="show_notes"', 'data-style="highlight_changes"',
+    'data-header-style="band"', 'data-header-style="split"', 'data-style="show_logo"', 'data-style="show_notes"', 'data-style="notes_column"', 'data-style="highlight_changes"',
     'data-style="table_header_mode"', 'data-style-array="reference_labels"', 'data-block-action="up"', 'data-block-action="delete"', 'id="document-definition"'] as $needle) {
     $check(str_contains($html, $needle), 'editor page contains ' . $needle);
 }
@@ -74,7 +74,7 @@ ok(() => { const h = blocks().indexOf('heading'); core.setLayout(h, false); asse
 ok(() => { const i = blocks().indexOf('text') >= 0 ? blocks().indexOf('text') : core.addBlock('text'); core.setSizing(i, 'min_height', 40); assert.throws(() => core.setSizing(i, 'max_height', 10)); assert.throws(() => core.setSizing(i, 'text_size', 3)); assert.throws(() => core.setSizing(i, 'width', 2)); }, 'block sizing bounds');
 ok(() => { assert.equal(core.setStyle('header_style', 'band'), 'band'); assert.equal(core.setStyle('show_logo', true), true); assert.equal(core.setStyle('logo_height', '64'), 64); assert.throws(() => core.setStyle('logo_height', '300')); }, 'header style, logo settings');
 ok(() => { assert.equal(core.setStyle('increase_color', '#ABCDEF'), '#abcdef'); assert.throws(() => core.setStyle('note_color', 'red')); assert.throws(() => core.setStyle('nonsense', 1)); }, 'colour validation');
-ok(() => { assert.equal(core.setStyle('show_deltas', false), false); assert.equal(core.setStyle('show_notes', true), true); assert.equal(core.setStyle('table_header_mode', 'top'), 'top'); }, 'change/notes/table toggles');
+ok(() => { assert.equal(core.setStyle('show_deltas', false), false); assert.equal(core.setStyle('show_notes', true), true); assert.equal(core.setStyle('notes_column', true), true); assert.equal(core.setStyle('table_header_mode', 'top'), 'top'); assert.equal(JSON.parse(core.serialize()).styles.notes_column, true); }, 'change/notes/table toggles');
 ok(() => { assert.equal(core.setStyleArray('column_labels', 0, 'Gear\u0007'), 'Gear'); assert.equal(core.setStyleArray('reference_labels', 2, 'x'.repeat(60)).length, 40); assert.throws(() => core.setStyleArray('column_widths', 0, 90)); }, 'label and width arrays');
 ok(() => { core.setStyleArray('column_widths', 0, initial.definition.styles.column_widths[0] === 40 ? 45 : 40); assert.match(core.validate(), /total/); core.setStyleArray('column_widths', 0, initial.definition.styles.column_widths[0]); assert.equal(core.validate(), ''); }, 'validate column width totals');
 ok(() => { const parsed = JSON.parse(core.serialize()); assert.equal(parsed.styles.header_style, 'band'); assert.equal(parsed.blocks.length, core.definition().blocks.length); }, 'serialize round-trips');

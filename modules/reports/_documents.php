@@ -789,6 +789,9 @@ function document_item_fragments(array $row, array $s, array $block, ?array $eff
 {
     $reference = $s['layout'] === 'reference';
     $widths = $effectiveWidths ?? ($reference ? $s['reference_widths'] : $s['column_widths']);
+    if ($effectiveWidths === null && $s['notes_column']) {
+        $widths[] = 20;
+    }
     $font = ($block['sizing']['text_size'] ?? 0) ?: $s['size'];
     $width = ($block['sizing']['width'] ?? 100) / 100;
     $split = static function (string $text, int $column) use ($font, $width, $widths, $s): array {

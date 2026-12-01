@@ -242,10 +242,14 @@ with restricted financial predicates cannot run or reveal those predicates until
    Header presets: **Classic** (default for existing templates), **Minimal**, **Colour band**, **Split** and
    **Centered**. Optionally show the business logo uploaded in **Admin › Settings** (left/centre/right, 16–160 px);
    it is embedded as a data URI so PDFs include it. The Table tab controls column headings (automatic, repeated
-   under each category, once at the top, or hidden), category rows and every column label.
+   under each category, once at the top, or hidden), category rows and column labels. An optional final Notes
+   column uses 20% of the table width, with quantity immediately before it and the other visible columns sharing
+   the remaining width. Turn on **Include line notes** to populate it; otherwise it remains empty. Existing
+   templates default to notes under the item instead.
    **Changes & notes** mirrors the product order page: show `+`/`−` changes in the quantity column only, tint
    increased rows (default green) and decreased/removed rows (default red), include order-line notes under the
-   item and tint noted rows (default blue; the note colour wins and a change then shows as a left border). Existing
+   item or in the separate column and optionally tint noted rows (default blue; the note colour wins and a change
+   then shows as a left border). Highlighting and its colours are independently configurable. Existing
    saved templates keep their previous look (deltas shown; no highlights, notes or logo) until these are switched on.
    The separate “Required: x; Spare: y” breakdown is no longer printed in documents; grouped CSV keeps it, and CSV
    adds a Notes column only when at least one row has a note.
