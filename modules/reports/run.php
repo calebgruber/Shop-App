@@ -31,14 +31,20 @@ if ($result !== null && query('export') === 'csv') {
     audit('report.export', 'report', null, ['slug' => $def['slug'], 'filters' => $summaryText]);
     report_export_csv($def, $result);
 }
-if (in_array(query('export'), ['print', 'pdf'], true)) {
+$printExport = $_GET['export'] ?? null;
+if (is_array($printExport) || in_array($printExport, ['print', 'pdf'], true)) {
+    if (!is_array($printExport) || !isset($printExport['format']) || !is_string($printExport['format'])
+        || !in_array($printExport['format'], ['print', 'pdf'], true)) {
+        abort(422, 'Choose a supported report output.');
+    }
+    $format = $printExport['format'];
     if ($result === null) {
         abort(503, 'This report could not be run.');
     }
-    if (query('export') === 'pdf') {
+    if ($format === 'pdf') {
         require_perm('reports.export');
     }
-    $key = query('template');
+    $key = $printExport['template'] ?? null;
     if (!is_string($key) || $key === '') {
         abort(422, 'Choose a report template.');
     }
@@ -52,7 +58,7 @@ if (in_array(query('export'), ['print', 'pdf'], true)) {
         'business_address' => setting('business.address', ''), 'reference' => 'Generated ' . date('Y-m-d H:i:s'),
         'columns' => $result['columns'], 'rows' => $rows, 'totals' => $result['totals'], 'summary' => $result['summary'], 'report_money_authorized' => true,
         'filters' => $summaryText, 'note' => $result['note']];
-    if (query('export') === 'pdf') {
+    if ($format === 'pdf') {
         audit('report.export', 'report', null, ['slug' => $def['slug'], 'format' => 'pdf', 'filters' => $summaryText]);
         document_pdf($template['definition'], $data, $def['slug']);
     }
@@ -108,19 +114,13 @@ page([
     <?php
     $reportTemplates = DB::all('SELECT id,name FROM document_templates WHERE kind=? ORDER BY name', ['report']);
     $defaultTemplate = document_default_key('report');
-    $printParams = ['r' => $def['slug']] + $filterQuery;
-    foreach (['sort', 'dir'] as $param) {
-        if (is_string(query($param)) && query($param) !== '') $printParams[$param] = query($param);
-    }
     ?>
     <form method="get" action="<?= e(url('reports/run')) ?>" target="_blank" class="card mb-3 d-print-none" data-no-loader>
         <div class="card-body d-flex flex-wrap gap-2 align-items-end">
-            <?php foreach ($printParams as $param => $value): ?>
-                <?php if (is_array($value)): foreach ($value as $item): ?><input type="hidden" name="<?= e($param) ?>[]" value="<?= e((string) $item) ?>"><?php endforeach; else: ?><input type="hidden" name="<?= e($param) ?>" value="<?= e((string) $value) ?>"><?php endif; ?>
-            <?php endforeach; ?>
-            <div><label class="form-label" for="report-template">Print template</label><select class="form-select" id="report-template" name="template"><option value="builtin:report">Built-in · Report</option><?php foreach ($reportTemplates as $template): ?><option value="<?= (int) $template['id'] ?>" <?= $defaultTemplate === (string) $template['id'] ? 'selected' : '' ?>><?= e($template['name']) ?></option><?php endforeach; ?></select></div>
-            <button type="submit" class="btn" name="export" value="print"><?= icon('printer') ?> Print / save PDF</button>
-            <?php if (can('reports.export') && document_pdf_available()): ?><button type="submit" class="btn btn-primary" name="export" value="pdf">Download PDF</button><?php endif; ?>
+            <?= report_print_inputs($def, $filters) ?>
+            <div><label class="form-label" for="report-template">Print template</label><select class="form-select" id="report-template" name="export[template]"><option value="builtin:report">Built-in · Report</option><?php foreach ($reportTemplates as $template): ?><option value="<?= (int) $template['id'] ?>" <?= $defaultTemplate === (string) $template['id'] ? 'selected' : '' ?>><?= e($template['name']) ?></option><?php endforeach; ?></select></div>
+            <button type="submit" class="btn" name="export[format]" value="print"><?= icon('printer') ?> Print / save PDF</button>
+            <?php if (can('reports.export') && document_pdf_available()): ?><button type="submit" class="btn btn-primary" name="export[format]" value="pdf">Download PDF</button><?php endif; ?>
         </div>
     </form>
     <?php if ($result['summary']): ?>

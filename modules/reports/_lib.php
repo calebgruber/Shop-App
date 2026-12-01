@@ -21,7 +21,7 @@ require_once APP_ROOT . '/app/lib/ProductionContact.php';
 const REPORT_SLUG_RE = '/^[a-z0-9][a-z0-9-]{1,60}$/';
 const REPORT_FILTER_TYPES = ['date', 'daterange', 'select', 'multiselect', 'text', 'switch'];
 const REPORT_COLUMN_TYPES = ['text', 'money', 'date', 'datetime', 'number', 'badge', 'link', 'percent'];
-const REPORT_RESERVED_PARAMS = ['r', 'export', 'template', 'sort', 'dir', 'page', '_route', '_csrf', 'action'];
+const REPORT_RESERVED_PARAMS = ['r', 'export', 'sort', 'dir', 'page', '_route', '_csrf', 'action'];
 
 /** Category meta (icon + colour). Unknown categories fall back to the reports colour. */
 function reports_categories(): array
@@ -228,6 +228,28 @@ function report_filter_query(array $def, array $values): array
         }
     }
     return $q;
+}
+
+/** Preserve normalized filters and sorting in the print/PDF form. */
+function report_print_inputs(array $def, array $values): string
+{
+    $params = ['r' => $def['slug']] + report_filter_query($def, $values);
+    foreach (['sort', 'dir'] as $param) {
+        if (is_string(query($param)) && query($param) !== '') {
+            $params[$param] = query($param);
+        }
+    }
+    $html = '';
+    foreach ($params as $param => $value) {
+        if (is_array($value)) {
+            foreach ($value as $item) {
+                $html .= '<input type="hidden" name="' . e($param) . '[]" value="' . e((string) $item) . '">';
+            }
+        } else {
+            $html .= '<input type="hidden" name="' . e($param) . '" value="' . e((string) $value) . '">';
+        }
+    }
+    return $html;
 }
 
 /** Render the filter fields using the shared form_* helpers. */

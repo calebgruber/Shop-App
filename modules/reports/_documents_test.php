@@ -79,8 +79,11 @@ foreach ($argv as $arg) {
         INSERT INTO projects(id,name,start_at,end_at,archived,status_id) VALUES(2,'Second','2026-01-01','2026-01-02',0,2);");
     $_SERVER['REQUEST_METHOD'] = 'GET';
     $_GET = ['r' => 'projects-by-status', 'period_from' => '2026-01-01', 'period_to' => '2026-12-31',
-        'sort' => 'status', 'dir' => 'desc', 'export' => $mode === 'pdf' ? 'pdf' : 'print',
-        'template' => $mode === 'mismatch' ? 'builtin:pull-sheet' : ($mode === 'invalid' ? '1 OR 1=1' : 'builtin:report')];
+        'sort' => 'status', 'dir' => 'desc', 'export' => ['format' => $mode === 'pdf' ? 'pdf' : 'print',
+            'template' => $mode === 'mismatch' ? 'builtin:pull-sheet' : ($mode === 'invalid' ? '1 OR 1=1' : 'builtin:report')]];
+    if ($mode === 'bad-export') {
+        $_GET['export'] = ['format' => ['print'], 'template' => 'builtin:report'];
+    }
     if ($mode === 'screen' || $mode === 'custom') {
         $pdo->exec('CREATE TABLE document_template_defaults(kind TEXT PRIMARY KEY,template_key TEXT,updated_by INTEGER,updated_at TEXT)');
         $definition = document_defaults('report');
@@ -88,9 +91,9 @@ foreach ($argv as $arg) {
         DB::insert('document_templates', ['id' => 80, 'name' => 'Report look', 'kind' => 'report', 'definition_json' => json_encode($definition), 'version' => 1]);
         document_set_default('report', '80');
         if ($mode === 'screen') {
-            unset($_GET['export'], $_GET['template']);
+            unset($_GET['export']);
         } else {
-            $_GET['template'] = '80';
+            $_GET['export']['template'] = '80';
         }
     }
     ob_start();
@@ -1189,6 +1192,62 @@ doc_check('saved report templates are selectable and used for printing',
     && str_contains($route('custom')['data']['html'] ?? '', 'Custom report heading'));
 doc_check('standard report rejects invalid and cross-kind templates', ($route('invalid')['data']['status'] ?? 0) === 404 && ($route('mismatch')['data']['status'] ?? 0) === 403);
 doc_check('standard report requires dataset access and PDF export permission', ($route('denied')['data']['status'] ?? 0) === 403 && ($route('pdf')['data']['status'] ?? 0) === 403);
+doc_check('malformed nested export request fails closed', ($route('bad-export')['data']['status'] ?? 0) === 422);
+$screenHtml = $route('screen')['data']['html'] ?? '';
+doc_check('print controls use reserved export namespace', str_contains($screenHtml, 'name="export[template]"')
+    && str_contains($screenHtml, 'name="export[format]"') && !str_contains($screenHtml, 'name="template"'));
+$collisionDef = report_normalise('filter-collision', [
+    'title' => 'Filter collision',
+    'filters' => [
+        ['name' => 'template', 'label' => 'Template filter', 'type' => 'text'],
+        ['name' => 'export_template', 'type' => 'text'],
+        ['name' => 'export_format', 'type' => 'text'],
+        ['name' => 'print', 'type' => 'multiselect', 'options' => ['a' => 'A', 'b' => 'B']],
+        ['name' => 'report', 'type' => 'daterange'],
+        ['name' => 'report_print', 'type' => 'switch'],
+    ],
+    'run' => fn (array $filters) => ['columns' => ['template' => ['label' => 'Template']], 'rows' => [['template' => $filters['template']]]],
+]);
+$_GET = ['template' => 'Filter <value> & more', 'export_template' => 'filter template',
+    'export_format' => 'filter format', 'print' => ['a', 'b'], 'print_sent' => '1',
+    'report_from' => '2026-01-02', 'report_to' => '2026-02-03', 'report_print' => '1',
+    'sort' => 'template', 'dir' => 'desc'];
+$expectedFilters = report_filter_values($collisionDef);
+$inputs = report_print_inputs($collisionDef, $expectedFilters);
+$dom = new DOMDocument();
+$dom->loadHTML('<!doctype html><html><body>' . $inputs . '</body></html>');
+$pairs = [];
+foreach ($dom->getElementsByTagName('input') as $inputNode) {
+    $pairs[] = urlencode($inputNode->getAttribute('name')) . '=' . urlencode($inputNode->getAttribute('value'));
+}
+foreach (['print', 'pdf'] as $format) {
+    parse_str(implode('&', $pairs) . '&' . http_build_query(['export' => ['format' => $format, 'template' => 'builtin:report']]), $_GET);
+    $roundTrip = report_filter_values($collisionDef);
+    $result = report_run($collisionDef, $roundTrip);
+    doc_check($format . ' preserves formerly allowed template and print-related filter names and values',
+        $roundTrip === $expectedFilters && ($_GET['export']['template'] ?? '') === 'builtin:report'
+        && ($_GET['export']['format'] ?? '') === $format && ($_GET['sort'] ?? '') === 'template' && ($_GET['dir'] ?? '') === 'desc'
+        && ($result['rows'][0]['template'] ?? '') === 'Filter <value> & more'
+        && str_contains(report_filter_summary($collisionDef, $roundTrip), 'Template filter: Filter <value> & more'));
+}
+$collisionDef['filters']['template'] = ['name' => 'template', 'label' => 'Template filter', 'type' => 'multiselect',
+    'options' => ['a' => 'A', 'b' => 'B'], 'default' => null];
+$_GET = ['template' => ['a', 'b'], 'template_sent' => '1'];
+$expectedMulti = report_filter_values($collisionDef);
+$inputs = report_print_inputs($collisionDef, $expectedMulti);
+$dom = new DOMDocument();
+$dom->loadHTML('<!doctype html><html><body>' . $inputs . '</body></html>');
+$pairs = [];
+foreach ($dom->getElementsByTagName('input') as $inputNode) {
+    $pairs[] = urlencode($inputNode->getAttribute('name')) . '=' . urlencode($inputNode->getAttribute('value'));
+}
+foreach (['print', 'pdf'] as $format) {
+    parse_str(implode('&', $pairs) . '&' . http_build_query(['export' => ['format' => $format, 'template' => 'builtin:report']]), $_GET);
+    doc_check($format . ' preserves a multiselect template filter separately from the output template',
+        report_filter_values($collisionDef) === $expectedMulti && $_GET['template'] === ['a', 'b']
+        && $_GET['export']['template'] === 'builtin:report');
+}
+$_GET = [];
 $finance = $route('finance')['data'] ?? [];
 doc_check('generic report retains financial gate while authorized standard data respects values policy',
     !str_contains($finance['restricted'] ?? '', 'Sensitive value') && str_contains($finance['authorized'] ?? '', 'Sensitive value')
