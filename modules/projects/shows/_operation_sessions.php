@@ -27,10 +27,25 @@ function projects_operation_validate_steps(array $steps): array
     return $ordered;
 }
 
+/** Steps used by shows without their own workflow; Settings › Operations can change it. */
+function projects_operation_default_steps(): array
+{
+    $fallback = ['pick','return','qc'];
+    if (!class_exists('DB', false) || !function_exists('setting')) {
+        return $fallback;
+    }
+    try {
+        $raw = setting('operations.default_steps', '');
+        return $raw ? projects_operation_validate_steps(json_decode((string)$raw,true,32,JSON_THROW_ON_ERROR)) : $fallback;
+    } catch (Throwable) {
+        return $fallback;
+    }
+}
+
 function projects_operation_steps(int $pid): array
 {
     $raw = DB::value('SELECT steps_json FROM project_operation_workflows WHERE project_id=?',[$pid]);
-    return $raw ? projects_operation_validate_steps(json_decode($raw,true,32,JSON_THROW_ON_ERROR)) : array_keys(projects_operation_labels());
+    return $raw ? projects_operation_validate_steps(json_decode($raw,true,32,JSON_THROW_ON_ERROR)) : projects_operation_default_steps();
 }
 
 function projects_operation_field(string $operation): string

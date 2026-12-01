@@ -49,14 +49,20 @@ try {
     $public = in_array($first, ['login', 'install', 'logo'], true);
     $user = APP_INSTALLED ? auth_user() : null;
     if (!$public && !$user) {
-        if ($first === 'sort' || str_contains((string) ($_SERVER['HTTP_ACCEPT'] ?? ''), 'application/json')) {
+        if ($first === 'sort' || $first === 'live' || str_contains((string) ($_SERVER['HTTP_ACCEPT'] ?? ''), 'application/json')) {
             json_response(['error' => 'Not signed in'], 401);
         }
         $next = ($route['path'] ?? '') !== '' ? '/' . $route['path'] : '';
         redirect('login', $next ? ['next' => $next] : []);
     }
 
-    if ($user && Migrate::pending() && !$public && !in_array($route['path'] ?? '', ['admin/system', 'account', 'logout'], true)) {
+    $migrationsPending = $user && Migrate::pending();
+    if ($migrationsPending && $first === 'live') {
+        // Keep polling pages quiet (no reload loops) until an administrator runs the updates.
+        session_write_close();
+        json_response(['signed_in' => true, 'expires_in' => session_expires_in(), 'paused' => true]);
+    }
+    if ($migrationsPending && !$public && !in_array($route['path'] ?? '', ['admin/system', 'account', 'logout'], true)) {
         if (can('admin.settings')) {
             flash('warning', 'Database updates are pending. Back up your database, then run them from System.');
             redirect('admin/system');
@@ -64,7 +70,11 @@ try {
         abort(503, 'The application is being updated. Please ask an administrator to run database migrations.');
     }
 
-    if ($user && (int) $user['must_change_password'] === 1 && !in_array($first, ['account', 'logout'], true)) {
+    if ($user && !$migrationsPending && PHP_SAPI !== 'cli' && (int) setting('audit.last_pruned_at', 0) <= time() - 86400) {
+        audit_prune();
+    }
+
+    if ($user && (int) $user['must_change_password'] === 1 && !in_array($first, ['account', 'logout', 'live'], true)) {
         flash('warning', 'Please set a new password before continuing.');
         redirect('account', ['tab' => 'security']);
     }

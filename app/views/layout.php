@@ -17,6 +17,11 @@ $activeMenu = $PAGE['menu'] ?? ($route['page'] ?? '');
 $nonce = csp_nonce();
 $fonts = (string) setting('appearance.font', 'sans-serif');
 $navStyle = (string) setting('appearance.navbar', 'light');
+try {
+    [$liveCursor, $liveOpCursor] = live_cursors();
+} catch (Throwable) {
+    [$liveCursor, $liveOpCursor] = [0, 0];
+}
 ?><!doctype html>
 <html lang="en" data-bs-theme="<?= e($theme === 'dark' ? 'dark' : 'light') ?>" data-theme-pref="<?= e($theme) ?>" data-bs-theme-font="<?= e($fonts) ?>"<?= theme_attrs() ?> style="--tblr-primary: <?= e($color) ?>; --tblr-primary-rgb: <?= e(hex_rgb($color)) ?>; --module-color: <?= e($color) ?>;">
 <head>
@@ -201,6 +206,18 @@ $navStyle = (string) setting('appearance.navbar', 'light');
     </div>
 </div>
 
+<script type="application/json" id="app-live-config" nonce="<?= e($nonce) ?>"><?= json_encode([
+    'url'    => url('live'),
+    'login'  => url('login'),
+    'base'   => base_path(),
+    'module' => $currentModule,
+    'page'   => $route['page'] ?? (($route['parts'][0] ?? 'home') ?: 'home'),
+    'ids'    => array_values(array_map('intval', $route['ids'] ?? [])),
+    'user'   => (int) ($user['id'] ?? 0),
+    'reload' => ($PAGE['live'] ?? true) !== false,
+    'cursor' => $liveCursor,
+    'op_cursor' => $liveOpCursor,
+], JSON_UNESCAPED_SLASHES | JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT) ?></script>
 <script src="<?= e(tabler_url('js/tabler.min.js')) ?>" nonce="<?= e($nonce) ?>"></script>
 <script src="<?= e(tabler_url('libs/tom-select/dist/js/tom-select.base.min.js')) ?>" nonce="<?= e($nonce) ?>"></script>
 <script src="<?= e(tabler_url('libs/vanilla-calendar-pro/index.js')) ?>" nonce="<?= e($nonce) ?>"></script>

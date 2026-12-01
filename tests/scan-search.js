@@ -14,7 +14,7 @@ class Element {
     replaceChildren(...children) { this.children = children; }
     append(child) { this.children.push(child); }
 }
-const elements = Object.fromEntries(['scanItemSearch','scanItemResults','scanItemSearchStatus','scanItemSelection','scanAddItem'].map(id => [id, new Element()]));
+const elements = Object.fromEntries(['scanItemSearch','scanItemResults','scanItemSearchStatus'].map(id => [id, new Element()]));
 const requests = [], recorded = [];
 const context = vm.createContext({
     document: {getElementById: id => elements[id], createElement: () => new Element()},
@@ -41,14 +41,14 @@ vm.runInContext(script + '\nthis.searchItems = searchItems;', context);
     requests[2].resolve({ok:true, json:async () => ({items:[{id:8,name:'Other',tag:'TAG',serial:'',tracking_mode:'bulk',archived:0}],more:false})});
     await new Promise(resolve => setImmediate(resolve));
     assert.strictEqual(elements.scanItemResults.children[1].textContent, 'Previous results');
+    elements.scanItemSearch.value = 'other';
     elements.scanItemResults.children[0].listeners.click();
-    assert.strictEqual(elements.scanAddItem.disabled, false);
-    elements.scanAddItem.listeners.click();
-    assert.strictEqual(recorded[0].asset_id, '8');
+    assert.strictEqual(recorded.length, 1, 'clicking a search result counts as one scan');
+    assert.deepStrictEqual({...recorded[0]}, {asset_id: '8'}, 'search scans send only the stock item, never an order change');
+    assert.strictEqual(elements.scanItemSearch.value, '', 'search box clears after a search scan');
+    assert.strictEqual(elements.scanItemResults.children.length, 0);
     elements.scanItemSearch.listeners.input();
-    assert.strictEqual(elements.scanAddItem.disabled, true);
-    elements.scanAddItem.listeners.click();
-    assert.strictEqual(recorded.length, 1);
+    assert.strictEqual(recorded.length, 1, 'typing does not record a scan');
     clearTimeout(vm.runInContext('searchTimer', context));
     const failed = context.searchItems();
     requests[3].resolve({ok:false});

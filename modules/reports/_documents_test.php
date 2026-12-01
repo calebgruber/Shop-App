@@ -605,7 +605,7 @@ $templatesHtml = ob_get_clean();
 doc_check('templates list offers per-action defaults with same-kind options only', str_contains($templatesHtml, 'name="defaults[pick-receipt]"') && str_contains($templatesHtml, '<option value="60" selected>Branded pick</option>')
     && preg_match('/name="defaults\[pick-receipt\]">(.*?)<\/select>/s', $templatesHtml, $pickSelect) === 1 && !str_contains($pickSelect[1], 'value="61"')
     && str_contains($templatesHtml, 'Default</span>'));
-doc_check('receipt links resolve the default template', str_contains(file_get_contents(APP_ROOT . '/modules/projects/shows/_tab_scan.php'), "'template'=>'default:'.\$receipt['operation'].'-receipt'"));
+doc_check('scanner links finished session receipts instead of a per-scan log', str_contains(file_get_contents(APP_ROOT . '/modules/projects/shows/_tab_scan.php'), "url('operations/receipts/'") && !str_contains(file_get_contents(APP_ROOT . '/modules/projects/shows/_tab_scan.php'), 'scanReceipts'));
 
 // Individually positioned elements.
 foreach (array_keys(document_element_keys()) as $type) {

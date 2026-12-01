@@ -39,6 +39,13 @@ own sub-menu, and pages inside a module use tabs.
 * **Number pickers**: Tabler-styled minus/plus controls preserve field limits and decimal steps, including dynamically
   rendered order rows; keyboard entry remains available. Order drafts, operation counters and document previews
   update live without replacing unsaved edits.
+* **Live updates**: open pages quietly poll `/live` (every ~2.5 s while visible, ~20 s in the background) and reload
+  themselves when someone — on any device — changes something relevant to that page (the same record on detail pages,
+  anything in the module on list pages; scans only refresh the show they belong to). Reloads wait until no modal,
+  offcanvas or dropdown is open and no form has unsaved input; meanwhile a small *This page was updated · Reload*
+  notice is shown. Scroll position and focus are restored. Only the action, record id and module are sent – never
+  audit details or IP addresses – and only for modules the user can open. Pages with their own live mechanism opt out
+  of reloading with `page(['live' => false])` (or `window.AppLive.pause()/resume()`).
 * **Passkey sign-in**: users type their username or email first. Sign-in options appear automatically after a brief
   pause; no Continue button is needed. If that account has a passkey, the form animates
   to a *Sign in with passkey* button; otherwise it slides open the password box. Passkeys are added, renamed and
@@ -113,6 +120,10 @@ with restricted financial predicates cannot run or reveal those predicates until
    change, regenerate again before creating stock; editing a tag alone does not update printed labels.
    Paperwork uses the full category hierarchy joined by hyphens. Define packages containing products, and component
    recipes for accessories such as safety cables or adapters.
+   Administrators (wildcard role) can tick rows in **Packages**, **Stock** and the **Products** list view and bulk delete
+   them after confirmation. Package deletes leave stock untouched; stock deletes are soft and skip units still out on a
+   show; product deletes permanently remove the product and all its stock, skipping products used by packages,
+   components or show orders and products whose stock has show, scan, maintenance or link history.
 3. Open **Assets › Availability** for a searchable, filtered 30-day forecast. It compares planned demand with physical
    allocations without counting both twice, and excludes maintenance-blocked stock. Planning can show overbooking;
    physical preparation enforces available stock. **Full screen** expands the grid with sticky day/product headers;
@@ -140,28 +151,25 @@ with restricted financial predicates cannot run or reveal those predicates until
    Shows use a free-text **Production Electrician** instead of a client selector; rename this field in
    **Admin › Settings › Business** to match your company. Existing show client names are migrated into this field.
    The location field has a create button that opens a modal and selects the new location without leaving the form.
-5. Open **Operations** and scan or select the show **before** choosing prep, pick, dispatch, return or QC, then scan
-   stock using a keyboard-wedge scanner, enter its tag/serial/barcode manually, or search for a product and select
-   the specific stock item to record with the chosen operation and quantity. Search shows stock on the order or
-   already allocated to the show; eligibility is checked again when recorded. Product cards have red borders for
-   unscanned stock, yellow for partial quantities/warnings, and green checks for correct quantities; outstanding
-   products sort above completed ones. Fullscreen offers a one-item-at-a-time view and an all-cards view; switch
-   between them without interrupting scans. Once all items are correct in the one-item view, press Enter in the
-   empty scan box to finish the session. Cards show an imported SKU where available, otherwise a stock tag;
-   for products with multiple stock items, a representative identifier can be marked as an example and may not be
-   the next eligible item to scan.
-   **Finish partial session & print receipt** freezes just that operator's scans for the selected step, together with
-   show progress. No step or entire show needs to be complete. Continue another session later; finishing never releases
-   stock, but Return does. Sessions support up to 2,000 scans per receipt and safe finish retries.
-   Before the first stock scan, **Configure this show’s operations** selects outbound stages and whether QC
-   is used. Choose Pull / prepare and Return alone for a pull-and-return workflow. Return is mandatory; skipped
-   stages advance automatically while retaining stock safeguards. Operations use the current editable order, including
-   any changes after its latest saved revision; the operation screen identifies that latest snapshot without implying
-   it is the active order. Started shows
-   keep their workflow to protect physical history. Install migration `0011_operation_sessions.sql` on existing installs.
-   Distinct scan sounds remain available. Every operation creates a logged receipt; safe retries do not
-   record an operation twice. Show labels and paperwork always use **PDF417**, independently of the product barcode
-   setting; a 2D scanner that supports PDF417 is required to scan them.
+5. Open **Operations** and choose the step page (Pick, Return, QC, …). Each step has its own page, so you cannot
+   switch steps by accident; scanning another show's label keeps you on the same step. Scan or choose the show, then
+   scan stock with a keyboard-wedge scanner, type a tag/serial/barcode, or search for a product and click a result.
+   A search click counts as exactly one scan with the chosen quantity; it never adds anything to the product order.
+   Items can be scanned **in any order**: scanning a later step (for example Return or QC) for stock that was never
+   picked also marks the earlier steps, within the order total and stock availability. Product cards have red
+   borders for unscanned stock, yellow for partial quantities/warnings, and green checks for correct quantities;
+   outstanding products sort above completed ones. Fullscreen offers a one-item view and an all-cards view; once all
+   items are correct in the one-item view, press Enter in the empty scan box to finish the session.
+   **Finish partial session & print receipt** freezes just that operator's scans for this step, together with show
+   progress. No step or entire show needs to be complete; continue later. Finishing never releases stock, but Return
+   does. There is no per-scan log on the scanner page; finished session receipts are listed under the scanner and
+   every scan is still stored (in the show's operation records, not the audit log) with an idempotent request key so
+   safe retries never record twice.
+   **Operations › Settings** (`operations.manage`) sets the default steps for all shows (**Pick → Return → QC** by
+   default) and per-show steps until the show's first scan. Return is always on. Migration
+   `0016_operation_default_steps.sql` keeps the original five steps for shows that already had scans. Automatic status
+   changes after each step remain under **Projects › Settings › Operations**. Show labels and paperwork always use
+   **PDF417**; a 2D scanner that supports PDF417 is required to scan them.
 6. Open **Reports › My reports** (`/reports/custom`) to build private, reusable custom reports.
    Creating, editing and deleting definitions requires `reports.templates`; running requires `reports.view`
    and the selected dataset's view permission. Supported datasets are inventory products, stock, shows and
@@ -233,6 +241,10 @@ with restricted financial predicates cannot run or reveal those predicates until
 * CSRF token on every POST.
 * Sessions are hardened: HttpOnly, SameSite, Secure on HTTPS, ID rotated on login, password-change fingerprint,
   idle timeout.
+* Sign-out is enforced immediately on every open page: when the idle timeout passes, a user is deactivated, their
+  password changes or their session otherwise ends, the next live poll (or a timer set to the exact expiry) sends the
+  browser to the sign-in page without any click. Background polls (`X-Live-Poll: passive`) never extend the idle
+  timeout; only real interaction does.
 * Passwords use bcrypt via `password_hash`. Logins are throttled per email/IP and timing-safe.
 * Passkeys (WebAuthn) are verified server-side with no third-party library: single-use challenges that expire after
   5 minutes, origin and RP ID checks, user-verification required, and signature-counter clone detection. The account
@@ -242,6 +254,10 @@ with restricted financial predicates cannot run or reveal those predicates until
 * Uploads are kept in `storage/` under random names, with an extension allow-list and MIME sniffing. They are served
   through a permission-checked download route.
 * Role-based permissions are checked on every page and action. Every change is written to the audit log.
+* **Audit retention:** audit history older than the retention period (**default 7 days**, 1–3650, set under
+  *Admin › Settings › Security › Audit log retention*) is deleted automatically about once a day, in batches, the
+  first time a signed-in user opens a page. Admins can also *Prune now* there. Pages showing activity history (show
+  activity, stock history, the maintenance log tab and the audit log itself) only show the retained history.
 * `.htaccess` blocks direct access to `app/`, `modules/`, `database/`, `storage/`, `vendor/` and `tests/`.
 
 ## Installing on cPanel
@@ -363,6 +379,7 @@ php tests/availability-fullscreen.php               # fullscreen interaction reg
 node tests/scan-fullscreen.js                        # scanner fullscreen progression and controls
 node tests/scan-search.js                            # operation stock search and selection
 php tests/operation-revision.php                    # current-order revision labels (requires PDO SQLite)
+php tests/bulk-delete.php                           # admin-only bulk delete of packages/stock/products (requires PDO SQLite)
 php modules/assets/_inventory_test.php              # inventory/barcode/category checks
 php modules/projects/shows/_order_test.php           # order/scan/revision checks
 php modules/reports/_documents_test.php              # safe templates and document checks
@@ -371,6 +388,8 @@ php tests/calendar-production.php                    # project dates, calendar f
 php tests/operation-status.php                       # automatic show status rules
 php tests/order-import.php                           # product order spreadsheet import
 node tests/order-tab-dividers.js                     # order tab category dividers
+node tests/live-updates.js                           # live update relevance and unsaved-input detection
+php tests/live-endpoint.php                          # live change feed, passive polls and audit pruning (requires PDO SQLite)
 ```
 
 On an installed **disposable MySQL sandbox**, `php modules/projects/shows/_order_db_test.php` additionally checks

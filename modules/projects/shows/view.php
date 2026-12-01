@@ -107,7 +107,7 @@ foreach ($tabs as $k => &$t) {
 unset($t);
 $tab = query('tab') === 'assets' && $project['uses_assets'] ? 'order' : enum_in('tab', array_keys($tabs), 'overview', 'get');
 if ($tab === 'scan') {
-    redirect('operations/prep',['show_id'=>$pid]);
+    redirect('operations/'.projects_operation_steps($pid)[0],['show_id'=>$pid]);
 }
 
 // Header actions

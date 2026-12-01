@@ -2,6 +2,37 @@
 defined('APP_ROOT') || exit;
 require_once __DIR__ . '/../_lib.php';
 
+if (is_post()) {
+    if (!is_admin()) {
+        abort(403, 'Only administrators can bulk delete products.');
+    }
+    $ids = ids_in('ids');
+    if (!$ids || enum_in('bulk_action', ['delete'], '') !== 'delete') {
+        flash('warning', 'Select some products and an action first.');
+        back('assets/types');
+    }
+    $deleted = 0;
+    $reasons = [];
+    foreach ($ids as $id) {
+        $reason = assets_purge_product($id);
+        if ($reason === null) {
+            $deleted++;
+        } else {
+            $reasons[] = $reason;
+        }
+    }
+    $message = $deleted . ' product' . ($deleted === 1 ? '' : 's') . ' deleted with their stock';
+    if ($reasons) {
+        $message .= ', ' . count($reasons) . ' skipped: ' . implode(' ', array_slice($reasons, 0, 3))
+            . (count($reasons) > 3 ? ' …and ' . (count($reasons) - 3) . ' more.' : '');
+    } else {
+        $message .= '.';
+    }
+    flash($reasons ? 'warning' : 'success', $message);
+    back('assets/types');
+}
+
+$isAdmin = is_admin();
 $view = enum_in('view', ['list', 'grid'], 'list', 'get');
 page([
     'title'   => 'Catalogue · products / models',
@@ -109,9 +140,20 @@ $manOptions = ['' => 'All manufacturers'] + assets_manufacturer_options();
     <div class="card mt-3"><?= pagination($p) ?></div>
 <?php else: ?>
     <div class="card">
+        <?php if ($isAdmin): ?>
+        <form method="post" id="bulk-form" data-confirm="Permanently delete the selected products and all of their stock? Products in packages, components or show orders, and stock with show or maintenance history, are skipped.">
+            <?= csrf_field() ?>
+            <input type="hidden" name="bulk_action" value="delete">
+            <div class="card-header gap-2 flex-wrap">
+                <span class="text-secondary"><?= icon('checkbox', 'me-1') ?>With selected:</span>
+                <button type="submit" class="btn btn-sm btn-danger"><?= icon('trash') ?> Delete selected</button>
+                <span class="ms-auto text-secondary small"><?= (int) $p['total'] ?> product<?= $p['total'] === 1 ? '' : 's' ?></span>
+            </div>
+        <?php endif; ?>
         <div class="table-responsive">
             <table class="table table-vcenter card-table table-hover">
                 <thead><tr>
+                    <?php if ($isAdmin): ?><th class="w-1"><input class="form-check-input m-0 align-middle" type="checkbox" data-check-all aria-label="Select all"></th><?php endif; ?>
                     <?= sort_th('Name', 'name', $sort) ?>
                     <?= sort_th('Category', 'category', $sort) ?>
                     <?= sort_th('Manufacturer', 'manufacturer', $sort) ?>
@@ -125,6 +167,7 @@ $manOptions = ['' => 'All manufacturers'] + assets_manufacturer_options();
                 <tbody>
                 <?php foreach ($p['rows'] as $t): ?>
                     <tr>
+                        <?php if ($isAdmin): ?><td><input class="form-check-input m-0 align-middle" type="checkbox" name="ids[]" value="<?= (int) $t['id'] ?>" aria-label="Select <?= e($t['name']) ?>"></td><?php endif; ?>
                         <td><a href="<?= e(url('assets/types/' . (int) $t['id'])) ?>" class="d-flex align-items-center text-reset">
                             <span class="me-2"><?= assets_cat_avatar($t['icon'], $t['color']) ?></span>
                             <span><span class="fw-bold"><?= e($t['name']) ?></span>
@@ -139,7 +182,7 @@ $manOptions = ['' => 'All manufacturers'] + assets_manufacturer_options();
                         <td class="text-end"><span class="badge bg-green-lt"><?= (int) $t['asset_count'] ?></span><div class="small text-secondary"><?= e($t['tracking_mode']) ?></div></td>
                         <td>
                             <div class="dropdown">
-                                <button class="btn btn-sm btn-icon" data-bs-toggle="dropdown" aria-label="Actions"><?= icon('dots-vertical') ?></button>
+                                <button type="button" class="btn btn-sm btn-icon" data-bs-toggle="dropdown" aria-label="Actions"><?= icon('dots-vertical') ?></button>
                                 <div class="dropdown-menu dropdown-menu-end">
                                     <a class="dropdown-item" href="<?= e(url('assets/types/' . (int) $t['id'])) ?>"><?= icon('eye', 'dropdown-item-icon') ?>Open</a>
                                     <?php if (can('assets.edit')): ?><a class="dropdown-item" href="<?= e(url('assets/types/' . (int) $t['id'] . '/edit')) ?>"><?= icon('edit', 'dropdown-item-icon') ?>Edit</a><?php endif; ?>
@@ -153,6 +196,15 @@ $manOptions = ['' => 'All manufacturers'] + assets_manufacturer_options();
                 </tbody>
             </table>
         </div>
+        <?php if ($isAdmin): ?></form><?php endif; ?>
         <?= pagination($p) ?>
     </div>
+    <?php if ($isAdmin): ?>
+    <script nonce="<?= e(csp_nonce()) ?>">
+    document.addEventListener('change', function (e) {
+        if (!e.target.matches('[data-check-all]')) { return; }
+        document.querySelectorAll('#bulk-form input[name="ids[]"]').forEach(function (c) { c.checked = e.target.checked; });
+    });
+    </script>
+    <?php endif; ?>
 <?php endif; ?>

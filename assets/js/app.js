@@ -748,3 +748,249 @@
     }
     if (doc.readyState === 'loading') { doc.addEventListener('DOMContentLoaded', boot); } else { boot(); }
 })();
+
+/* ------------------------------------------------------------------
+ * Live updates (app/pages/live.php)
+ *
+ * Polls for changes made by anyone (any device) and reloads the page when a
+ * relevant change happened – but only when it is safe: no open modal /
+ * offcanvas / dropdown and no unsaved form input. Otherwise a small notice
+ * offers a reload, and the page reloads by itself once it becomes safe.
+ * Also enforces sign-out immediately (idle timeout, deactivation, password
+ * or role changes) by redirecting to the sign-in page on a 401.
+ *
+ * Pages with their own live mechanism opt out of reloading with
+ * page(['live' => false]) or call window.AppLive.pause()/resume().
+ * ---------------------------------------------------------------- */
+(function () {
+    'use strict';
+
+    /* live:pure:start */
+    /** Whether an audit change should refresh the page described by ctx {module, page, ids, user}. */
+    function liveRelevant(change, ctx) {
+        var action = String(change.action || '');
+        var scan = action === 'project.operation';
+        if (change.module === 'global' || /^settings?\./.test(action) || action.indexOf('role.') === 0) { return true; }
+        if (action.indexOf('user.') === 0 && ctx.user && change.entity_id === ctx.user) { return true; }
+        if (!ctx.module) {
+            return ctx.page === 'home' && !scan && (change.module === 'projects' || change.module === 'maintenance');
+        }
+        if (change.module !== ctx.module) { return false; }
+        if (ctx.ids && ctx.ids.length) { return ctx.ids.indexOf(change.entity_id) !== -1; }
+        return !scan;
+    }
+
+    var LIVE_SKIP_TYPES = ['hidden', 'submit', 'button', 'reset', 'image', 'file'];
+
+    /** Controls whose value counts towards "unsaved changes". */
+    function liveEditable(el) {
+        if (!el || (el.hasAttribute && el.hasAttribute('data-live-ignore'))) { return false; }
+        var tag = String(el.tagName || '').toLowerCase();
+        if (tag === 'textarea' || tag === 'select') { return true; }
+        if (tag === 'input') { return LIVE_SKIP_TYPES.indexOf(String(el.type || 'text').toLowerCase()) === -1; }
+        return el.isContentEditable === true;
+    }
+
+    function liveValue(el) {
+        var tag = String(el.tagName || '').toLowerCase();
+        var type = String(el.type || '').toLowerCase();
+        if (tag === 'select') {
+            return Array.prototype.filter.call(el.options || [], function (o) { return o.selected; })
+                .map(function (o) { return o.value; }).join('\u0001');
+        }
+        if (tag === 'input' && (type === 'checkbox' || type === 'radio')) { return el.checked ? '1' : '0'; }
+        if (tag !== 'input' && tag !== 'textarea' && el.isContentEditable) { return String(el.innerHTML); }
+        return String(el.value == null ? '' : el.value);
+    }
+
+    /** Value as originally rendered (for controls added after the snapshot). */
+    function liveDefault(el) {
+        var tag = String(el.tagName || '').toLowerCase();
+        var type = String(el.type || '').toLowerCase();
+        if (tag === 'select') {
+            return Array.prototype.filter.call(el.options || [], function (o) { return o.defaultSelected; })
+                .map(function (o) { return o.value; }).join('\u0001');
+        }
+        if (tag === 'input' && (type === 'checkbox' || type === 'radio')) { return el.defaultChecked ? '1' : '0'; }
+        if (tag !== 'input' && tag !== 'textarea') { return ''; }
+        return String(el.defaultValue == null ? '' : el.defaultValue);
+    }
+
+    function liveSnapshot(controls) {
+        var snap = new Map();
+        controls.forEach(function (el) { if (liveEditable(el)) { snap.set(el, liveValue(el)); } });
+        return snap;
+    }
+
+    /** True when any control differs from the snapshot (or a non-empty password was typed). */
+    function liveDirty(snap, controls) {
+        return controls.some(function (el) {
+            if (!liveEditable(el)) { return false; }
+            var value = liveValue(el);
+            if (String(el.type || '').toLowerCase() === 'password' && value !== '') { return true; }
+            if (snap.has(el)) { return snap.get(el) !== value; }
+            if (String(el.tagName || '').toLowerCase() === 'select' && !value) { return false; }
+            return value !== liveDefault(el);
+        });
+    }
+
+    /** Relative path for ?next= on the sign-in page (null when it is not a valid target). */
+    function liveNextPath(pathname, base) {
+        var path = String(pathname || '');
+        if (base && path.indexOf(base) === 0) { path = path.slice(base.length); }
+        path = path.replace(/^\/index\.php/, '').replace(/\/+$/, '');
+        return /^\/[a-z0-9][a-z0-9\/\-]*$/.test(path) ? path : null;
+    }
+    /* live:pure:end */
+
+    var doc = document;
+    var cfgEl = doc.getElementById('app-live-config');
+    if (!cfgEl || !window.fetch) { return; }
+    var cfg;
+    try { cfg = JSON.parse(cfgEl.textContent || '{}'); } catch (e) { return; }
+    if (!cfg.url) { return; }
+    var ctx = { module: cfg.module || null, page: cfg.page || '', ids: cfg.ids || [], user: cfg.user || 0 };
+
+    var VISIBLE_MS = 2500, HIDDEN_MS = 20000, MAX_BACKOFF_MS = 60000;
+    var cursor = cfg.cursor || 0, opCursor = cfg.op_cursor || 0;
+    var timer = null, expiryTimer = null, inflight = false, failures = 0, interacted = false;
+    var stopped = false, paused = false, pending = false, snapshot = null, notice = null, busyUntil = 0;
+    var stateKey = 'app-live:' + location.pathname + location.search;
+
+    function controls() {
+        return Array.prototype.slice.call(doc.querySelectorAll('input, textarea, select, [contenteditable=""], [contenteditable="true"]'));
+    }
+    function editorsDirty() {
+        var h = window.hugerte;
+        try { return !!(h && h.get && h.get().some(function (ed) { return ed.isDirty(); })); } catch (e) { return false; }
+    }
+    function overlayOpen() {
+        return !!(doc.querySelector('.modal.show, .modal.showing, .offcanvas.show, .offcanvas.showing, .dropdown-menu.show, .ts-dropdown[style*="block"]') ||
+            doc.fullscreenElement);
+    }
+    function safeToReload() {
+        return !overlayOpen() && Date.now() > busyUntil && !(snapshot && liveDirty(snapshot, controls())) && !editorsDirty();
+    }
+
+    function saveState() {
+        var a = doc.activeElement, focus = null;
+        if (a && a !== doc.body && (a.id || a.name)) { focus = { id: a.id || '', name: a.name || '' }; }
+        try { sessionStorage.setItem(stateKey, JSON.stringify({ x: window.scrollX, y: window.scrollY, focus: focus })); } catch (e) { /* private mode */ }
+    }
+    function restoreState() {
+        var raw = null;
+        try { raw = sessionStorage.getItem(stateKey); sessionStorage.removeItem(stateKey); } catch (e) { return; }
+        if (!raw) { return; }
+        var st;
+        try { st = JSON.parse(raw); } catch (e) { return; }
+        var apply = function () {
+            window.scrollTo(st.x || 0, st.y || 0);
+            if (st.focus) {
+                var el = st.focus.id ? doc.getElementById(st.focus.id) : null;
+                if (!el && st.focus.name && window.CSS && CSS.escape) { el = doc.querySelector('[name="' + CSS.escape(st.focus.name) + '"]'); }
+                if (el && el.focus) { try { el.focus({ preventScroll: true }); } catch (e) { el.focus(); } }
+            }
+        };
+        apply();
+        if (doc.readyState !== 'complete') { window.addEventListener('load', apply); }
+    }
+
+    function reload() {
+        stopped = true;
+        saveState();
+        location.reload();
+    }
+    function showNotice() {
+        if (notice) { return; }
+        notice = doc.createElement('div');
+        notice.className = 'alert alert-info alert-dismissible shadow position-fixed bottom-0 start-0 m-3 d-flex align-items-center gap-2 d-print-none';
+        notice.setAttribute('role', 'status');
+        notice.style.zIndex = '1090';
+        var text = doc.createElement('div');
+        text.textContent = 'This page was updated.';
+        var btn = doc.createElement('button');
+        btn.type = 'button';
+        btn.className = 'btn btn-sm btn-primary';
+        btn.textContent = 'Reload';
+        btn.addEventListener('click', reload);
+        var close = doc.createElement('button');
+        close.type = 'button';
+        close.className = 'btn-close';
+        close.setAttribute('aria-label', 'Dismiss');
+        close.addEventListener('click', function () { notice.remove(); notice = null; pending = false; });
+        notice.append(text, btn, close);
+        doc.body.appendChild(notice);
+    }
+    function maybeReload() {
+        if (!pending || paused || !cfg.reload) { return; }
+        if (safeToReload()) { reload(); } else { showNotice(); }
+    }
+
+    function signedOut() {
+        stopped = true;
+        var next = liveNextPath(location.pathname, cfg.base || '');
+        location.assign(cfg.login + (next ? '?next=' + encodeURIComponent(next) : ''));
+    }
+    function interval() { return doc.hidden ? HIDDEN_MS : VISIBLE_MS; }
+    function schedule(ms) {
+        clearTimeout(timer);
+        if (!stopped) { timer = setTimeout(poll, ms); }
+    }
+    function scheduleExpiry(seconds) {
+        clearTimeout(expiryTimer);
+        expiryTimer = setTimeout(poll, Math.min(2147483000, (seconds + 1) * 1000));
+    }
+
+    function poll() {
+        if (stopped || inflight) { return; }
+        inflight = true;
+        var mode = interacted ? 'active' : 'passive';
+        interacted = false;
+        var sep = cfg.url.indexOf('?') === -1 ? '?' : '&';
+        fetch(cfg.url + sep + 'after=' + cursor + '&after_op=' + opCursor, {
+            headers: { 'Accept': 'application/json', 'X-Live-Poll': mode },
+            cache: 'no-store',
+            credentials: 'same-origin'
+        }).then(function (res) {
+            if (res.status === 401) { signedOut(); return null; }
+            if (!res.ok) { throw new Error('HTTP ' + res.status); }
+            return res.json();
+        }).then(function (data) {
+            failures = 0;
+            if (!data || stopped) { return; }
+            if (typeof data.expires_in === 'number') { scheduleExpiry(data.expires_in); }
+            if (data.paused) { return; }
+            if (data.cursor) { cursor = Math.max(cursor, data.cursor); }
+            if (data.op_cursor) { opCursor = Math.max(opCursor, data.op_cursor); }
+            if ((data.changes || []).some(function (c) { return liveRelevant(c, ctx); })) { pending = true; }
+            maybeReload();
+        }).catch(function () {
+            failures++;
+        }).then(function () {
+            inflight = false;
+            schedule(failures ? Math.min(MAX_BACKOFF_MS, interval() * Math.pow(2, Math.min(failures, 5))) : interval());
+        });
+    }
+
+    ['keydown', 'pointerdown', 'wheel', 'touchstart'].forEach(function (name) {
+        doc.addEventListener(name, function () { interacted = true; }, { capture: true, passive: true });
+    });
+    // A submit or navigation in progress must never be interrupted by a reload.
+    doc.addEventListener('submit', function () { busyUntil = Date.now() + 10000; }, true);
+    window.addEventListener('pagehide', function () { stopped = true; clearTimeout(timer); clearTimeout(expiryTimer); });
+    window.addEventListener('pageshow', function (e) { if (e.persisted) { stopped = false; schedule(0); } });
+    doc.addEventListener('visibilitychange', function () { if (!doc.hidden) { schedule(0); } });
+
+    window.AppLive = {
+        pause: function () { paused = true; },
+        resume: function () { paused = false; maybeReload(); }
+    };
+
+    function start() {
+        restoreState();
+        // Let JS widgets (Tom Select, date pickers…) settle before taking the "clean" snapshot.
+        setTimeout(function () { snapshot = liveSnapshot(controls()); }, 800);
+        schedule(VISIBLE_MS);
+    }
+    if (doc.readyState === 'loading') { doc.addEventListener('DOMContentLoaded', start); } else { start(); }
+})();

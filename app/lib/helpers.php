@@ -561,6 +561,69 @@ function audit(string $action, ?string $entityType = null, ?int $entityId = null
     }
 }
 
+/** Days of audit history kept (setting audit.retention_days, 1..3650, default 7). */
+function audit_retention_days(): int
+{
+    $days = (int) setting('audit.retention_days', 7);
+    return $days >= 1 && $days <= 3650 ? $days : 7;
+}
+
+/**
+ * Delete audit_log rows older than the retention period, at most once per 24 hours
+ * (unless $force). Returns the number of rows deleted; never throws.
+ */
+function audit_prune(bool $force = false, ?int $now = null): int
+{
+    $now ??= time();
+    try {
+        $last = (string) setting('audit.last_pruned_at', '');
+        if (!$force && $last !== '' && ctype_digit($last) && $now - (int) $last < 86400) {
+            return 0;
+        }
+        // Atomically claim this run so concurrent requests do not prune twice.
+        $stamp = (string) $now;
+        $row = DB::one('SELECT `value` FROM settings WHERE `key` = ?', ['audit.last_pruned_at']);
+        if ($row === null) {
+            try {
+                DB::run('INSERT INTO settings (`key`, `value`) VALUES (?, ?)', ['audit.last_pruned_at', $stamp]);
+            } catch (Throwable) {
+                if (!$force) {
+                    return 0;
+                }
+            }
+        } else {
+            $old = (string) ($row['value'] ?? '');
+            if (!$force && ctype_digit($old) && $now - (int) $old < 86400) {
+                return 0;
+            }
+            $claimed = $row['value'] === null
+                ? DB::run('UPDATE settings SET `value` = ? WHERE `key` = ? AND `value` IS NULL', [$stamp, 'audit.last_pruned_at'])->rowCount()
+                : DB::run('UPDATE settings SET `value` = ? WHERE `key` = ? AND `value` = ?', [$stamp, 'audit.last_pruned_at', $old])->rowCount();
+            if (!$force && $claimed !== 1) {
+                return 0;
+            }
+        }
+        setting('__flush__');
+
+        $cutoff = date('Y-m-d H:i:s', $now - audit_retention_days() * 86400);
+        $sql = DB::pdo()->getAttribute(PDO::ATTR_DRIVER_NAME) === 'mysql'
+            ? 'DELETE FROM audit_log WHERE created_at < ? ORDER BY id LIMIT 5000'
+            : 'DELETE FROM audit_log WHERE id IN (SELECT id FROM audit_log WHERE created_at < ? ORDER BY id LIMIT 5000)';
+        $deleted = 0;
+        for ($i = 0; $i < 40; $i++) {
+            $n = DB::run($sql, [$cutoff])->rowCount();
+            $deleted += $n;
+            if ($n < 5000) {
+                break;
+            }
+        }
+        return $deleted;
+    } catch (Throwable $e) {
+        error_log('Audit prune failed: ' . $e->getMessage());
+        return 0;
+    }
+}
+
 function client_ip(): string
 {
     return substr((string) ($_SERVER['REMOTE_ADDR'] ?? '0.0.0.0'), 0, 45);

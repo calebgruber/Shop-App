@@ -62,6 +62,7 @@ return [
             ['label'=>'Dispatch','path'=>'dispatch','icon'=>'truck'],
             ['label'=>'Return','path'=>'return','icon'=>'package-import'],
             ['label'=>'QC','path'=>'qc','icon'=>'checklist'],
+            ['label'=>'Settings','path'=>'settings','icon'=>'settings','permission'=>'operations.manage'],
         ],
     ],
     'people' => [

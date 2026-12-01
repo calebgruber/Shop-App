@@ -37,7 +37,27 @@ $save = function (array $values): array {
 };
 
 if (is_post()) {
-    $section = enum_in('section', ['business', 'appearance', 'logo', 'logo_remove', 'background', 'background_remove', 'rebuild_tags', 'production_calendar', 'production_calendar_remove'], '');
+    $section = enum_in('section', ['business', 'appearance', 'logo', 'logo_remove', 'background', 'background_remove', 'rebuild_tags', 'production_calendar', 'production_calendar_remove', 'audit_retention', 'audit_prune'], '');
+    if ($section === 'audit_retention') {
+        $days = int_in('audit_retention_days');
+        if ($days === null || $days < 1 || $days > 3650) {
+            fail_back(['audit_retention_days' => 'Enter a number of days between 1 and 3650.'], 'admin/settings?tab=security');
+        }
+        $changed = $save(['audit.retention_days' => $days === 7 ? null : (string) $days]);
+        if ($changed) {
+            audit('settings.update', 'settings', null, ['section' => $section, 'keys' => $changed]);
+            flash('success', 'Audit log retention saved.');
+        } else {
+            flash('info', 'Nothing changed.');
+        }
+        redirect('admin/settings', ['tab' => 'security']);
+    }
+    if ($section === 'audit_prune') {
+        $deleted = audit_prune(true);
+        audit('audit.prune', 'audit', null, ['deleted' => $deleted, 'retention_days' => audit_retention_days()]);
+        flash('success', 'Deleted ' . number_format($deleted) . ' audit log entr' . ($deleted === 1 ? 'y' : 'ies') . ' older than ' . audit_retention_days() . ' day' . (audit_retention_days() === 1 ? '' : 's') . '.');
+        redirect('admin/settings', ['tab' => 'security']);
+    }
     if ($section === 'production_calendar' || $section === 'production_calendar_remove') {
         $old = ProductionCalendar::path();
         if ($section === 'production_calendar') {
@@ -421,6 +441,38 @@ $cfg = (array) config('security', []);
             <div class="col-sm-4"><?= stat_card('Successful sign-ins (24h)', $ok, 'login', '#2fb344') ?></div>
             <div class="col-sm-4"><?= stat_card('Failed sign-ins (24h)', $failed, 'alert-triangle', '#d63939') ?></div>
             <div class="col-sm-4"><?= stat_card('Users awaiting password change', $mustChange, 'key', '#4299e1', can('admin.users') ? url('admin/users') : '') ?></div>
+        </div>
+    </div>
+    <?php
+    $auditRows = (int) DB::value('SELECT COUNT(*) FROM audit_log');
+    $lastPruned = (int) setting('audit.last_pruned_at', 0);
+    ?>
+    <div class="card-body border-top">
+        <h3 class="card-title"><?= icon('history', 'me-1') ?> Audit log retention</h3>
+        <p class="text-secondary">
+            Audit history older than the retention period is deleted automatically about once a day to keep the database small.
+            Show activity, stock history and maintenance log tabs only show the retained history.
+        </p>
+        <div class="row g-3 align-items-end">
+            <div class="col-md-5">
+                <form method="post" action="<?= e(url('admin/settings', ['tab' => 'security'])) ?>" class="d-flex gap-2 align-items-end">
+                    <?= csrf_field() ?>
+                    <input type="hidden" name="section" value="audit_retention">
+                    <div class="flex-fill"><?= form_input('audit_retention_days', 'Keep audit history for (days)', audit_retention_days(), ['type' => 'number', 'min' => 1, 'max' => 3650, 'required' => true, 'hint' => '1–3650 days. Default: 7.']) ?></div>
+                    <div class="mb-3"><button type="submit" class="btn btn-primary"><?= icon('device-floppy') ?> Save</button></div>
+                </form>
+            </div>
+            <div class="col-md-7">
+                <form method="post" action="<?= e(url('admin/settings', ['tab' => 'security'])) ?>" class="d-flex gap-3 align-items-center mb-3" data-confirm="Delete audit history older than <?= audit_retention_days() ?> days now?">
+                    <?= csrf_field() ?>
+                    <input type="hidden" name="section" value="audit_prune">
+                    <div class="text-secondary">
+                        <strong class="text-body"><?= number_format($auditRows) ?></strong> audit log entr<?= $auditRows === 1 ? 'y' : 'ies' ?> stored.
+                        Last pruned: <?= $lastPruned > 0 ? e(fmt_date(date('Y-m-d H:i:s', $lastPruned), true)) : 'never' ?>.
+                    </div>
+                    <button type="submit" class="btn btn-outline-danger ms-auto"><?= icon('trash') ?> Prune now</button>
+                </form>
+            </div>
         </div>
     </div>
 <?php endif; ?>

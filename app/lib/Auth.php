@@ -41,7 +41,25 @@ function session_boot(): void
         session_regenerate_id(true);
         flash('warning', 'Your session expired, please sign in again.');
     }
-    $_SESSION['_last'] = $now;
+    // Background live polls must not keep an idle session alive (see app/pages/live.php).
+    if (!isset($_SESSION['_last']) || live_poll_mode() !== 'passive') {
+        $_SESSION['_last'] = $now;
+    }
+}
+
+/** 'active' | 'passive' for live-update polls (X-Live-Poll header), '' for normal requests. */
+function live_poll_mode(): string
+{
+    $mode = strtolower((string) ($_SERVER['HTTP_X_LIVE_POLL'] ?? ''));
+    return in_array($mode, ['active', 'passive'], true) ? $mode : '';
+}
+
+/** Seconds until the idle timeout signs the current session out. */
+function session_expires_in(?int $now = null): int
+{
+    $idle = (int) config('security.session_idle_mins', 120) * 60;
+    $last = (int) ($_SESSION['_last'] ?? ($now ?? time()));
+    return max(0, $idle - (($now ?? time()) - $last));
 }
 
 /** The signed-in user (fresh from the DB each request so disabling a user is instant). */
@@ -103,6 +121,13 @@ function can(string $permission): bool
         return false;
     }
     return in_array('*', $u['permissions'], true) || in_array($permission, $u['permissions'], true);
+}
+
+/** True only for roles holding the wildcard ('*') permission, i.e. administrators. */
+function is_admin(): bool
+{
+    $u = auth_user();
+    return $u && in_array('*', (array) ($u['permissions'] ?? []), true);
 }
 
 function require_perm(string $permission): void

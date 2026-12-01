@@ -372,6 +372,45 @@ function assets_change_stock_state(int $id, string $action): bool
     });
 }
 
+/**
+ * Permanently delete a product and all of its stock records (including soft-deleted ones).
+ * Returns null on success, or a human-readable reason why the product was kept.
+ * Products referenced by packages, components or show orders, or whose stock has any
+ * show/operation/maintenance history or is linked from other products' stock, are skipped.
+ */
+function assets_purge_product(int $typeId): ?string
+{
+    return DB::transaction(function () use ($typeId): ?string {
+        assets_lock_identifiers();
+        $type = DB::one('SELECT id, name FROM asset_types WHERE id = ? FOR UPDATE', [$typeId]);
+        if (!$type) {
+            return 'Product #' . $typeId . ' no longer exists.';
+        }
+        $name = (string) $type['name'];
+        $blockers = [
+            'SELECT 1 FROM asset_type_components WHERE component_type_id = ? LIMIT 1' => 'is a component of another product',
+            'SELECT 1 FROM asset_group_products WHERE asset_type_id = ? LIMIT 1' => 'is used in a package',
+            'SELECT 1 FROM project_order_lines WHERE asset_type_id = ? LIMIT 1' => 'is on a show order',
+            'SELECT 1 FROM project_assets pa JOIN assets a ON a.id = pa.asset_id WHERE a.asset_type_id = ? LIMIT 1' => 'has stock with show history',
+            'SELECT 1 FROM project_asset_operations po JOIN assets a ON a.id = po.asset_id WHERE a.asset_type_id = ? LIMIT 1' => 'has stock with scan/operation history',
+            'SELECT 1 FROM maintenance_job_assets mj JOIN assets a ON a.id = mj.asset_id WHERE a.asset_type_id = ? LIMIT 1' => 'has stock with maintenance history',
+        ];
+        foreach ($blockers as $sql => $reason) {
+            if (DB::value($sql, [$typeId])) {
+                return $name . ' ' . $reason . '.';
+            }
+        }
+        if (DB::value('SELECT 1 FROM assets o JOIN assets a ON a.id = o.linked_asset_id WHERE a.asset_type_id = ? AND o.asset_type_id <> ? LIMIT 1', [$typeId, $typeId])) {
+            return $name . ' has stock linked from another product’s stock.';
+        }
+        DB::run('UPDATE assets SET linked_asset_id = NULL WHERE asset_type_id = ?', [$typeId]);
+        $stock = DB::run('DELETE FROM assets WHERE asset_type_id = ?', [$typeId])->rowCount();
+        DB::delete('asset_types', ['id' => $typeId]);
+        audit('asset_type.delete', 'asset_type', $typeId, ['name' => $name, 'stock_deleted' => $stock]);
+        return null;
+    });
+}
+
 function assets_tracking_modes(): array
 {
     return ['serial' => 'Serial — individual tagged units', 'bulk' => 'Bulk — quantity stock', 'untracked' => 'Untracked — no availability limit'];

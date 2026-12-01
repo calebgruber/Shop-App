@@ -17,7 +17,8 @@ if ($q !== '') {
             [$q]
         );
         if ($show) {
-            redirect('operations/prep', ['show_id' => (int)$show]);
+            require_once APP_ROOT . '/modules/projects/shows/_operation_sessions.php';
+            redirect('operations/' . projects_operation_steps((int)$show)[0], ['show_id' => (int)$show]);
         }
     }
     if (($type === 'all' || $type === 'assets') && can('assets.view')) {

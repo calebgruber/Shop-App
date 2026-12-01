@@ -4,7 +4,10 @@ require_once __DIR__ . '/../_lib.php';
 
 if (is_post()) {
     $ids = ids_in('ids');
-    $action = enum_in('bulk_action', ['archive', 'unarchive', 'group'], '');
+    $action = enum_in('bulk_action', ['archive', 'unarchive', 'group', 'delete'], '');
+    if ($action === 'delete' && !is_admin()) {
+        abort(403, 'Only administrators can bulk delete stock.');
+    }
     if (!$ids || !$action) {
         flash('warning', 'Select some assets and an action first.');
         back('assets/items');
@@ -23,6 +26,15 @@ if (is_post()) {
         }
         audit('asset_group.add_assets', 'asset_group', (int) $group['id'], ['assets' => $ids]);
         flash('success', $added . ' asset' . ($added === 1 ? '' : 's') . ' added to ' . $group['name'] . '.');
+    } elseif ($action === 'delete') {
+        $selected = count(ids_in('ids'));
+        $deleted = 0;
+        foreach ($ids as $aid) {
+            $deleted += assets_change_stock_state($aid, 'delete') ? 1 : 0;
+        }
+        $skipped = $selected - $deleted;
+        flash($skipped ? 'warning' : 'success', $deleted . ' stock record' . ($deleted === 1 ? '' : 's') . ' deleted'
+            . ($skipped ? ', ' . $skipped . ' skipped (already deleted, or still prepared / picked on a show).' : '.'));
     } else {
         require_perm('assets.delete');
         $changed = 0;
@@ -77,7 +89,8 @@ $p = paginate(
        $from $w {$sort[0]}, a.tag",
     $params
 );
-$canBulk = can('assets.edit') || can('assets.delete');
+$isAdmin = is_admin();
+$canBulk = can('assets.edit') || can('assets.delete') || $isAdmin;
 $groups = assets_group_options();
 $filters = $q !== '' || $cat || $typeId || $loc || $state !== 'active';
 ?>
@@ -114,6 +127,7 @@ $filters = $q !== '' || $cat || $typeId || $loc || $state !== 'active';
                             <option value="">Choose action…</option>
                             <?php if (can('assets.edit') && $groups): ?><option value="group">Add to package</option><?php endif; ?>
                             <?php if (can('assets.delete')): ?><option value="archive">Archive</option><option value="unarchive">Unarchive</option><?php endif; ?>
+                            <?php if ($isAdmin): ?><option value="delete">Delete (admin)</option><?php endif; ?>
                         </select>
                     </div>
                     <?php if (can('assets.edit') && $groups): ?>
@@ -169,5 +183,24 @@ document.addEventListener('change', function (e) {
     if (!e.target.matches('[data-check-all]')) { return; }
     document.querySelectorAll('#bulk-form input[name="ids[]"]').forEach(function (c) { c.checked = e.target.checked; });
 });
+<?php if ($isAdmin): ?>
+(function () {
+    var form = document.getElementById('bulk-form');
+    if (!form) { return; }
+    form.addEventListener('submit', function (e) {
+        if (form.elements.bulk_action.value !== 'delete' || form.dataset.confirmed) { return; }
+        e.preventDefault();
+        e.stopPropagation();
+        var n = form.querySelectorAll('input[name="ids[]"]:checked').length;
+        var message = 'Delete ' + n + ' selected stock record' + (n === 1 ? '' : 's') + '? Stock still out on a show is skipped.';
+        var go = function () {
+            form.dataset.confirmed = '1';
+            if (window.App && App.loader) { App.loader.show(); }
+            form.submit();
+        };
+        if (window.App && App.confirm) { App.confirm(message, go); } else if (window.confirm(message)) { go(); }
+    });
+})();
+<?php endif; ?>
 </script>
 <?php endif; ?>

@@ -11,6 +11,8 @@ defined('APP_ROOT') || exit;
  *   layout    'app' (default) | 'auth' | false (raw output)
  *   menu      Override which sub-menu item is highlighted
  *   back      URL for a "back" link in the header
+ *   live      false = never auto-reload on live updates (page has its own
+ *             live mechanism); idle/deactivation sign-out still applies
  * ======================================================================== */
 
 function page(array $meta = []): array

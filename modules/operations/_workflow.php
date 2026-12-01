@@ -55,33 +55,13 @@ if (query('operations_api') === 'live') {
     json_response(['allocations'=>$allocations,'products'=>projects_operation_products($pid),'steps'=>projects_operation_steps($pid),'receipts'=>$receipts,'version'=>(int)projects_order_header($pid)['version'],'revision_label'=>projects_operation_revision_label($pid)]);
 }
 if (is_post()) {
-    if ($project && in_array(input('action'),['operation_finish','operation_workflow'],true)) {
+    if ($project && input('action')==='operation_finish') {
         require_perm('operations.manage');
         if (!csrf_valid()) json_response(['error'=>'Your session expired. Reload before continuing.'],419);
         try {
-            if (input('action')==='operation_finish') {
-                $result = projects_operation_finish($project);
-                json_response($result,isset($result['error']) ? 409 : 200);
-            }
-            $steps = input('steps',[]);
-            if (!is_array($steps)) throw new InvalidArgumentException('Invalid workflow.');
-            $steps = projects_operation_validate_steps($steps);
-            projects_order_transaction(function () use ($pid,$steps) {
-                DB::one('SELECT id FROM projects WHERE id=? FOR UPDATE',[$pid]);
-                if (!projects_load($pid)) throw new InvalidArgumentException('This show was deleted.');
-                if (DB::value('SELECT 1 FROM project_assets WHERE project_id=? AND (prepared_quantity>0 OR picked_quantity>0 OR dispatched_quantity>0 OR returned_quantity>0 OR qc_quantity>0) LIMIT 1',[$pid])) {
-                    throw new InvalidArgumentException('Steps cannot change after stock processing starts. Use a new show for a different workflow.');
-                }
-                DB::run('INSERT INTO project_operation_workflows (project_id,steps_json) VALUES (?,?) ON DUPLICATE KEY UPDATE steps_json=VALUES(steps_json)',[$pid,json_encode($steps,JSON_THROW_ON_ERROR)]);
-                audit('project.operation_workflow','project',$pid,['steps'=>$steps]);
-            });
-            flash('success','Show operation steps saved.');
-            redirect('operations/'.$steps[0],['show_id'=>$pid]);
+            $result = projects_operation_finish($project);
+            json_response($result,isset($result['error']) ? 409 : 200);
         } catch (InvalidArgumentException | JsonException $error) {
-            if (input('action')==='operation_workflow') {
-                flash('danger',$error->getMessage());
-                redirect('operations/'.$scanOperation,['show_id'=>$pid]);
-            }
             json_response(['error'=>$error->getMessage()],422);
         }
     }
@@ -90,43 +70,37 @@ if (is_post()) {
     }
     require APP_ROOT . '/modules/projects/shows/_order_actions.php';
 }
-$enabledSteps = $project ? projects_operation_steps($pid) : array_keys($labels);
-if ($project && !in_array($scanOperation,$enabledSteps,true)) {
-    redirect('operations/'.$enabledSteps[0],['show_id'=>$pid]);
-}
-page(['title'=>$project ? $labels[$scanOperation] : 'Select a show','pretitle'=>'Operations — select show first']);
+$enabledSteps = $project ? projects_operation_steps($pid) : projects_operation_default_steps();
+page(['title'=>$labels[$scanOperation],'pretitle'=>'Operations','live'=>false]);
 $endpoint = url('operations/'.$scanOperation,['show_id'=>$pid]);
 ?>
 <div class="card mb-3">
-    <div class="card-header"><h3 class="card-title">1. Select or scan a show</h3></div>
+    <div class="card-header"><h3 class="card-title"><?= $project ? 'Show' : '1. Choose a show' ?></h3>
+        <?php if ($project): ?><span class="ms-3 fw-bold"><?= e($project['name']) ?></span><a class="btn btn-sm ms-auto" href="<?= e(url('operations/'.$scanOperation)) ?>">Change show</a><?php endif; ?>
+    </div>
+    <?php if (!$project): ?>
     <div class="card-body">
         <?php if ($selectionError): ?><div class="alert alert-warning" role="alert"><?= e($selectionError) ?></div><?php endif; ?>
         <form method="get" action="<?= e(url('operations/'.$scanOperation)) ?>" class="row g-2 mb-3">
-            <div class="col-md-9"><label class="form-label" for="showBarcode">Show barcode (PDF417)</label><input class="form-control form-control-lg" id="showBarcode" name="show_barcode" maxlength="190" autocomplete="off" placeholder="Scan SHOW-ID then Enter" <?= !$project ? 'autofocus' : '' ?> required></div>
-            <div class="col-md-3 align-self-end"><button class="btn btn-primary w-100">Select show</button></div>
+            <div class="col-md-9"><label class="form-label" for="showBarcode">Scan the show barcode</label><input class="form-control form-control-lg" id="showBarcode" name="show_barcode" maxlength="190" autocomplete="off" placeholder="Scan SHOW-ID then Enter" autofocus required></div>
+            <div class="col-md-3 align-self-end"><button class="btn btn-primary w-100">Open</button></div>
         </form>
         <form method="get" action="<?= e(url('operations/'.$scanOperation)) ?>" class="row g-2">
-            <div class="col-md-9"><label class="form-label" for="operationShow">Or choose show</label><select class="form-select" id="operationShow" name="show_id" required><option value="">Choose show…</option>
-                <?php foreach (DB::all('SELECT p.id,p.name,p.start_at FROM projects p WHERE p.deleted_at IS NULL ORDER BY p.start_at DESC,p.name') as $show): ?><option value="<?= (int)$show['id'] ?>" <?= (int)$show['id']===$pid ? 'selected' : '' ?>><?= e($show['name'].' · '.fmt_date($show['start_at'])) ?></option><?php endforeach; ?>
+            <div class="col-md-9"><label class="form-label" for="operationShow">Or pick it from the list</label><select class="form-select" id="operationShow" name="show_id" required><option value="">Choose show…</option>
+                <?php foreach (DB::all('SELECT p.id,p.name,p.start_at FROM projects p WHERE p.deleted_at IS NULL ORDER BY p.start_at DESC,p.name') as $show): ?><option value="<?= (int)$show['id'] ?>"><?= e($show['name'].' · '.fmt_date($show['start_at'])) ?></option><?php endforeach; ?>
             </select></div>
-            <div class="col-md-3 align-self-end"><button class="btn w-100">Open show operations</button></div>
+            <div class="col-md-3 align-self-end"><button class="btn w-100">Open</button></div>
         </form>
     </div>
+    <?php endif; ?>
 </div>
-<?php if ($project): ?>
-<div class="d-flex flex-wrap gap-2 mb-3" aria-label="Operations for selected show">
-    <?php foreach ($enabledSteps as $operation): $label=$labels[$operation]; ?><a class="btn <?= $operation===$scanOperation ? 'btn-primary' : '' ?>" href="<?= e(url('operations/'.$operation,['show_id'=>$pid])) ?>"><?= e($label) ?></a><?php endforeach; ?>
+<?php if ($project && !in_array($scanOperation,$enabledSteps,true)): ?>
+<div class="alert alert-warning" role="alert">
+    <?= e($project['name']) ?> does not use the <?= e($labels[$scanOperation]) ?> step. Its steps are <?= e(implode(' → ',array_map(fn($step)=>$labels[$step],$enabledSteps))) ?>.
+    Open the matching page from the Operations menu<?= can('operations.manage') ? ', or change this show’s steps in Operations › Settings' : '' ?>.
 </div>
-<?php if (can('operations.manage')): ?>
-<details class="card mb-3"><summary class="card-body">Configure this show’s operations</summary><form method="post" class="card-body pt-0">
-    <?= csrf_field() ?><input type="hidden" name="action" value="operation_workflow">
-    <p class="text-secondary">Choose the steps used by this show before its first stock scan. For Pull and Return only, select Pull / prepare and Return, and clear Pick, Dispatch and QC. Skipped stages advance automatically while stock remains held until Return. Return is required; each step can be finished in partial sessions over multiple days.</p>
-    <div class="d-flex flex-wrap gap-3 mb-3"><?php foreach (projects_operation_labels() as $step=>$label): ?><label class="form-check"><input class="form-check-input" type="checkbox" name="steps[]" value="<?= e($step) ?>" <?= in_array($step,$enabledSteps,true) ? 'checked' : '' ?> <?= $step==='return' ? 'disabled' : '' ?>><span class="form-check-label"><?= e($label) ?></span></label><?php endforeach; ?></div>
-    <input type="hidden" name="steps[]" value="return">
-    <button class="btn btn-sm" type="submit">Save show steps</button>
-</form></details>
-<?php endif; ?>
-<div class="card"><div class="card-header"><h3 class="card-title">2. <?= e($labels[$scanOperation]) ?> stock for <?= e($project['name']) ?></h3>
-    <?php if (can('projects.view')): ?><a class="btn btn-sm ms-auto" href="<?= e(url('projects/shows/'.$pid,['tab'=>'order'])) ?>">Open product order</a><?php endif; ?>
+<?php elseif ($project): ?>
+<div class="card"><div class="card-header"><h3 class="card-title"><?= e($labels[$scanOperation]) ?></h3>
+    <?php if (can('projects.view')): ?><a class="btn btn-sm ms-auto" href="<?= e(url('projects/shows/'.$pid,['tab'=>'order'])) ?>">View product order</a><?php endif; ?>
 </div><?php require APP_ROOT . '/modules/projects/shows/_tab_scan.php'; ?></div>
 <?php endif; ?>
