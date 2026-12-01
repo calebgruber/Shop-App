@@ -929,7 +929,9 @@
     function signedOut() {
         stopped = true;
         var next = liveNextPath(location.pathname, cfg.base || '');
-        location.assign(cfg.login + (next ? '?next=' + encodeURIComponent(next) : ''));
+        var login = String(cfg.login || '/');
+        if (login.charAt(0) !== '/' || login.charAt(1) === '/' || login.indexOf('\\') !== -1) { login = '/'; }
+        location.assign(new URL(login + (next ? '?next=' + encodeURIComponent(next) : ''), location.origin).href);
     }
     function interval() { return doc.hidden ? HIDDEN_MS : VISIBLE_MS; }
     function schedule(ms) {
