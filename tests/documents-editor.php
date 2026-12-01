@@ -36,6 +36,7 @@ foreach (['id="document-editor"', 'data-preview-url=', 'id="document-palette"', 
     'id="document-live-preview"', 'id="document-stage"', 'id="document-preview-status"', 'role="status"', 'id="document-sample-show"', '>Example data (with changes',
     'data-tab="page"', 'data-tab="header"', 'data-tab="table"', 'data-tab="changes"', 'data-tab="selected"', 'role="tablist"',
     'data-header-style="band"', 'data-header-style="split"', 'data-style="show_logo"', 'data-style="show_notes"', 'data-style="notes_column"', 'data-style="highlight_changes"',
+    'data-appearance-preset="ocean"', 'data-appearance-preset="paper"',
     'data-style="table_header_mode"', 'data-style-array="reference_labels"', 'data-block-action="up"', 'data-block-action="delete"', 'id="document-definition"'] as $needle) {
     $check(str_contains($html, $needle), 'editor page contains ' . $needle);
 }
@@ -57,6 +58,7 @@ const ok = (fn, label) => { try { fn(); checks++; } catch (e) { console.error('F
 const core = api.createCore(initial);
 const blocks = () => core.definition().blocks.map(b => b.type);
 const start = blocks();
+ok(() => { const before = JSON.stringify(core.definition().blocks); const logo = core.definition().styles.show_logo; core.applyPreset('forest'); assert.equal(core.definition().styles.accent, initial.presets.forest.styles.accent); assert.equal(JSON.stringify(core.definition().blocks), before); assert.equal(core.definition().styles.show_logo, logo); assert.throws(() => core.applyPreset('missing')); }, 'presets change only appearance and reject unknown keys');
 ok(() => assert.ok(start.includes('items') && start.includes('heading')), 'default template has heading and items');
 ok(() => { const at = core.addBlock('logo', 0); assert.equal(at, 0); assert.equal(blocks()[0], 'logo'); }, 'palette adds a logo block at the top');
 ok(() => { const at = core.addBlock('spacer'); assert.equal(blocks()[at], 'spacer'); assert.equal(core.definition().blocks[at].sizing.min_height, 32); }, 'spacer gets a default height');

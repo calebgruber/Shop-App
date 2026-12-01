@@ -197,7 +197,14 @@ with restricted financial predicates cannot run or reveal those predicates until
    restored, so their saved values are not exposed or overwritten. Install migration
    `0010_custom_reports.sql` (also included in `schema.sql`); it is safe to rerun.
 
-7. Open **Reports › Documents** to select the show, revision or operation and export paperwork. **Templates** provides
+7. Standard reports have a **Print template** selector alongside their results. Choose the built-in Report
+   template or a saved Report template to open a clean browser print/save-as-PDF page. The current filters and
+   sort order are retained; the printed table includes totals, summary, filter context and notes. Printing keeps
+   the report's normal view/dataset permissions; server PDF additionally requires `reports.export` and is limited
+   to 2,000 rows. CSV remains available separately with `reports.export`. Charts are not reproduced in print.
+   The Report default in **Templates** selects the initial choice; an explicit choice takes precedence.
+
+8. Open **Reports › Documents** to select the show, revision or operation and export paperwork. **Templates** provides
    a visual block editor, drag ordering and live preview, modern boxed headers and detailed equipment-table controls:
    column widths, cell padding, row height, alternating backgrounds and header/category colours.
    Built-ins use compact white paperwork: business/address, centred show and title/real totals,
@@ -221,7 +228,12 @@ with restricted financial predicates cannot run or reveal those predicates until
    by each nonzero independent minimum. Physical pick-list print links use the same style templates
    while retaining individual stock tags, serials, comments, Out/In checks and delivery/mass information.
    Preview, HTML/browser print and PDF use the same sizing rules without flex/grid.
-   Starter templates cover pull sheets, shop orders, operation receipts, invoices and rental receipts.
+   Starter templates cover reports, pull sheets, shop orders, operation receipts, invoices and rental receipts.
+   Report templates preview realistic generic rows rather than show data, and support the same header styles,
+   logo, positioning, block sizing, colours and table spacing. Column labels come from the report itself; show-only
+   barcode and equipment-specific options do not create data in reports. Ten appearance presets offer editable
+   colour, header, font and spacing combinations for both show and report templates. Applying one changes only
+   appearance fields, retaining content and positions; save the template to persist it.
    Customer-facing quantities combine required and spare, grouped by category with unit prices and totals.
    **Reports › Templates** sets a default template per action (for example pick or return receipts); receipts use it
    unless a template is chosen explicitly, falling back to the built-in. Header and text blocks can optionally use a

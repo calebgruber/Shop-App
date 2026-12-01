@@ -21,7 +21,7 @@ require_once APP_ROOT . '/app/lib/ProductionContact.php';
 const REPORT_SLUG_RE = '/^[a-z0-9][a-z0-9-]{1,60}$/';
 const REPORT_FILTER_TYPES = ['date', 'daterange', 'select', 'multiselect', 'text', 'switch'];
 const REPORT_COLUMN_TYPES = ['text', 'money', 'date', 'datetime', 'number', 'badge', 'link', 'percent'];
-const REPORT_RESERVED_PARAMS = ['r', 'export', 'sort', 'dir', 'page', '_route', '_csrf', 'action'];
+const REPORT_RESERVED_PARAMS = ['r', 'export', 'template', 'sort', 'dir', 'page', '_route', '_csrf', 'action'];
 
 /** Category meta (icon + colour). Unknown categories fall back to the reports colour. */
 function reports_categories(): array

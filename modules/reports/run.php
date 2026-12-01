@@ -1,6 +1,7 @@
 <?php
 defined('APP_ROOT') || exit;
 require_once __DIR__ . '/_lib.php';
+require_once __DIR__ . '/_documents.php';
 
 $def = report_get(str_in('r', 80, 'get')) ?? abort(404, 'That report does not exist.');
 if (!report_can_run($def)) {
@@ -30,11 +31,45 @@ if ($result !== null && query('export') === 'csv') {
     audit('report.export', 'report', null, ['slug' => $def['slug'], 'filters' => $summaryText]);
     report_export_csv($def, $result);
 }
+if (in_array(query('export'), ['print', 'pdf'], true)) {
+    if ($result === null) {
+        abort(503, 'This report could not be run.');
+    }
+    if (query('export') === 'pdf') {
+        require_perm('reports.export');
+    }
+    $key = query('template');
+    if (!is_string($key) || $key === '') {
+        abort(422, 'Choose a report template.');
+    }
+    $template = document_template($key);
+    if ($template['kind'] !== 'report') {
+        abort(403, 'Choose a report template.');
+    }
+    header('Cache-Control: private, no-store');
+    [$rows] = report_sort($result);
+    $data = ['mode' => 'report', 'show' => $def['title'], 'business' => setting('business.name', 'RMS'),
+        'business_address' => setting('business.address', ''), 'reference' => 'Generated ' . date('Y-m-d H:i:s'),
+        'columns' => $result['columns'], 'rows' => $rows, 'totals' => $result['totals'], 'summary' => $result['summary'], 'report_money_authorized' => true,
+        'filters' => $summaryText, 'note' => $result['note']];
+    if (query('export') === 'pdf') {
+        audit('report.export', 'report', null, ['slug' => $def['slug'], 'format' => 'pdf', 'filters' => $summaryText]);
+        document_pdf($template['definition'], $data, $def['slug']);
+    }
+    page(['title' => $def['title'], 'layout' => false]);
+    ?>
+    <!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title><?= e($def['title']) ?></title><style><?= file_get_contents(__DIR__ . '/documents.css') ?></style></head><body class="document-print">
+    <div class="document-print-tools"><button type="button" id="report-print-button">Print / save as PDF</button></div>
+    <?= document_render($template['definition'], $data) ?>
+    <script nonce="<?= e(csp_nonce()) ?>">document.getElementById('report-print-button').addEventListener('click', () => window.print()); window.print();</script>
+    </body></html>
+    <?php
+    return;
+}
 report_recent_push($def, $filterQuery, $summaryText);
 
 $isFav = in_array($def['slug'], report_favourites(), true);
-$actions = post_button(report_url($def['slug']), $isFav ? 'Favourite' : 'Add to favourites', $isFav ? 'star-filled' : 'star', $isFav ? 'btn-yellow' : 'btn-outline-yellow', ['action' => 'favourite'], null)
-    . ' <a href="#" class="btn" data-print>' . icon('printer') . ' Print</a>';
+$actions = post_button(report_url($def['slug']), $isFav ? 'Favourite' : 'Add to favourites', $isFav ? 'star-filled' : 'star', $isFav ? 'btn-yellow' : 'btn-outline-yellow', ['action' => 'favourite'], null);
 if (can('reports.export') && $result !== null) {
     $actions .= ' ' . btn('Export CSV', url_with(['export' => 'csv']), 'file-spreadsheet', 'btn-primary', ['data-no-loader' => true]);
 }
@@ -70,6 +105,24 @@ page([
 <?php if ($result === null): ?>
     <div class="alert alert-danger"><?= icon('alert-triangle', 'me-2') ?>This report could not be run. The error has been logged. Please tell an administrator.</div>
 <?php else: ?>
+    <?php
+    $reportTemplates = DB::all('SELECT id,name FROM document_templates WHERE kind=? ORDER BY name', ['report']);
+    $defaultTemplate = document_default_key('report');
+    $printParams = ['r' => $def['slug']] + $filterQuery;
+    foreach (['sort', 'dir'] as $param) {
+        if (is_string(query($param)) && query($param) !== '') $printParams[$param] = query($param);
+    }
+    ?>
+    <form method="get" action="<?= e(url('reports/run')) ?>" target="_blank" class="card mb-3 d-print-none" data-no-loader>
+        <div class="card-body d-flex flex-wrap gap-2 align-items-end">
+            <?php foreach ($printParams as $param => $value): ?>
+                <?php if (is_array($value)): foreach ($value as $item): ?><input type="hidden" name="<?= e($param) ?>[]" value="<?= e((string) $item) ?>"><?php endforeach; else: ?><input type="hidden" name="<?= e($param) ?>" value="<?= e((string) $value) ?>"><?php endif; ?>
+            <?php endforeach; ?>
+            <div><label class="form-label" for="report-template">Print template</label><select class="form-select" id="report-template" name="template"><option value="builtin:report">Built-in · Report</option><?php foreach ($reportTemplates as $template): ?><option value="<?= (int) $template['id'] ?>" <?= $defaultTemplate === (string) $template['id'] ? 'selected' : '' ?>><?= e($template['name']) ?></option><?php endforeach; ?></select></div>
+            <button type="submit" class="btn" name="export" value="print"><?= icon('printer') ?> Print / save PDF</button>
+            <?php if (can('reports.export') && document_pdf_available()): ?><button type="submit" class="btn btn-primary" name="export" value="pdf">Download PDF</button><?php endif; ?>
+        </div>
+    </form>
     <?php if ($result['summary']): ?>
         <div class="row row-deck row-cards mb-3">
             <?php foreach ($result['summary'] as $s): ?>

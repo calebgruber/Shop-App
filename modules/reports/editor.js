@@ -148,6 +148,11 @@
                 }
                 return styles[field];
             },
+            applyPreset(key) {
+                const preset = (initial.presets || {})[key];
+                if (!preset) throw new Error('Unknown appearance preset.');
+                Object.entries(preset.styles).forEach(([field, value]) => core.setStyle(field, value));
+            },
             setStyleArray(field, index, value) {
                 const list = definition.styles[field];
                 if (!Array.isArray(list) || index < 0 || index >= list.length) throw new Error('Unknown setting ' + field);
@@ -564,6 +569,12 @@
             fillStyles();
             changed(true);
         }));
+        form.querySelectorAll('[data-appearance-preset]').forEach(button => button.addEventListener('click', () => {
+            if (attempt(() => core.applyPreset(button.dataset.appearancePreset))) {
+                fillStyles();
+                changed();
+            }
+        }));
         fillStyles();
 
         // ---- Inspector: selected block / element -------------------------------------------------------
@@ -663,7 +674,11 @@
 
         // ---- Data source, kind, save -------------------------------------------------------------------
         if (showSelect) showSelect.addEventListener('change', () => { setStatus('Loading preview data…', false); queue.schedule(true); });
-        kindSelect.addEventListener('change', () => queue.schedule(true));
+        const updateSamplePicker = () => {
+            if (showSelect) showSelect.disabled = kindSelect.value === 'report';
+        };
+        updateSamplePicker();
+        kindSelect.addEventListener('change', () => { updateSamplePicker(); queue.schedule(true); });
         form.addEventListener('submit', event => {
             sync();
             const problem = core.validate();

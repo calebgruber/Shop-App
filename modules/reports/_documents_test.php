@@ -51,6 +51,59 @@ CREATE TABLE project_order_revisions(id INTEGER PRIMARY KEY,project_id INTEGER,r
 CREATE TABLE project_asset_operations(id INTEGER PRIMARY KEY,project_id INTEGER,asset_id INTEGER,operation TEXT,quantity INTEGER,receipt_json TEXT,created_at TEXT);
 CREATE TABLE document_templates(id INTEGER PRIMARY KEY,name TEXT,kind TEXT,definition_json TEXT,version INTEGER);");
 $_SESSION = ['user_id' => 1, 'pw_fingerprint' => password_fingerprint('fixture')];
+foreach ($argv as $arg) {
+    if (!str_starts_with($arg, '--report-route=')) continue;
+    $mode = substr($arg, strlen('--report-route='));
+    require_once APP_ROOT . '/app/lib/Modules.php';
+    DB::update('roles', ['permissions' => json_encode($mode === 'denied' ? ['reports.view'] : ['reports.view', 'projects.view'])], ['id' => 1]);
+    if ($mode === 'finance') {
+        $data = document_report_sample_data();
+        $data['columns']['value'] = ['label' => 'Sensitive value', 'type' => 'money'];
+        $data['rows'][0]['value'] = 1234;
+        $restricted = document_render(document_defaults('report'), $data);
+        $data['report_money_authorized'] = true;
+        $authorized = document_render(document_defaults('report'), $data);
+        DB::insert('settings', ['key' => 'business.values_enabled', 'value' => '0']);
+        setting('__flush__');
+        $disabled = document_render(document_defaults('report'), $data);
+        echo json_encode(['restricted' => $restricted, 'authorized' => $authorized, 'disabled' => $disabled]);
+        exit;
+    }
+    $pdo->sqliteCreateFunction('NOW', fn () => '2026-01-01 00:00:00');
+    $pdo->exec("ALTER TABLE projects ADD COLUMN status_id INTEGER;
+        ALTER TABLE projects ADD COLUMN type_id INTEGER;
+        CREATE TABLE project_statuses(id INTEGER PRIMARY KEY,name TEXT,color TEXT,sort_order INTEGER);
+        INSERT INTO project_statuses VALUES(1,'Alpha','#123456',1),(2,'Zulu','#123456',2);
+        CREATE TABLE project_types(id INTEGER PRIMARY KEY,name TEXT,color TEXT,sort_order INTEGER);
+        UPDATE projects SET status_id=1 WHERE id=1;
+        INSERT INTO projects(id,name,start_at,end_at,archived,status_id) VALUES(2,'Second','2026-01-01','2026-01-02',0,2);");
+    $_SERVER['REQUEST_METHOD'] = 'GET';
+    $_GET = ['r' => 'projects-by-status', 'period_from' => '2026-01-01', 'period_to' => '2026-12-31',
+        'sort' => 'status', 'dir' => 'desc', 'export' => $mode === 'pdf' ? 'pdf' : 'print',
+        'template' => $mode === 'mismatch' ? 'builtin:pull-sheet' : ($mode === 'invalid' ? '1 OR 1=1' : 'builtin:report')];
+    if ($mode === 'screen' || $mode === 'custom') {
+        $pdo->exec('CREATE TABLE document_template_defaults(kind TEXT PRIMARY KEY,template_key TEXT,updated_by INTEGER,updated_at TEXT)');
+        $definition = document_defaults('report');
+        $definition['blocks'][0]['text'] = 'Custom report heading';
+        DB::insert('document_templates', ['id' => 80, 'name' => 'Report look', 'kind' => 'report', 'definition_json' => json_encode($definition), 'version' => 1]);
+        document_set_default('report', '80');
+        if ($mode === 'screen') {
+            unset($_GET['export'], $_GET['template']);
+        } else {
+            $_GET['template'] = '80';
+        }
+    }
+    ob_start();
+    try {
+        require __DIR__ . '/run.php';
+        $body = ob_get_clean();
+        echo json_encode(['status' => 200, 'html' => $body]);
+    } catch (HttpException $ex) {
+        ob_end_clean();
+        echo json_encode(['status' => $ex->status]);
+    }
+    exit;
+}
 if (in_array('--values-disabled', $argv, true)) {
     DB::insert('settings', ['key' => 'business.values_enabled', 'value' => '0']);
     setting('__flush__');
@@ -1073,5 +1126,72 @@ doc_check('preview endpoint renders the chosen show', ($show['source'] ?? '') ==
 doc_check('preview endpoint requires POST, CSRF and template permission', ($get['ok'] ?? null) === false && ($csrf['ok'] ?? null) === false
     && str_contains($csrf['error'] ?? '', 'session') && ($denied['ok'] ?? null) === false && !isset($denied['html']));
 doc_check('preview endpoint reports validation errors', ($bad['ok'] ?? null) === false && ($bad['error'] ?? '') !== '');
+$report = document_report_sample_data();
+$report['rows'][0]['project']['label'] = '<script>alert(1)</script>';
+$report['filters'] = 'Name: <event>';
+$report['note'] = 'Note <unsafe>';
+$report['summary'] = [['label' => '<Summary>', 'value' => '20 & more']];
+$reportDef = document_defaults('report');
+$reportHtml = document_render($reportDef, $report, ['editor' => true]);
+doc_check('report prints escaped link and badge labels, filters, note and summary', str_contains($reportHtml, '&lt;script&gt;alert(1)&lt;/script&gt;')
+    && !str_contains($reportHtml, '<script>') && str_contains($reportHtml, 'Confirmed') && str_contains($reportHtml, 'Name: &lt;event&gt;')
+    && str_contains($reportHtml, 'Note &lt;unsafe&gt;') && str_contains($reportHtml, '&lt;Summary&gt;: 20 &amp; more'));
+doc_check('report table includes formatted numbers, percentage and totals', str_contains($reportHtml, '75.0%') && str_contains($reportHtml, '<tfoot>') && str_contains($reportHtml, '>20</td>'));
+doc_check('report uses report labels, not equipment or barcode', str_contains($reportHtml, 'Results') && str_contains($reportHtml, 'Rows: 2') && !str_contains($reportHtml, 'Equipment quantities') && !str_contains($reportHtml, 'Show barcode'));
+doc_check('report cells format dates and datetime', document_report_cell(['type' => 'date'], '2026-01-03') === e(fmt_date('2026-01-03'))
+    && document_report_cell(['type' => 'datetime'], '2026-01-03 14:15:00') === e(fmt_date('2026-01-03 14:15:00', true)));
+$reportDef['styles']['header_style'] = 'band';
+$reportDef['styles']['show_logo'] = true;
+$reportDef['styles']['cell_padding'] = 13;
+$styledReport = document_render($reportDef, $report, ['editor' => true]);
+doc_check('report honors header, logo placeholder, padding and editor hooks', str_contains($styledReport, 'document-header-band') && str_contains($styledReport, 'document-logo-placeholder')
+    && str_contains($styledReport, 'padding:13px 13px') && str_contains($styledReport, 'data-block-type="items"'));
+$reportDef['blocks'][0]['layout'] = document_element_defaults('heading');
+$reportDef['blocks'][0]['layout']['elements'][0]['x'] = 10;
+$positionedReport = document_render($reportDef, $report, ['editor' => true]);
+doc_check('report preview and output honor free positioning and row label', str_contains($positionedReport, 'data-element-key="business"') && str_contains($positionedReport, 'left:10%')
+    && str_contains($positionedReport, 'Rows: 2') && !str_contains($positionedReport, 'Total quantity'));
+$reportPreview = document_preview_payload(json_encode($reportDef), 'report', 1);
+doc_check('report preview uses generic example even with a show selected', $reportPreview['source'] === 'example' && str_contains($reportPreview['html'], 'Summer festival') && str_contains($reportPreview['html'], 'data-element-key="business"'));
+doc_check('report cannot be used as a show document', !document_can_view('report'));
+DB::insert('document_templates', ['id' => 80, 'name' => 'Report look', 'kind' => 'report', 'definition_json' => json_encode($reportDef), 'version' => 1]);
+document_set_default('report', '80');
+doc_check('report template kind persists and has an independent default', document_template('default:report')['kind'] === 'report' && document_default_key('report') === '80');
+try {
+    document_set_default('report', '60');
+    doc_check('report default rejects a show template', false);
+} catch (InvalidArgumentException) {
+    doc_check('report default rejects a show template', true);
+}
+foreach (document_appearance_presets() as $key => $preset) {
+    $look = document_defaults('report');
+    $look['styles'] = array_replace($look['styles'], $preset['styles']);
+    doc_check('appearance preset validates ' . $key, document_definition($look)['styles']['accent'] === $preset['styles']['accent']);
+}
+$route = static function (string $mode): array {
+    $process = proc_open([PHP_BINARY, __FILE__, '--report-route=' . $mode], [0 => ['pipe', 'r'], 1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes, APP_ROOT);
+    fclose($pipes[0]);
+    $out = stream_get_contents($pipes[1]);
+    $err = stream_get_contents($pipes[2]);
+    fclose($pipes[1]);
+    fclose($pipes[2]);
+    $status = proc_close($process);
+    return ['data' => json_decode($out, true), 'error' => $err, 'exit' => $status];
+};
+$routePrint = $route('print');
+$routeHtml = $routePrint['data']['html'] ?? '';
+doc_check('standard report print needs no export permission and preserves sort and filters', ($routePrint['data']['status'] ?? 0) === 200
+    && $routePrint['error'] === '' && str_contains($routeHtml, 'Filters:') && str_contains($routeHtml, 'Summary')
+    && strpos($routeHtml, '>Zulu</td>') !== false && strpos($routeHtml, '>Alpha</td>') !== false
+    && strpos($routeHtml, '>Zulu</td>') < strpos($routeHtml, '>Alpha</td>') && str_contains($routeHtml, '<tfoot>') && !str_contains($routeHtml, 'data-chart='));
+doc_check('saved report templates are selectable and used for printing',
+    str_contains($route('screen')['data']['html'] ?? '', '<option value="80" selected>Report look</option>')
+    && str_contains($route('custom')['data']['html'] ?? '', 'Custom report heading'));
+doc_check('standard report rejects invalid and cross-kind templates', ($route('invalid')['data']['status'] ?? 0) === 404 && ($route('mismatch')['data']['status'] ?? 0) === 403);
+doc_check('standard report requires dataset access and PDF export permission', ($route('denied')['data']['status'] ?? 0) === 403 && ($route('pdf')['data']['status'] ?? 0) === 403);
+$finance = $route('finance')['data'] ?? [];
+doc_check('generic report retains financial gate while authorized standard data respects values policy',
+    !str_contains($finance['restricted'] ?? '', 'Sensitive value') && str_contains($finance['authorized'] ?? '', 'Sensitive value')
+    && !str_contains($finance['disabled'] ?? '', 'Sensitive value'));
 echo "$checks checks, $fail failures\n";
 exit($fail ? 1 : 0);

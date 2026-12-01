@@ -51,8 +51,8 @@ if (is_post()) {
     }
 }
 $definition = document_definition($definition);
-$sample = document_sample_data();
-$finance = (bool) $sample['finance'];
+$sample = $kind === 'report' ? document_report_sample_data() : document_sample_data();
+$finance = values_enabled() && can('projects.finance');
 $shows = document_preview_shows();
 $styles = $definition['styles'];
 page(['title' => $id ? 'Edit template' : 'New template', 'pretitle' => 'Reports · Templates', 'back' => url('reports/templates'), 'menu' => 'templates']);
@@ -101,6 +101,13 @@ $blockIcons = ['heading' => 'layout-navbar', 'text' => 'align-left', 'details' =
         <div class="doc-palette-list" role="group" aria-label="Header style presets">
         <?php foreach (document_header_styles() as $value => $label): ?>
             <button type="button" class="doc-preset" data-header-style="<?= e($value) ?>" aria-pressed="false"><span class="doc-preset-swatch doc-preset-<?= e($value) ?>" aria-hidden="true"></span><span><?= e($label) ?></span></button>
+        <?php endforeach; ?>
+        </div>
+        <h3 class="doc-editor-heading mt-3">Appearance presets</h3>
+        <p class="small text-secondary">Apply a look, then fine-tune its colours and spacing. Blocks and positions are retained.</p>
+        <div class="doc-palette-list" role="group" aria-label="Appearance presets">
+        <?php foreach (document_appearance_presets() as $key => $preset): ?>
+            <button type="button" class="doc-preset" data-appearance-preset="<?= e($key) ?>"><span class="doc-preset-swatch" style="background:<?= e($preset['styles']['accent']) ?>" aria-hidden="true"></span><span><?= e($preset['name']) ?></span></button>
         <?php endforeach; ?>
         </div>
     </aside>
@@ -208,5 +215,5 @@ $blockIcons = ['heading' => 'layout-navbar', 'text' => 'align-left', 'details' =
     </aside>
 </div>
 </form>
-<script nonce="<?= e(csp_nonce()) ?>" type="application/json" id="document-editor-data"><?= json_encode(['definition' => $definition, 'finance' => $finance, 'blockTypes' => document_block_types(), 'elementKeys' => document_element_keys(), 'elementDefaults' => array_filter(array_combine(array_keys(document_element_keys()), array_map('document_element_defaults', array_keys(document_element_keys())))), 'blockDefaults' => document_block_defaults()], JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT | JSON_THROW_ON_ERROR) ?></script>
+<script nonce="<?= e(csp_nonce()) ?>" type="application/json" id="document-editor-data"><?= json_encode(['definition' => $definition, 'finance' => $finance, 'presets' => document_appearance_presets(), 'blockTypes' => document_block_types(), 'elementKeys' => document_element_keys(), 'elementDefaults' => array_filter(array_combine(array_keys(document_element_keys()), array_map('document_element_defaults', array_keys(document_element_keys())))), 'blockDefaults' => document_block_defaults()], JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT | JSON_THROW_ON_ERROR) ?></script>
 <script nonce="<?= e(csp_nonce()) ?>"><?= file_get_contents(__DIR__ . '/../editor.js') ?></script>
