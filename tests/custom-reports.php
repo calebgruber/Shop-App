@@ -68,6 +68,75 @@ function report_reject(string $name, callable $call): void {
     try { $call(); report_check($name, false); }
     catch (InvalidArgumentException) { report_check($name, true); }
 }
+if (($sourceMode = array_values(preg_grep('/^--preview-source=/', $argv))[0] ?? null) !== null) {
+    $sourceMode = substr($sourceMode, strlen('--preview-source='));
+    if (in_array($sourceMode, ['dataset-denied', 'templates-denied', 'custom-dataset-denied', 'custom-finance-denied'], true)) {
+        $permissions = ['reports.view'];
+        if ($sourceMode !== 'templates-denied') $permissions[] = 'reports.templates';
+        if (in_array($sourceMode, ['templates-denied', 'custom-finance-denied'], true)) $permissions[] = 'assets.view';
+        DB::update('roles', ['permissions' => json_encode($permissions)], ['id' => 1]);
+    }
+    if (in_array($sourceMode, ['money-disabled', 'financial-source-disabled'], true)) report_test_toggle(false);
+    require APP_ROOT . '/modules/reports/_document_sources.php';
+    $pdo->exec("ALTER TABLE asset_categories ADD COLUMN color TEXT;
+        ALTER TABLE asset_categories ADD COLUMN sort_order INTEGER;
+        ALTER TABLE project_statuses ADD COLUMN is_cancelled INTEGER DEFAULT 0;
+        CREATE TABLE project_assets(project_id INTEGER,asset_id INTEGER);
+        INSERT INTO project_assets VALUES(1,1);");
+    $pdo->sqliteCreateFunction('DATEDIFF', fn ($a, $b) => (int) floor((strtotime($a) - strtotime($b)) / 86400));
+    $pdo->sqliteCreateFunction('LEAST', fn (...$values) => min($values));
+    $pdo->sqliteCreateFunction('GREATEST', fn (...$values) => max($values));
+    $custom = array_replace($base, ['template' => 'builtin:report']);
+    if ($sourceMode === 'equipment-template') $custom['template'] = 'builtin:pull-sheet';
+    if ($sourceMode === 'cap') {
+        for ($i = 4; $i <= 150; $i++) {
+            DB::insert('asset_types', ['id' => $i, 'name' => 'Preview product ' . $i, 'tracking_mode' => 'bulk']);
+        }
+    }
+    $restrictedCustom = array_replace($custom, ['conditions' => [['field' => 'value', 'operator' => 'gt', 'value' => '1']]]);
+    foreach ([2 => [1, $custom], 3 => [2, $custom], 4 => [1, $restrictedCustom]] as $id => [$owner, $definition]) {
+        DB::insert('custom_reports', ['id' => $id, 'name' => 'Source ' . $id, 'definition_json' => json_encode($definition), 'version' => 1, 'created_by' => $owner]);
+    }
+    $_GET = ['unrelated' => 'preserve'];
+    $source = match ($sourceMode) {
+        'custom', 'custom-dataset-denied', 'money-disabled', 'cap', 'equipment-template' => 'custom:2',
+        'owner-denied' => 'custom:3', 'custom-finance-denied' => 'custom:4',
+        'financial-source-disabled' => 'standard:asset-value-by-category',
+        'malformed' => 'standard:../../users',
+        default => 'standard:asset-utilisation',
+    };
+    try {
+        $filters = json_encode(['period_from' => '2026-01-01', 'period_to' => '2026-01-31', 'category' => '1']);
+        if ($sourceMode === 'empty') $filters = '{"period_from":"2027-01-01","period_to":"2027-01-31"}';
+        if ($sourceMode === 'bad-filters') $filters = '{"period_from":';
+        if ($sourceMode === 'large-filters') $filters = str_repeat(' ', 10001);
+        $definition = document_defaults('report');
+        $definition['styles']['report_column_order'] = ['utilisation', 'type', 'value', 'name'];
+        $preview = document_preview_payload(json_encode($definition), 'report', 0, $source, $filters);
+        $queryRestored = $_GET;
+        $editorHtml = '';
+        $customHtml = '';
+        if ($sourceMode === 'standard') {
+            $_GET = ['template' => 'builtin:report', 'preview_report_source' => $source, 'preview_report_filters' => $filters];
+            ob_start();
+            require APP_ROOT . '/modules/reports/templates/edit.php';
+            $editorHtml = ob_get_clean();
+        }
+        if (in_array($sourceMode, ['custom', 'equipment-template'], true)) {
+            $_GET = ['id' => 2];
+            ob_start();
+            require APP_ROOT . '/modules/reports/custom/run.php';
+            $customHtml = ob_get_clean();
+        }
+        echo json_encode(['status' => 200, 'preview' => $preview, 'query' => $queryRestored, 'sources' => document_report_sources(), 'editor' => $editorHtml, 'customPage' => $customHtml,
+            'definition' => DB::value('SELECT definition_json FROM custom_reports WHERE id=2')]);
+    } catch (HttpException $ex) {
+        echo json_encode(['status' => $ex->status]);
+    } catch (InvalidArgumentException $ex) {
+        echo json_encode(['status' => 422]);
+    }
+    exit;
+}
 if (in_array('--restricted', $argv, true)) {
     foreach (custom_report_datasets() as $key => $dataset) {
         report_reject('denied dataset ' . $key, fn () => custom_report_query($base + ['dataset' => $key]));
@@ -146,6 +215,66 @@ foreach (['--csv', '--csv-disabled'] as $mode) {
     report_check('CSV payload and columns ' . $mode, $exit === 0 && $error === '' && count($header) === ($mode === '--csv' ? 2 : 1)
         && ($mode === '--csv' ? str_contains($csv, '777.25') : !str_contains($csv, '777.25')));
     report_check('CSV neutralizes formulas ' . $mode, str_contains($csv, "' =SUM(A1)"));
+}
+foreach (['standard', 'custom', 'dataset-denied', 'templates-denied', 'custom-dataset-denied', 'owner-denied',
+    'custom-finance-denied', 'money-disabled', 'financial-source-disabled', 'malformed', 'bad-filters', 'large-filters', 'empty', 'cap', 'equipment-template'] as $mode) {
+    $process = proc_open([PHP_BINARY, __FILE__, '--preview-source=' . $mode], [0 => ['pipe', 'r'], 1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes, APP_ROOT);
+    fclose($pipes[0]); $output = stream_get_contents($pipes[1]); $error = stream_get_contents($pipes[2]);
+    fclose($pipes[1]); fclose($pipes[2]);
+    $exit = proc_close($process);
+    $response = json_decode($output, true);
+    $expected = match ($mode) {
+        'standard', 'custom', 'money-disabled', 'empty', 'cap', 'equipment-template' => 200,
+        'owner-denied' => 404,
+        'custom-finance-denied', 'malformed', 'bad-filters', 'large-filters' => 422,
+        default => 403,
+    };
+    report_check('actual report preview authorization ' . $mode, $exit === 0 && $error === '' && ($response['status'] ?? null) === $expected);
+    $preview = $response['preview']['html'] ?? '';
+    if ($mode === 'standard') {
+        report_check('actual Asset utilisation fields and filtered rows are reorderable, not sample aliases',
+            str_contains($preview, 'data-column-id="asset_days"') && str_contains($preview, 'data-column-id="utilisation"')
+            && str_contains($preview, 'Wash light') && str_contains($preview, '6.5%')
+            && !str_contains($preview, 'Summer festival') && strpos($preview, '>Utilisation</th>') < strpos($preview, '>Asset type</th>')
+            && ($response['query'] ?? null) === ['unrelated' => 'preserve']);
+        report_check('source picker includes permitted standard and owner-scoped custom sources only',
+            isset($response['sources']['standard:asset-utilisation'], $response['sources']['custom:2'])
+            && !isset($response['sources']['custom:3']));
+        report_check('linked editor starts with actual source and preserves report filter context',
+            str_contains($response['editor'], 'value="standard:asset-utilisation" selected')
+            && str_contains($response['editor'], 'data-column-id="asset_days"')
+            && str_contains($response['editor'], 'id="document-report-filters" value="{&quot;period_from&quot;:&quot;2026-01-01&quot;')
+            && str_contains($response['editor'], 'Wash light'));
+    }
+    if ($mode === 'custom') {
+        report_check('custom report previews reorder actual owned fields with real values',
+            str_contains($preview, 'Wash light') && str_contains($preview, '777.25')
+            && strpos($preview, '>Replacement value</th>') < strpos($preview, '>Product</th>')
+            && str_contains($response['customPage'], 'Edit print layout with these report columns')
+            && str_contains($response['customPage'], 'preview_report_source=custom%3A2'));
+    }
+    if ($mode === 'money-disabled') {
+        report_check('custom preview omits disabled money without altering saved fields or offering restricted predicates',
+            str_contains($preview, 'Wash light') && !str_contains($preview, '777.25') && !str_contains($preview, 'data-column-id="value"')
+            && in_array('value', json_decode($response['definition'], true)['fields'], true)
+            && !isset($response['sources']['custom:4'], $response['sources']['standard:asset-value-by-category']));
+    }
+    if ($mode === 'empty') {
+        report_check('empty actual reports retain their real column metadata without sample substitutions',
+            str_contains($preview, 'data-column-id="asset_days"') && str_contains($preview, 'No matching records.')
+            && !str_contains($preview, 'Summer festival') && !str_contains($preview, 'Wash light'));
+    }
+    if ($mode === 'cap') {
+        preg_match('/<tbody>(.*?)<\/tbody>/s', $preview, $body);
+        report_check('custom preview caps actual rows without changing saved report limits',
+            substr_count($body[1] ?? '', '<tr>') === 100 && json_decode($response['definition'], true)['limit'] === 500);
+    }
+    if ($mode === 'equipment-template') {
+        report_check('custom equipment templates are never silently replaced when opening a report layout',
+            str_contains($response['customPage'], 'Create Report layout with these columns')
+            && str_contains($response['customPage'], 'The existing template is unchanged.')
+            && json_decode($response['definition'], true)['template'] === 'builtin:pull-sheet');
+    }
 }
 echo "$checks checks, $failed failures\n";
 exit($failed ? 1 : 0);

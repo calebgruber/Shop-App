@@ -121,6 +121,9 @@ page([
             <div><label class="form-label" for="report-template">Print template</label><select class="form-select" id="report-template" name="export[template]"><option value="builtin:report">Built-in · Report</option><?php foreach ($reportTemplates as $template): ?><option value="<?= (int) $template['id'] ?>" <?= $defaultTemplate === (string) $template['id'] ? 'selected' : '' ?>><?= e($template['name']) ?></option><?php endforeach; ?></select></div>
             <button type="submit" class="btn" name="export[format]" value="print"><?= icon('printer') ?> Print / save PDF</button>
             <?php if (can('reports.export') && document_pdf_available()): ?><button type="submit" class="btn btn-primary" name="export[format]" value="pdf">Download PDF</button><?php endif; ?>
+            <?php if (can('reports.templates')): ?><a class="btn" href="<?= e(url('reports/templates/edit', ['template' => $defaultTemplate,
+                'preview_report_source' => 'standard:' . $def['slug'],
+                'preview_report_filters' => json_encode($filterQuery + ['sort' => str_in('sort', 64, 'get'), 'dir' => str_in('dir', 4, 'get')], JSON_THROW_ON_ERROR)])) ?>">Edit default print layout</a><?php endif; ?>
         </div>
     </form>
     <?php if ($result['summary']): ?>

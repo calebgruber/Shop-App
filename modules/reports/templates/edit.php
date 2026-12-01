@@ -1,6 +1,7 @@
 <?php
 defined('APP_ROOT') || exit;
 require_once __DIR__ . '/../_documents.php';
+require_once __DIR__ . '/../_document_sources.php';
 if (!can('reports.view') || !can('reports.templates')) {
     abort(403);
 }
@@ -13,6 +14,8 @@ $id = (int) $t['id'];
 $name = $id ? $t['name'] : $t['name'] . ' (custom)';
 $kind = $t['kind'];
 $definition = $t['definition'];
+$reportSource = str_in('preview_report_source', 90, is_post() ? 'post' : 'get');
+$reportFiltersJson = is_post() ? input('preview_report_filters', '{}') : query('preview_report_filters', '{}');
 $error = '';
 if (is_post()) {
     if (!csrf_valid()) {
@@ -21,6 +24,7 @@ if (is_post()) {
     $name = str_in('name', 190);
     $kind = str_in('kind', 40);
     try {
+        document_report_preview_filters($reportFiltersJson);
         if ($name === '' || !isset(document_visible_kinds()[$kind])) {
             throw new InvalidArgumentException('Enter a name and supported document type.');
         }
@@ -45,13 +49,32 @@ if (is_post()) {
             return $saved;
         });
         flash('success', 'Template saved.');
-        redirect('reports/templates/edit', ['template' => $savedId]);
+        redirect('reports/templates/edit', ['template' => $savedId, 'preview_report_source' => $reportSource, 'preview_report_filters' => $reportFiltersJson]);
     } catch (InvalidArgumentException $ex) {
         $error = $ex->getMessage();
     }
 }
 $definition = document_definition($definition);
+try {
+    document_report_preview_filters($reportFiltersJson);
+} catch (InvalidArgumentException $ex) {
+    abort(422, $ex->getMessage());
+}
 $sample = $kind === 'report' ? document_report_sample_data() : document_sample_data();
+$reportSources = document_report_sources();
+if ($kind === 'report' && $reportSource !== '') {
+    try {
+        $sample = document_report_preview_data($reportSource, $reportFiltersJson);
+        $reportSources[$reportSource] ??= $sample['show'];
+    } catch (HttpException $ex) {
+        throw $ex;
+    } catch (InvalidArgumentException $ex) {
+        abort(422, $ex->getMessage());
+    } catch (Throwable $ex) {
+        error_log('Document editor report source failed: ' . $ex->getMessage());
+        $error = 'This report source could not be run. Demonstration data is shown; choose another source or retry.';
+    }
+}
 $finance = values_enabled() && can('projects.finance');
 $shows = document_preview_shows();
 $styles = $definition['styles'];
@@ -81,10 +104,12 @@ $blockIcons = ['heading' => 'layout-navbar', 'text' => 'align-left', 'details' =
 <?php if ($error): ?><div class="alert alert-danger"><?= e($error) ?></div><?php endif; ?>
 <form method="post" id="document-editor" class="doc-editor" data-preview-url="<?= e(url('reports/templates/preview')) ?>">
 <?= csrf_field() ?><input type="hidden" name="version" value="<?= (int) $t['version'] ?>"><input type="hidden" name="definition_json" id="document-definition">
+<input type="hidden" name="preview_report_filters" id="document-report-filters" value="<?= e($reportFiltersJson) ?>">
 <div class="doc-editor-topbar">
     <div class="doc-editor-topbar-field"><label class="form-label small mb-1" for="template-name">Template name</label><input class="form-control form-control-sm" id="template-name" name="name" value="<?= e($name) ?>" maxlength="190" required></div>
     <div class="doc-editor-topbar-field"><label class="form-label small mb-1" for="template-kind">Document type</label><select class="form-select form-select-sm" id="template-kind" name="kind"><?php foreach (document_visible_kinds() as $k => $label): ?><option value="<?= e($k) ?>" <?= $kind === $k ? 'selected' : '' ?>><?= e($label) ?></option><?php endforeach; ?></select></div>
     <div class="doc-editor-topbar-field"><label class="form-label small mb-1" for="document-sample-show">Preview data</label><select class="form-select form-select-sm" id="document-sample-show" aria-describedby="document-preview-status"><option value="0">Example data (with changes &amp; notes)</option><?php foreach ($shows as $show): ?><option value="<?= (int) $show['id'] ?>"><?= e($show['name'] . ' · #' . $show['id'] . ($show['start_at'] ? ' · ' . fmt_date($show['start_at']) : '')) ?></option><?php endforeach; ?></select></div>
+    <div class="doc-editor-topbar-field" id="document-report-source-field"><label class="form-label small mb-1" for="document-report-source">Report source</label><select class="form-select form-select-sm" id="document-report-source" name="preview_report_source" aria-describedby="document-preview-status"><option value="">Example report (demonstration fields)</option><?php foreach ($reportSources as $source => $label): ?><option value="<?= e($source) ?>" <?= $reportSource === $source ? 'selected' : '' ?>><?= e($label) ?></option><?php endforeach; ?></select></div>
     <div class="doc-editor-topbar-actions"><button class="btn btn-primary" type="submit">Save template</button></div>
 </div>
 <noscript><p class="text-danger">JavaScript is required for this visual editor. Existing templates remain usable from Documents.</p></noscript>

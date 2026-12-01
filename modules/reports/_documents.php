@@ -1611,7 +1611,7 @@ function document_preview_shows(int $limit = 200): array
  * Server-rendered editor preview (identical markup to print/PDF plus editor hooks).
  * Throws InvalidArgumentException (422) for bad input; HttpException for permission failures.
  */
-function document_preview_payload(mixed $raw, mixed $kind, int $showId): array
+function document_preview_payload(mixed $raw, mixed $kind, int $showId, mixed $reportSource = '', mixed $reportFilters = '{}'): array
 {
     if (!can('reports.view') || !can('reports.templates')) {
         abort(403);
@@ -1626,6 +1626,12 @@ function document_preview_payload(mixed $raw, mixed $kind, int $showId): array
     $data = $kind === 'report' ? document_report_sample_data() : document_sample_data();
     $source = 'example';
     $notice = '';
+    if ($kind === 'report' && $reportSource !== '') {
+        require_once __DIR__ . '/_document_sources.php';
+        $data = document_report_preview_data($reportSource, $reportFilters);
+        $source = $reportSource;
+        $notice = 'Actual report columns · up to 100 rows. Saved ordering also applies when printing this report.';
+    }
     if ($showId > 0 && $kind !== 'report') {
         if (!can('projects.view') || !can('projects.assets')) {
             abort(403);

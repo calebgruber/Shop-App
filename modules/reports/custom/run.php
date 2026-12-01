@@ -56,6 +56,11 @@ page(['title' => $report['name'], 'pretitle' => 'Custom reports', 'menu' => 'cus
 <?php if (can('reports.export')): ?><form method="post" target="_blank" class="btn-list mb-3" data-no-loader><?= csrf_field() ?><button class="btn" name="action" value="csv">Export CSV</button><button class="btn" name="action" value="print">Print / save PDF</button><?php if (document_pdf_available()): ?><button class="btn btn-primary" name="action" value="pdf">Download PDF</button><?php endif; ?></form><?php endif; ?>
 <div class="card mb-3"><?= report_table($result) ?></div>
 <h2>Selected template preview · <?= e($template['name']) ?></h2>
+<?php if (can('reports.templates')): ?><a class="btn mb-2" href="<?= e(url('reports/templates/edit', [
+    'template' => $template['kind'] === 'report' ? $report['definition']['template'] : 'builtin:report',
+    'preview_report_source' => 'custom:' . $report['id']])) ?>"><?= $template['kind'] === 'report' ? 'Edit print layout with these report columns' : 'Create Report layout with these columns' ?></a>
+<?php if ($template['kind'] !== 'report'): ?><p class="small text-secondary">Save the Report layout, then choose it in this custom report's definition. The existing template is unchanged.</p><?php endif; ?>
+<?php endif; ?>
 <style><?= file_get_contents(__DIR__ . '/../documents.css') ?></style>
 <?= document_render($template['definition'], $data) ?>
 <?php endif; ?>

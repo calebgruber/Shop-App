@@ -263,7 +263,8 @@ with restricted financial predicates cannot run or reveal those predicates until
    Used / Required means planned required units **excluding spare**, not scanned usage. Total is their combined
    quantity, not a financial amount. Frozen revisions keep their recorded breakdown; operation receipts and legacy
    data without a recorded breakdown show **—**, never invented zeroes. Required and Spare each use 12% of the
-   table width, Notes uses 20%, and other visible columns share the remainder. Total has a minimum 12 px inset
+   table width. Recorded legacy totals remain available for revision deltas and removals without inventing a split.
+   Notes uses 20%, and other visible columns share the remainder. Total has a minimum 12 px inset
    on both sides, even with zero cell padding. Turn on **Include line notes** to populate Notes; otherwise it remains empty. Long notes
    continue across rows with the item identified on notes-only continuations. Existing
    templates default to notes under the item instead.
@@ -271,6 +272,14 @@ with restricted financial predicates cannot run or reveal those predicates until
    and left/right buttons (including when headers are hidden). Stable column IDs keep widths, labels, values,
    highlights and continuation notes aligned. Reports reorder their actual result keys separately; equipment
    toggles never add equipment fields to reports. Monetary columns still require permission and enabled values.
+   For a Report template, choose **Report source** to load an actual permitted report's columns and up to 100
+   real rows (including empty-result column headings), rather than the demonstration report's fields.
+   Owned custom reports are available when their datasets and predicates are permitted; other owners' reports
+   are never exposed. **Edit default print layout** on a standard report opens the editor with its current
+   filters and sort preserved; custom reports link to their selected Report layout (or offer a new Report layout
+   when currently using an equipment template, without replacing that template). Changing source resets
+   those preview filters. Source/filter context is kept when saving but is not part of the reusable template.
+   Saved column ordering uses the actual result keys and applies to that report's print/PDF output.
    **Changes & notes** mirrors the product order page: show `+`/`−` changes in the quantity column only, tint
    increased rows (default green) and decreased/removed rows (default red), include order-line notes under the
    item or in the separate column and optionally tint noted rows (default blue; the note colour wins and a change

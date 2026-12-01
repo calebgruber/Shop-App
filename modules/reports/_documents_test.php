@@ -10,6 +10,7 @@ require APP_ROOT . '/app/lib/helpers.php';
 require APP_ROOT . '/app/lib/Auth.php';
 require APP_ROOT . '/app/lib/Domain.php';
 require APP_ROOT . '/app/lib/View.php';
+require_once APP_ROOT . '/app/lib/Modules.php';
 require APP_ROOT . '/modules/reports/_documents.php';
 function csp_nonce(): string
 {
@@ -251,6 +252,12 @@ if (($mode = array_values(preg_grep('/^--preview-endpoint=/', $argv))[0] ?? null
     }
     if ($mode === 'invalid') {
         $_POST['definition_json'] = '{"styles":{"header_style":"neon"},"blocks":[]}';
+    }
+    if ($mode === 'report-denied') {
+        DB::update('roles', ['permissions' => '["reports.view","reports.templates"]'], ['id' => 1]);
+        $_POST['definition_json'] = json_encode(document_defaults('report'));
+        $_POST['kind'] = 'report';
+        $_POST['report_source'] = 'standard:asset-utilisation';
     }
     require __DIR__ . '/templates/preview.php';
     exit;
@@ -567,7 +574,7 @@ CREATE TABLE project_payments(id INTEGER PRIMARY KEY,project_id INTEGER,type TEX
 INSERT INTO project_payments VALUES(1,1,'received','2026-01-02','Rental payment','',1,50,1);");
 DB::update('projects', ['start_at' => '2026-01-01 09:00:00', 'deliver_at' => '2026-01-01 09:00:00'], ['id' => 1]);
 $pdo->sqliteCreateFunction('CONCAT', static fn (...$parts) => implode('', $parts));
-require APP_ROOT . '/app/lib/Modules.php';
+require_once APP_ROOT . '/app/lib/Modules.php';
 require APP_ROOT . '/modules/reports/_lib.php';
 $period = ['from' => '2026-01-01', 'to' => '2026-01-31'];
 foreach (['payments-received' => ['period' => $period, 'contact' => 'Alex', 'q' => ''],
@@ -1142,6 +1149,10 @@ doc_check('preview endpoint renders the chosen show', ($show['source'] ?? '') ==
 doc_check('preview endpoint requires POST, CSRF and template permission', ($get['ok'] ?? null) === false && ($csrf['ok'] ?? null) === false
     && str_contains($csrf['error'] ?? '', 'session') && ($denied['ok'] ?? null) === false && !isset($denied['html']));
 doc_check('preview endpoint reports validation errors', ($bad['ok'] ?? null) === false && ($bad['error'] ?? '') !== '');
+[$reportDenied, $reportDeniedError] = $runEndpoint('report-denied');
+doc_check('preview endpoint checks actual report dataset permissions before executing the source',
+    ($reportDenied['ok'] ?? null) === false && !isset($reportDenied['html']) && $reportDeniedError === ''
+    && str_contains($reportDenied['error'] ?? '', 'access'));
 $report = document_report_sample_data();
 $report['rows'][0]['project']['label'] = '<script>alert(1)</script>';
 $report['filters'] = 'Name: <event>';
@@ -1368,6 +1379,22 @@ $knownAfterLegacy = document_quantity_changes([['asset_type_id' => 1, 'required_
 doc_check('no-comparison total-only snapshots and mixed-era comparisons do not manufacture breakdown deltas',
     $initialLegacy['quantity'] === 7 && $initialLegacy['required_quantity'] === null && !isset($initialLegacy['quantity_delta'])
     && $knownAfterLegacy['quantity_delta'] === 2 && !isset($knownAfterLegacy['required_delta'], $knownAfterLegacy['spare_delta']));
+$oldFrozen = ['lines' => [['asset_type_id' => 80, 'name' => 'Frozen total only', 'quantity' => 7, 'rental_price' => 999],
+    ['asset_type_id' => 81, 'name' => 'Removed total only', 'quantity' => 3, 'rental_price' => 888]]];
+$newFrozen = ['lines' => [['asset_type_id' => 80, 'name' => 'Frozen total only', 'quantity' => 9]]];
+foreach ([1000 => $oldFrozen, 1001 => $newFrozen] as $number => $snapshot) {
+    DB::insert('project_order_revisions', ['id' => $number, 'project_id' => 1, 'revision_number' => $number, 'snapshot_json' => json_encode($snapshot)]);
+}
+foreach (['shop-order', 'pull-sheet'] as $kind) {
+    $fromDatabase = array_column(document_data(1, $kind, 1001)['rows'], null, 'name');
+    doc_check("$kind stored legacy snapshots retain known total deltas and removal counts through comparison allowlisting",
+        $fromDatabase['Frozen total only']['quantity_label'] === '9 (+2)'
+        && $fromDatabase['Removed total only']['quantity_label'] === '0 (-3)'
+        && $fromDatabase['Frozen total only']['required_quantity'] === null && $fromDatabase['Frozen total only']['spare_quantity'] === null
+        && $fromDatabase['Removed total only']['required_quantity'] === null && $fromDatabase['Removed total only']['spare_quantity'] === null);
+}
+doc_check('legacy document comparison leaves stored quantities and prices immutable',
+    DB::value('SELECT snapshot_json FROM project_order_revisions WHERE id=1000') === json_encode($oldFrozen));
 $operationData = document_data(1, 'prep-receipt', 0, 20);
 doc_check('operation allocations never borrow a current order breakdown',
     count($operationData['rows']) === 1 && count(array_filter($operationData['rows'], fn ($r) => $r['required_quantity'] !== null || $r['spare_quantity'] !== null)) === 0);

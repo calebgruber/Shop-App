@@ -264,6 +264,8 @@
         const selectedPanel = document.getElementById('document-selected-panel');
         const kindSelect = document.getElementById('template-kind');
         const showSelect = document.getElementById('document-sample-show');
+        const reportSelect = document.getElementById('document-report-source');
+        const reportFilters = document.getElementById('document-report-filters');
         const csrf = (form.querySelector('input[name="_csrf"]') || {}).value || '';
         const Sortable = root.Sortable;
         let selected = {block: null, element: null};
@@ -278,7 +280,8 @@
         const sync = () => { hidden.value = core.serialize(); };
         const queue = createPreviewQueue({
             delay: 200,
-            payload: () => ({definition_json: core.serialize(), kind: kindSelect.value, show_id: showSelect ? showSelect.value : '0'}),
+            payload: () => ({definition_json: core.serialize(), kind: kindSelect.value, show_id: showSelect ? showSelect.value : '0',
+                report_source: reportSelect ? reportSelect.value : '', report_filters_json: reportFilters ? reportFilters.value : '{}'}),
             fetch: async (payload, signal) => {
                 const body = new URLSearchParams(Object.assign({_csrf: csrf}, payload));
                 const response = await fetch(form.dataset.previewUrl, {method: 'POST', body, signal, credentials: 'same-origin',
@@ -774,8 +777,16 @@
 
         // ---- Data source, kind, save -------------------------------------------------------------------
         if (showSelect) showSelect.addEventListener('change', () => { setStatus('Loading preview data…', false); queue.schedule(true); });
+        if (reportSelect) reportSelect.addEventListener('change', () => {
+            if (reportFilters) reportFilters.value = '{}';
+            setStatus('Loading actual report columns…', false);
+            queue.schedule(true);
+        });
         const updateSamplePicker = () => {
             if (showSelect) showSelect.disabled = kindSelect.value === 'report';
+            const sourceField = document.getElementById('document-report-source-field');
+            if (sourceField) sourceField.hidden = kindSelect.value !== 'report';
+            // Keep the selection enabled so saving an equipment-kind template does not discard preview context.
         };
         updateSamplePicker();
         kindSelect.addEventListener('change', () => { updateSamplePicker(); queue.schedule(true); });

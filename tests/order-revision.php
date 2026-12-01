@@ -59,4 +59,12 @@ revision_check('database snapshot bytes stay immutable', DB::value('SELECT snaps
 $third = projects_order_comparison_snapshot($first, 1, 3);
 revision_check('later revisions compare with immediate predecessor, not initial order', $third['comparison']['revision_number'] === 2
     && $third['quantity_changes'][0]['required_delta'] === -3 && $third['quantity_changes'][0]['spare_delta'] === 1);
+$legacy = ['lines' => [['asset_type_id' => 80, 'name' => 'Legacy total', 'quantity' => 7, 'unit_cost' => 999, 'rental_price' => 123]]];
+DB::insert('project_order_revisions', ['project_id' => 80, 'revision_number' => 1, 'snapshot_json' => json_encode($legacy)]);
+$legacyComparison = projects_order_revision_comparison(80, 2);
+revision_check('legacy quantity survives comparison as display-only metadata', $legacyComparison['lines'][0]['quantity'] === 7
+    && !isset($legacyComparison['lines'][0]['required_quantity'], $legacyComparison['lines'][0]['spare_quantity'])
+    && !isset($legacyComparison['lines'][0]['unit_cost'], $legacyComparison['lines'][0]['rental_price']));
+revision_check('order quantity helper never interprets legacy total as required', projects_order_quantity_changes([], $legacyComparison) === []);
+revision_check('legacy stored snapshot bytes remain immutable', DB::value('SELECT snapshot_json FROM project_order_revisions WHERE project_id=80') === json_encode($legacy));
 echo "All $checks order revision tests passed\n";

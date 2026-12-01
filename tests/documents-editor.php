@@ -38,6 +38,7 @@ foreach (['id="document-editor"', 'data-preview-url=', 'id="document-palette"', 
     'data-header-style="band"', 'data-header-style="split"', 'data-style="show_logo"', 'data-style="show_notes"', 'data-style="notes_column"', 'data-style="highlight_changes"',
     'data-appearance-preset="ocean"', 'data-appearance-preset="paper"',
     'aria-label="Sheet layouts"', 'doc-layout-thumbnail', 'data-style="show_required"', 'data-style="show_spare"', 'data-style="show_quantity"', 'id="document-column-order"',
+    'id="document-report-source"', 'value="standard:asset-utilisation"', 'id="document-report-filters"',
     'data-style="table_header_mode"', 'data-style-array="reference_labels"', 'data-block-action="up"', 'data-block-action="delete"', 'id="document-definition"'] as $needle) {
     $check(str_contains($html, $needle), 'editor page contains ' . $needle);
 }
@@ -50,6 +51,10 @@ $check(str_contains($editorSource, "direction: 'horizontal'") && str_contains($e
     && str_contains($editorSource, "table.querySelectorAll('tr,colgroup').forEach(reorder)")
     && str_contains($editorSource, "core.reorderColumns(table.dataset.columnKind, keys)")
     && str_contains($editorSource, 'if (!root.confirm('), 'horizontal header drags, nested drag isolation, aligned optimistic updates and layout confirmation are wired');
+$check(str_contains($editorSource, "report_source: reportSelect ? reportSelect.value")
+    && str_contains($editorSource, "report_filters_json: reportFilters ? reportFilters.value")
+    && str_contains($editorSource, "reportSelect.addEventListener('change'")
+    && str_contains($editorSource, "reportFilters.value = '{}'"), 'actual report source and linked filter context are sent to previews; changing source resets unrelated filters');
 if ($valuesDisabled) {
     $preview = preg_match('/id="document-live-preview".*?<\/section>/s', $html, $p) ? $p[0] : '';
     $check($preview !== '' && !str_contains($preview, '>Unit cost<') && !str_contains($preview, '>Item Cost<') && !preg_match('/\d\.\d\d</', $preview), 'values-disabled preview hides money columns and prices');

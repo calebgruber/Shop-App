@@ -11,7 +11,7 @@ function projects_order_revision_comparison(int $projectId, ?int $revisionNumber
         return null;
     }
     $snapshot = json_decode($previous['snapshot_json'], true, 512, JSON_THROW_ON_ERROR);
-    $fields = array_flip(['asset_type_id', 'name', 'description', 'category_name', 'category_id', 'product_code', 'required_quantity', 'spare_quantity']);
+    $fields = array_flip(['asset_type_id', 'name', 'description', 'category_name', 'category_id', 'product_code', 'required_quantity', 'spare_quantity', 'quantity']);
     return ['revision_number' => (int) $previous['revision_number'],
         'lines' => array_map(fn ($line) => array_intersect_key($line, $fields), $snapshot['lines'])];
 }
