@@ -231,9 +231,13 @@ with restricted financial predicates cannot run or reveal those predicates until
    Starter templates cover reports, pull sheets, shop orders, operation receipts, invoices and rental receipts.
    Report templates preview realistic generic rows rather than show data, and support the same header styles,
    logo, positioning, block sizing, colours and table spacing. Column labels come from the report itself; show-only
-   barcode and equipment-specific options do not create data in reports. Ten appearance presets offer editable
-   colour, header, font and spacing combinations for both show and report templates. Applying one changes only
-   appearance fields, retaining content and positions; save the template to persist it.
+   barcode and equipment-specific options do not create data in reports. **Layouts** offers ten sheet compositions:
+   Dispatch strip, Summary first, Field checklist, Cover masthead, Compact ledger, Centered certificate,
+   Picking ticket, Handover record, Audit register and Editorial sheet. Thumbnails show different mastheads,
+   block sequences, summary/signature placement and table density, not just colours. Applying a layout requires
+   confirmation before resetting block order, header positions and selected widths; every block, custom text,
+   logo setting and non-header free-position configuration is retained. All settings remain editable.
+   Existing templates are unchanged until a layout is explicitly applied; save to persist changes.
    Customer-facing quantities combine required and spare, grouped by category with unit prices and totals.
    **Reports › Templates** sets a default template per action (for example pick or return receipts); receipts use it
    unless a template is chosen explicitly, falling back to the built-in. Header and text blocks can optionally use a
@@ -254,17 +258,26 @@ with restricted financial predicates cannot run or reveal those predicates until
    Header presets: **Classic** (default for existing templates), **Minimal**, **Colour band**, **Split** and
    **Centered**. Optionally show the business logo uploaded in **Admin › Settings** (left/centre/right, 16–160 px);
    it is embedded as a data URI so PDFs include it. The Table tab controls column headings (automatic, repeated
-   under each category, once at the top, or hidden), category rows and column labels. An optional final Notes
-   column uses 20% of the table width, with quantity immediately before it and the other visible columns sharing
-   the remaining width. Turn on **Include line notes** to populate it; otherwise it remains empty. Long notes
+   under each category, once at the top, or hidden), category rows and column labels.
+   **Used / Required**, **Spare**, **Total quantity** and **Notes** are independently selectable equipment columns.
+   Used / Required means planned required units **excluding spare**, not scanned usage. Total is their combined
+   quantity, not a financial amount. Frozen revisions keep their recorded breakdown; operation receipts and legacy
+   data without a recorded breakdown show **—**, never invented zeroes. Required and Spare each use 12% of the
+   table width, Notes uses 20%, and other visible columns share the remainder. Total has a minimum 12 px inset
+   on both sides, even with zero cell padding. Turn on **Include line notes** to populate Notes; otherwise it remains empty. Long notes
    continue across rows with the item identified on notes-only continuations. Existing
    templates default to notes under the item instead.
+   Drag a visible table header horizontally to reorder columns, or use the inspector's draggable column list
+   and left/right buttons (including when headers are hidden). Stable column IDs keep widths, labels, values,
+   highlights and continuation notes aligned. Reports reorder their actual result keys separately; equipment
+   toggles never add equipment fields to reports. Monetary columns still require permission and enabled values.
    **Changes & notes** mirrors the product order page: show `+`/`−` changes in the quantity column only, tint
    increased rows (default green) and decreased/removed rows (default red), include order-line notes under the
    item or in the separate column and optionally tint noted rows (default blue; the note colour wins and a change
    then shows as a left border). Highlighting and its colours are independently configurable. Existing
    saved templates keep their previous look (deltas shown; no highlights, notes or logo) until these are switched on.
-   The separate “Required: x; Spare: y” breakdown is no longer printed in documents; grouped CSV keeps it, and CSV
+   Revision annotations appear on Total only, including grouped CSV; optional Required/Spare cells are plain counts.
+   The separate “Required: x; Spare: y” description is not printed in documents; grouped CSV keeps plain counts, and CSV
    adds a Notes column only when at least one row has a note.
    Printed and PDF paperwork uses 8 mm page margins; table headers share column widths and alignment with their data.
    Equipment descriptions start with the category path built from short names, main category first, e.g. `CONSOLE - DIGITAL - LF`. Categories without a short name use the automatic abbreviation shown in category settings. Category headings show only the main category.

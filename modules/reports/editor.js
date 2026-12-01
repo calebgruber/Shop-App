@@ -8,6 +8,8 @@
     const clone = value => JSON.parse(JSON.stringify(value));
     const clamp = (value, min, max) => Math.min(max, Math.max(min, value));
     const HEX = /^#[0-9a-f]{6}$/i;
+    const COLUMN_IDS = ['line', 'item', 'description', 'quantity', 'unit_cost', 'line_total', 'required', 'spare', 'notes'];
+    const COLUMN_KEY = /^[a-zA-Z_][a-zA-Z0-9_]{0,63}$/;
     const DEFAULT_TEXT = {heading: 'Document', text: 'Add your text. Tokens such as {{show}} and {{dates}} are replaced.', details: '', barcode: 'Show barcode',
         totals: '', signature: 'Received by / signature', logo: '', spacer: '', items: 'Equipment'};
     const NUMBER_FIELDS = {size: [9, 20], cell_padding: [0, 24], cell_spacing: [0, 16], row_height: [0, 100], logo_height: [16, 160],
@@ -17,6 +19,7 @@
 
     function createCore(initial) {
         let definition = clone(initial.definition);
+        definition.styles = Object.assign({show_required: false, show_spare: false, show_quantity: true, equipment_column_order: [], report_column_order: []}, definition.styles);
         const elementKeys = initial.elementKeys || {};
         const elementDefaults = initial.elementDefaults || {};
         const blockDefaults = initial.blockDefaults || {width: 100, min_height: 0, max_height: 0, padding: 0, text_size: 0, spacing: 0};
@@ -148,10 +151,40 @@
                 }
                 return styles[field];
             },
-            applyPreset(key) {
+            applyPreset(key, resetConfirmed = false) {
                 const preset = (initial.presets || {})[key];
-                if (!preset) throw new Error('Unknown appearance preset.');
+                if (!preset) throw new Error('Unknown layout.');
+                if (preset.composition && !resetConfirmed) throw new Error('Confirm resetting block and header positions before applying a layout.');
                 Object.entries(preset.styles).forEach(([field, value]) => core.setStyle(field, value));
+                if (preset.composition) {
+                    const recipe = preset.composition;
+                    const heading = definition.blocks.find(b => b.type === 'heading');
+                    if (heading) {
+                        const existing = heading.layout ? heading.layout.elements : [];
+                        const layout = clone(recipe.heading);
+                        layout.elements = layout.elements.map(element => {
+                            const prior = existing.find(e => e.key === element.key);
+                            return Object.assign({}, element, prior ? {hidden: prior.hidden} : {});
+                        }).concat(existing.filter(e => !layout.elements.some(next => next.key === e.key)));
+                        heading.layout = layout;
+                    }
+                    Object.entries(recipe.widths).forEach(([type, width]) => {
+                        const target = definition.blocks.find(b => b.type === type);
+                        if (target) target.sizing = Object.assign({}, blockDefaults, target.sizing || {}, {width});
+                    });
+                    const rank = b => recipe.order.includes(b.type) ? recipe.order.indexOf(b.type) : recipe.order.length;
+                    definition.blocks.sort((a, b) => rank(a) - rank(b));
+                }
+            },
+            reorderColumns(kind, visibleOrder) {
+                if (!['equipment', 'report'].includes(kind) || !Array.isArray(visibleOrder) || visibleOrder.length > 80
+                    || new Set(visibleOrder).size !== visibleOrder.length
+                    || visibleOrder.some(key => typeof key !== 'string' || !COLUMN_KEY.test(key) || (kind === 'equipment' && !COLUMN_IDS.includes(key)))) {
+                    throw new Error('Unsupported column order.');
+                }
+                const field = kind + '_column_order';
+                definition.styles[field] = visibleOrder.concat(definition.styles[field].filter(key => !visibleOrder.includes(key)));
+                return definition.styles[field];
             },
             setStyleArray(field, index, value) {
                 const list = definition.styles[field];
@@ -187,6 +220,9 @@
         let timer = null, controller = null, sequence = 0;
         const queue = {
             schedule(immediate) {
+                // Invalidate in-flight responses as soon as the definition changes, not after debounce.
+                sequence++;
+                if (controller) controller.abort();
                 if (timer !== null) clearTimer(timer);
                 timer = setTimer(() => { timer = null; queue.run(); }, immediate ? 0 : delay);
             },
@@ -232,6 +268,7 @@
         const Sortable = root.Sortable;
         let selected = {block: null, element: null};
         let blockSortable = null;
+        const columnSortables = new WeakSet();
         let previewError = '';
 
         const setStatus = (message, isError) => {
@@ -313,6 +350,7 @@
                 });
             });
             bindSortable();
+            bindColumnHeaders();
         }
         function showPreview(html) {
             const focused = document.activeElement;
@@ -325,6 +363,7 @@
             preview.innerHTML = html;
             stage.scrollTop = scroll;
             decorate();
+            renderColumns();
             if (restore && restore.block !== null) {
                 const target = restore.element ? elementNode(restore.block, restore.element) : blockNode(restore.block);
                 if (target) target.focus({preventScroll: true});
@@ -356,7 +395,7 @@
             if (blockSortable && blockSortable.el === paper) return;
             if (blockSortable) blockSortable.destroy();
             blockSortable = Sortable.create(paper, {
-                draggable: '[data-block-index]', animation: 150, filter: '[data-element-key],.doc-resize-handle,a', preventOnFilter: false,
+                draggable: '[data-block-index]', animation: 150, filter: '[data-column-id],[data-element-key],.doc-resize-handle,a', preventOnFilter: false,
                 group: {name: 'document-blocks', pull: false, put: ['document-palette']}, ghostClass: 'sortable-ghost',
                 onEnd(event) {
                     const from = event.oldDraggableIndex ?? event.oldIndex, to = event.newDraggableIndex ?? event.newIndex;
@@ -373,6 +412,64 @@
                     addBlock(type, at);
                 },
             });
+        }
+        function reorderTable(table, keys, movedHeader) {
+            const labels = JSON.parse(table.dataset.columns || '{}');
+            const old = Object.keys(labels);
+            if (keys.length !== old.length || keys.some(key => !old.includes(key))) return;
+            if (attempt(() => core.reorderColumns(table.dataset.columnKind, keys)) === false) return;
+            const reorder = node => {
+                if (node === movedHeader || node.children.length !== old.length || Array.from(node.children).some(cell => cell.colSpan > 1)) return;
+                const cells = Array.from(node.children);
+                keys.forEach(key => node.appendChild(cells[old.indexOf(key)]));
+            };
+            table.querySelectorAll('tr,colgroup').forEach(reorder);
+            table.dataset.columns = JSON.stringify(Object.fromEntries(keys.map(key => [key, labels[key]])));
+            renderColumns();
+            changed(true);
+        }
+        function bindColumnHeaders() {
+            preview.querySelectorAll('[data-column-kind] .document-column-header').forEach(row => {
+                if (!Sortable || columnSortables.has(row) || !row.querySelector('[data-column-id]')) return;
+                columnSortables.add(row);
+                Sortable.create(row, {
+                    draggable: '[data-column-id]', direction: 'horizontal', animation: 150,
+                    bubbleScroll: false, dragoverBubble: false,
+                    onEnd: () => reorderTable(row.closest('table'), Array.from(row.children).map(cell => cell.dataset.columnId), row),
+                });
+            });
+        }
+        function renderColumns() {
+            const list = document.getElementById('document-column-order');
+            if (!list) return;
+            const table = preview.querySelector('[data-column-kind]');
+            list.replaceChildren();
+            if (!table) return;
+            const labels = JSON.parse(table.dataset.columns || '{}');
+            const keys = Object.keys(labels);
+            if (keys.some(key => !COLUMN_KEY.test(key))) return;
+            keys.forEach((key, index) => {
+                const row = el('div', {'data-column-id': key, class: 'doc-column-order-row'});
+                row.appendChild(el('span', {text: '⠿ ' + labels[key]}));
+                [-1, 1].forEach(direction => {
+                    const button = el('button', {type: 'button', class: 'btn btn-sm', text: direction < 0 ? '←' : '→',
+                        'aria-label': 'Move ' + labels[key] + (direction < 0 ? ' left' : ' right')});
+                    button.disabled = index + direction < 0 || index + direction >= keys.length;
+                    button.addEventListener('click', () => {
+                        const next = keys.slice();
+                        [next[index], next[index + direction]] = [next[index + direction], next[index]];
+                        reorderTable(table, next, null);
+                        const focus = list.querySelector('[data-column-id="' + key + '"] button' + (direction > 0 ? ':last-child' : ''));
+                        if (focus) focus.focus();
+                    });
+                    row.appendChild(button);
+                });
+                list.appendChild(row);
+            });
+            if (list._columnSortable) list._columnSortable.destroy();
+            if (Sortable) list._columnSortable = Sortable.create(list, {draggable: '[data-column-id]', animation: 150,
+                onEnd: () => reorderTable(table, Array.from(list.children).map(row => row.dataset.columnId), null)});
+            form.querySelectorAll('[data-equipment-only]').forEach(node => { node.hidden = table.dataset.columnKind === 'report'; });
         }
         // Keep the optimistic DOM consistent with the definition until the server preview arrives.
         function renumber() {
@@ -401,6 +498,7 @@
         let drag = null;
         preview.addEventListener('pointerdown', event => {
             if (event.button !== 0) return;
+            if (event.target.closest('[data-column-id]')) return;
             const elementEl = event.target.closest('[data-element-key]');
             const holder = event.target.closest('[data-block-index]');
             if (!holder) return;
@@ -570,7 +668,9 @@
             changed(true);
         }));
         form.querySelectorAll('[data-appearance-preset]').forEach(button => button.addEventListener('click', () => {
-            if (attempt(() => core.applyPreset(button.dataset.appearancePreset))) {
+            if (!root.confirm('Apply this sheet layout? Block order, header positions and some widths will reset. All blocks, custom text and logo settings are retained.')) return;
+            if (attempt(() => core.applyPreset(button.dataset.appearancePreset, true))) {
+                select(null, null);
                 fillStyles();
                 changed();
             }
@@ -690,6 +790,7 @@
 
         sync();
         decorate();
+        renderColumns();
         select(null, null);
         if (showSelect && showSelect.value !== '0') queue.schedule(true);
         api.instance = {core, queue, select, blockAction, addBlock, activateTab, previewError: () => previewError};

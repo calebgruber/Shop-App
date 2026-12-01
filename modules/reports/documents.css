@@ -40,3 +40,10 @@
 .doc-editor-inspector{overflow:visible}.doc-tabs{top:45vh}
 }
 @media print{.doc-editor-topbar,.doc-editor-palette,.doc-editor-inspector,.doc-stage-toolbar{display:none}}
+/* Layout diagrams show composition, not just a colour swatch. */
+.doc-layout-choice{align-items:flex-start!important}
+.doc-layout-thumbnail{width:60px;min-width:60px;height:78px}
+.doc-layout-choice small{display:block;font-size:10px;line-height:1.35;margin-top:4px}
+.doc-column-order-row{display:flex;align-items:center;border-bottom:1px solid #dce1e7;cursor:grab}
+.doc-column-order-row span{flex:1}
+.doc-live-preview [data-column-id]{cursor:ew-resize}

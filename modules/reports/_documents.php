@@ -74,6 +74,8 @@ function document_style_defaults(bool $modern = false): array
         'reference_labels' => ['Line', 'ITEM', 'Description', 'Qty.', 'Item Cost'],
         'show_deltas' => true, 'highlight_changes' => $modern, 'increase_color' => '#2fb344', 'decrease_color' => '#d63939',
         'show_notes' => $modern, 'notes_column' => false, 'highlight_notes' => $modern, 'note_color' => '#206bc4',
+        'show_required' => false, 'show_spare' => false, 'show_quantity' => true,
+        'equipment_column_order' => [], 'report_column_order' => [],
     ];
 }
 
@@ -83,7 +85,7 @@ function document_header_styles(): array
     return ['classic' => 'Classic', 'minimal' => 'Minimal', 'band' => 'Colour band', 'split' => 'Split', 'centered' => 'Centered'];
 }
 
-/** Presets only replace appearance fields; content, positioning and other settings remain intact. */
+/** Explicitly applied layouts; existing templates never acquire a composition implicitly. */
 function document_appearance_presets(): array
 {
     $looks = [
@@ -108,6 +110,37 @@ function document_appearance_presets(): array
             'row_background' => '#ffffff', 'alternate_rows' => true, 'alternate_background' => $alternate,
             'cell_padding' => $padding,
         ]];
+    }
+    $compositions = [
+        'ocean' => ['Dispatch strip', 'Left business, centered show, right title; metadata above a compact table, summary and signature below.', ['heading','details','barcode','items','totals','text','signature'], 'reference', 3, 110, [[0,0,30],[35,0,30],[70,0,30]], 100, 100],
+        'midnight' => ['Summary first', 'Right-aligned title above a full-width summary; metadata and barcode follow the equipment.', ['heading','totals','items','details','barcode','text','signature'], 'reference', 5, 130, [[0,55,45],[0,0,55],[60,0,40]], 100, 65],
+        'forest' => ['Field checklist', 'Title at left, business at right; signature and metadata precede the classic stacked checklist.', ['heading','details','signature','items','totals','barcode','text'], 'legacy', 8, 145, [[60,0,40],[0,50,55],[0,0,55]], 75, 100],
+        'terracotta' => ['Cover masthead', 'Centered title, two-sided business and show; barcode leads into a spacious classic table.', ['heading','barcode','details','items','text','signature','totals'], 'legacy', 10, 170, [[0,55,45],[55,55,45],[15,0,70]], 100, 60],
+        'slate' => ['Compact ledger', 'Single-line title and business; narrow metadata and summary before a dense numbered ledger.', ['heading','details','totals','items','signature','text','barcode'], 'reference', 1, 90, [[55,0,45],[0,48,100],[0,0,50]], 60, 55],
+        'plum' => ['Centered certificate', 'Business above a centered title and show; acceptance signature directly below the heading.', ['heading','signature','details','items','barcode','totals','text'], 'legacy', 7, 180, [[10,0,80],[10,65,80],[10,30,80]], 80, 80],
+        'amber' => ['Picking ticket', 'Oversized title with show beneath on the left; barcode and summary above compact picking rows.', ['heading','barcode','totals','items','signature','details','text'], 'reference', 2, 150, [[65,0,35],[0,42,60],[0,0,60]], 55, 100],
+        'teal' => ['Handover record', 'Business and title on the left, show on the right; metadata and acceptance follow the table.', ['heading','items','details','signature','totals','text','barcode'], 'legacy', 6, 125, [[0,0,45],[55,0,45],[0,45,100]], 100, 70],
+        'monochrome' => ['Audit register', 'Title across the top, business and show on a second row; reference and signature close the dense ledger.', ['heading','totals','barcode','items','text','details','signature'], 'reference', 0, 120, [[0,50,45],[55,50,45],[0,0,100]], 100, 50],
+        'paper' => ['Editorial sheet', 'Tall left masthead with stacked show and title at right; notes and metadata introduce the equipment.', ['heading','text','details','items','totals','signature','barcode'], 'legacy', 9, 200, [[0,0,35],[45,0,55],[45,42,55]], 70, 100],
+    ];
+    foreach ($compositions as $key => [$name, $description, $order, $table, $padding, $height, $positions, $detailsWidth, $totalsWidth]) {
+        $elements = [];
+        foreach (['business', 'show', 'title'] as $i => $element) {
+            [$x, $y, $w] = $positions[$i];
+            $align = in_array($key, ['plum', 'terracotta'], true) || ($key === 'ocean' && $element === 'show') ? 'center'
+                : ((in_array($key, ['ocean', 'midnight'], true) && $element === 'title')
+                    || (in_array($key, ['forest', 'slate', 'amber'], true) && $element === 'business') ? 'right' : 'left');
+            $elements[] = ['key' => $element, 'x' => $x, 'y' => $y, 'w' => $w, 'align' => $align,
+                'size' => $element === 'title' ? 18 : 12, 'bold' => true, 'hidden' => false];
+        }
+        // Keep address, logo and reference available, without overlapping the masthead.
+        $elements[] = ['key' => 'address', 'x' => 0, 'y' => 78, 'w' => 65, 'align' => 'left', 'size' => 0, 'bold' => false, 'hidden' => false];
+        $presets[$key]['name'] = $name;
+        $presets[$key]['description'] = $description;
+        $presets[$key]['composition'] = ['order' => $order, 'heading' => ['height' => $height, 'elements' => $elements],
+            'widths' => ['details' => $detailsWidth, 'totals' => $totalsWidth]];
+        $presets[$key]['styles']['layout'] = $table;
+        $presets[$key]['styles']['cell_padding'] = $padding;
     }
     return $presets;
 }
@@ -172,9 +205,23 @@ function document_definition(mixed $data): array
         }
         $extra[$field] = (int) $extra[$field];
     }
-    foreach (['alternate_rows', 'header_box', 'show_logo', 'show_categories', 'show_deltas', 'highlight_changes', 'show_notes', 'notes_column', 'highlight_notes'] as $field) {
+    foreach (['alternate_rows', 'header_box', 'show_logo', 'show_categories', 'show_deltas', 'highlight_changes', 'show_notes', 'notes_column', 'highlight_notes', 'show_required', 'show_spare', 'show_quantity'] as $field) {
         if (!is_bool($extra[$field])) {
             throw new InvalidArgumentException('On/off options must be true or false.');
+        }
+        foreach (['equipment_column_order', 'report_column_order'] as $field) {
+            $order = $extra[$field];
+            if (!is_array($order) || !array_is_list($order) || count($order) > 80) {
+                throw new InvalidArgumentException('Invalid column order.');
+            }
+            $seen = [];
+            foreach ($order as $key) {
+                if (!is_string($key) || !preg_match('/^[a-zA-Z_][a-zA-Z0-9_]{0,63}$/D', $key) || isset($seen[$key])
+                    || ($field === 'equipment_column_order' && !in_array($key, document_equipment_column_ids(), true))) {
+                    throw new InvalidArgumentException('Unsupported or repeated column key.');
+                }
+                $seen[$key] = true;
+            }
         }
     }
     if (!is_string($extra['header_style']) || !isset(document_header_styles()[$extra['header_style']])
@@ -562,16 +609,19 @@ function document_rows(array $rows, array $categories, bool $finance): array
         $key = json_encode([$category, (int) $r['asset_type_id'], $cost]);
         if (!isset($grouped[$key])) {
             $grouped[$key] = ['category' => $category, 'name' => (string) $r['name'], 'quantity' => 0, 'details' => []]
+                + ['required_quantity' => 0, 'spare_quantity' => 0]
                 + ($code !== '' ? ['category_code' => $code] : [])
                 + ($finance ? ['unit_cost' => $cost] : []);
         }
         $grouped[$key]['quantity'] += $quantity;
+        foreach (['required_quantity', 'spare_quantity'] as $field) {
+            $grouped[$key][$field] = $grouped[$key][$field] !== null && isset($r[$field]) ? $grouped[$key][$field] + max(0, (int) $r[$field]) : null;
+        }
         if (isset($r['quantity_delta'])) {
             $grouped[$key]['quantity_delta'] = ($grouped[$key]['quantity_delta'] ?? 0) + (int) $r['quantity_delta'];
             $grouped[$key]['quantity_label'] = projects_order_quantity_label($grouped[$key]['quantity'], $grouped[$key]['quantity_delta']);
             if (isset($r['required_quantity'], $r['spare_quantity'])) {
-                $breakdown = 'Required: ' . projects_order_quantity_label((int) $r['required_quantity'], $r['required_delta'] ?? null)
-                    . '; Spare: ' . projects_order_quantity_label((int) $r['spare_quantity'], $r['spare_delta'] ?? null);
+                $breakdown = 'Required: ' . (int) $r['required_quantity'] . '; Spare: ' . (int) $r['spare_quantity'];
                 $previous = $grouped[$key]['quantity_breakdown'] ?? '';
                 $grouped[$key]['quantity_breakdown'] = $previous === '' || $previous === $breakdown ? $breakdown : $previous . ' | ' . $breakdown;
             }
@@ -618,6 +668,54 @@ function document_can_view(string $kind): bool
     }
     return can('projects.view')
         && can(in_array($kind, ['invoice', 'rental-receipt'], true) ? 'projects.finance' : 'projects.assets');
+}
+
+/** Older snapshots can know a total without recording a required/spare split. */
+function document_recorded_quantity(array $line): ?int
+{
+    return isset($line['required_quantity'], $line['spare_quantity'])
+        ? max(0, (int) $line['required_quantity']) + max(0, (int) $line['spare_quantity'])
+        : (isset($line['quantity']) ? max(0, (int) $line['quantity']) : null);
+}
+
+function document_quantity_changes(array $lines, ?array $comparison): array
+{
+    $changes = array_column(projects_order_quantity_changes($lines, $comparison), null, 'asset_type_id');
+    $current = array_column($lines, null, 'asset_type_id');
+    $previous = array_column($comparison['lines'] ?? [], null, 'asset_type_id');
+    foreach ($current as $id => $line) {
+        if (isset($line['required_quantity'], $line['spare_quantity'])
+            && (!isset($previous[$id]) || isset($previous[$id]['required_quantity'], $previous[$id]['spare_quantity']))) {
+            continue;
+        }
+        $row = $changes[$id];
+        $row['required_quantity'] = $line['required_quantity'] ?? null;
+        $row['spare_quantity'] = $line['spare_quantity'] ?? null;
+        $quantity = document_recorded_quantity($line);
+        $row['quantity'] = $quantity ?? 0;
+        unset($row['quantity_delta'], $row['required_delta'], $row['spare_delta'], $row['removed']);
+        $before = isset($previous[$id]) ? document_recorded_quantity($previous[$id]) : 0;
+        if ($comparison !== null && $quantity !== null && $before !== null) {
+            $row['quantity_delta'] = $quantity - $before;
+            if ($quantity === 0 && $row['quantity_delta'] < 0) {
+                $row['removed'] = true;
+            }
+        }
+        $changes[$id] = $row;
+    }
+    foreach ($previous as $id => $line) {
+        if (isset($current[$id]) || isset($line['required_quantity'], $line['spare_quantity'])) {
+            continue;
+        }
+        $row = array_intersect_key($line, array_flip(['asset_type_id', 'name', 'category_name', 'category_id', 'category_code']));
+        $row += ['quantity' => 0, 'required_quantity' => null, 'spare_quantity' => null, 'removed' => true];
+        $quantity = document_recorded_quantity($line);
+        if ($quantity !== null) {
+            $row['quantity_delta'] = -$quantity;
+        }
+        $changes[$id] = $row;
+    }
+    return array_values($changes);
 }
 
 function document_data(int $projectId, string $kind, int $revisionId = 0, int $operationId = 0): array
@@ -703,7 +801,7 @@ function document_data(int $projectId, string $kind, int $revisionId = 0, int $o
         $quantityChanges = [];
         if (in_array($kind, ['shop-order', 'pull-sheet'], true)) {
             $comparison = projects_order_revision_comparison($projectId, (int) $revision['revision_number']);
-            $quantityChanges = projects_order_quantity_changes($lines, $comparison);
+            $quantityChanges = document_quantity_changes($lines, $comparison);
             $byType = array_column($lines, null, 'asset_type_id');
             $lines = array_map(fn ($row) => $byType[$row['asset_type_id']] ?? $row, $quantityChanges);
             $quantityChanges = array_column($quantityChanges, null, 'asset_type_id');
@@ -718,7 +816,14 @@ function document_data(int $projectId, string $kind, int $revisionId = 0, int $o
             if (array_key_exists('category_code', $line)) {
                 $type['category_code'] = $line['category_code'];
             }
-            $rows[] = $type + ($quantityChanges[$line['asset_type_id']] ?? []) + ['quantity' => (int) ($line['required_quantity'] ?? 0) + (int) ($line['spare_quantity'] ?? 0), 'unit_cost' => $line['rental_price'] ?? 0,
+            $change = $quantityChanges[$line['asset_type_id']] ?? [];
+            if (!isset($line['required_quantity'], $line['spare_quantity'])) {
+                $change['required_quantity'] = $line['required_quantity'] ?? null;
+                $change['spare_quantity'] = $line['spare_quantity'] ?? null;
+                $change['quantity'] = (int) ($line['quantity'] ?? 0);
+            }
+            $rows[] = $type + $change + ['quantity' => isset($line['required_quantity'], $line['spare_quantity']) ? (int) $line['required_quantity'] + (int) $line['spare_quantity'] : (int) ($line['quantity'] ?? 0), 'unit_cost' => $line['rental_price'] ?? 0,
+                'required_quantity' => $line['required_quantity'] ?? null, 'spare_quantity' => $line['spare_quantity'] ?? null,
                 'components' => $line['components'] ?? [], 'linked_accessories' => $line['linked_accessories'] ?? [], 'notes' => is_string($line['notes'] ?? null) ? $line['notes'] : ''];
         }
         if (is_array($snapshot['project'] ?? null)) {
@@ -738,7 +843,7 @@ function document_data(int $projectId, string $kind, int $revisionId = 0, int $o
             $reference .= ' · quantities compared with revision #' . $comparison['revision_number'];
         }
     } else {
-        $rows = DB::all('SELECT t.id AS asset_type_id,t.name,t.category_id,(l.required_quantity+l.spare_quantity) AS quantity,l.rental_price AS unit_cost,l.notes
+        $rows = DB::all('SELECT t.id AS asset_type_id,t.name,t.category_id,l.required_quantity,l.spare_quantity,(l.required_quantity+l.spare_quantity) AS quantity,l.rental_price AS unit_cost,l.notes
             FROM project_order_lines l JOIN asset_types t ON t.id=l.asset_type_id WHERE l.project_id=?', [$projectId]);
         $orderVersion = (int) ($order['version'] ?? 0);
         if (!$rows && $orderVersion === 0) {
@@ -925,6 +1030,58 @@ function document_item_column_classes(bool $reference): array
         : ['document-text-col', 'document-num', 'document-num', 'document-num'];
 }
 
+function document_equipment_column_ids(): array
+{
+    return ['line', 'item', 'description', 'quantity', 'unit_cost', 'line_total', 'required', 'spare', 'notes'];
+}
+
+/** Reorder metadata, never query expressions. Unknown saved report keys are ignored. */
+function document_order_columns(array $columns, array $order): array
+{
+    $sorted = [];
+    foreach ($order as $key) {
+        if (array_key_exists($key, $columns)) {
+            $sorted[$key] = $columns[$key];
+        }
+    }
+    return $sorted + $columns;
+}
+
+/** Stable IDs bind heading, value, width and alignment together. */
+function document_equipment_columns(array $s, bool $finance): array
+{
+    $reference = $s['layout'] === 'reference';
+    $ids = $reference ? ['line', 'item', 'description', 'quantity', 'unit_cost'] : ['item', 'quantity', 'unit_cost', 'line_total'];
+    $labels = $reference ? $s['reference_labels'] : $s['column_labels'];
+    $widths = $reference ? $s['reference_widths'] : $s['column_widths'];
+    $classes = document_item_column_classes($reference);
+    $columns = [];
+    foreach ($ids as $i => $id) {
+        if ((!$finance && in_array($id, ['unit_cost', 'line_total'], true)) || ($id === 'quantity' && !$s['show_quantity'])) {
+            continue;
+        }
+        $columns[$id] = ['label' => $labels[$i], 'width' => $widths[$i], 'class' => $classes[$i], 'index' => $i];
+    }
+    // Keep the historical notes placement until the user explicitly reorders.
+    if ($s['notes_column'] && isset($columns['quantity'])) {
+        $quantity = $columns['quantity'];
+        unset($columns['quantity']);
+        $columns['quantity'] = $quantity;
+    }
+    $extra = (int) $s['notes_column'] * 20 + (int) $s['show_required'] * 12 + (int) $s['show_spare'] * 12;
+    $base = array_sum(array_column($columns, 'width'));
+    foreach ($columns as &$column) {
+        $column['width'] = $column['width'] / $base * (100 - $extra);
+    }
+    unset($column);
+    foreach (['required' => ['show_required', 'Used / Required', 12], 'spare' => ['show_spare', 'Spare', 12], 'notes' => ['notes_column', 'Notes', 20]] as $id => [$flag, $label, $width]) {
+        if ($s[$flag]) {
+            $columns[$id] = ['label' => $label, 'width' => $width, 'class' => $id === 'notes' ? 'document-text-col' : 'document-num'];
+        }
+    }
+    return document_order_columns($columns, $s['equipment_column_order']);
+}
+
 /** Business logo as a data URI (PDF only allows data://). Empty when missing, oversized or not an allowed raster image. */
 function document_logo_uri(?string $path = null): string
 {
@@ -1086,42 +1243,26 @@ function document_render(array $definition, array $data, array $options = []): s
                 break;
             case 'items':
                 $cell = document_cell_style($s, 'item', $font * .9);
-                $baseCount = $data['finance'] ? ($reference ? 5 : 4) : ($reference ? 4 : 2);
-                $quantityIndex = $reference ? 3 : 1;
-                $indices = range(0, $baseCount - 1);
-                if ($s['notes_column']) {
-                    $indices = array_values(array_filter($indices, fn ($i) => $i !== $quantityIndex));
-                    $indices[] = $quantityIndex;
-                }
-                $count = $baseCount + (int) $s['notes_column'];
-                $html .= '<h2>' . $text . '</h2><table style="table-layout:fixed;border-collapse:' . ($s['cell_spacing'] ? 'separate' : 'collapse') . ';border-spacing:' . $s['cell_spacing'] . 'px"><colgroup>';
+                $columns = document_equipment_columns($s, $data['finance']);
+                $count = count($columns);
+                $html .= '<h2>' . $text . '</h2><table' . ($editor ? ' data-column-kind="equipment" data-columns="' . e(json_encode(array_map(fn ($column) => $column['label'], $columns), JSON_THROW_ON_ERROR)) . '"' : '') . ' style="table-layout:fixed;border-collapse:' . ($s['cell_spacing'] ? 'separate' : 'collapse') . ';border-spacing:' . $s['cell_spacing'] . 'px"><colgroup>';
                 $baseWidths = $reference ? $s['reference_widths'] : $s['column_widths'];
-                $widths = array_map(fn ($i) => $baseWidths[$i], $indices);
-                $percent = array_map(fn ($width) => round($width / array_sum($widths) * ($s['notes_column'] ? 80 : 100), 4), $widths);
-                $baseAlign = document_item_column_classes($reference);
-                $align = array_map(fn ($i) => $baseAlign[$i], $indices);
-                $labels = $reference ? $s['reference_labels'] : $s['column_labels'];
-                $labels = array_map(fn ($i) => $labels[$i], $indices);
-                if ($s['notes_column']) {
-                    $percent[] = 20;
-                    $align[] = 'document-text-col';
-                    $labels[] = 'Notes';
-                }
                 $fragmentWidths = $baseWidths;
-                foreach ($indices as $i => $index) {
-                    $fragmentWidths[$index] = $percent[$i];
+                foreach ($columns as $column) {
+                    if (isset($column['index'])) {
+                        $fragmentWidths[$column['index']] = $column['width'];
+                    }
                 }
                 if ($s['notes_column']) {
                     $fragmentWidths[] = 20;
                 }
-                $edgePadding = !$s['notes_column'] && end($indices) === $quantityIndex ? 'padding-right:' . max(12, $s['cell_padding']) . 'px;' : '';
-                $quantityPadding = $s['notes_column'] ? 'padding-right:' . max(8, $s['cell_padding']) . 'px;' : '';
-                foreach ($percent as $width) {
-                    $html .= '<col style="width:' . $width . '%">';
+                $quantityPadding = 'padding-left:' . max(12, $s['cell_padding']) . 'px;padding-right:' . max(12, $s['cell_padding']) . 'px;';
+                foreach ($columns as $column) {
+                    $html .= '<col style="width:' . round($column['width'], 4) . '%">';
                 }
                 $header = '<tr class="document-column-header">';
-                foreach ($labels as $i => $label) {
-                    $header .= '<th class="' . $align[$i] . '" style="width:' . $percent[$i] . '%;' . document_cell_style($s, 'table_header', $font * .9) . ($i === $count - 1 ? $edgePadding : '') . ($s['notes_column'] && $i === $count - 2 ? $quantityPadding : '') . 'background:' . $s['table_header_background'] . ';color:' . $s['table_header_color'] . '">' . e($label) . '</th>';
+                foreach ($columns as $id => $column) {
+                    $header .= '<th' . ($editor ? ' data-column-id="' . $id . '"' : '') . ' class="' . $column['class'] . '" style="width:' . round($column['width'], 4) . '%;' . document_cell_style($s, 'table_header', $font * .9) . ($id === 'quantity' ? $quantityPadding : '') . 'background:' . $s['table_header_background'] . ';color:' . $s['table_header_color'] . '">' . e($column['label']) . '</th>';
                 }
                 $header .= '</tr>';
                 $headerMode = $s['table_header_mode'] === 'auto' ? ($reference ? 'repeat' : 'top') : $s['table_header_mode'];
@@ -1157,12 +1298,16 @@ function document_render(array $definition, array $data, array $options = []): s
                     if ($fragment['context'] !== '') {
                         $values[$reference ? 1 : 0] = '<small class="document-item-context">' . e($fragment['context']) . '</small>';
                     }
-                    $values = array_map(fn ($i) => $values[$i], $indices);
-                    if ($s['notes_column']) {
-                        $values[] = nl2br(e($fragment['note']));
+                    $boundValues = [];
+                    foreach ($columns as $id => $column) {
+                        $boundValues[$id] = isset($column['index']) ? $values[$column['index']]
+                            : ($id === 'notes' ? nl2br(e($fragment['note']))
+                                : ($continuation ? '' : (isset($r[$id === 'required' ? 'required_quantity' : 'spare_quantity']) ? (string) (int) $r[$id === 'required' ? 'required_quantity' : 'spare_quantity'] : '—')));
                     }
-                    foreach ($values as $i => $value) {
-                        $html .= '<td class="' . $align[$i] . '" style="' . $cell . ($i === $count - 1 ? $edgePadding : '') . ($s['notes_column'] && $i === $count - 2 ? $quantityPadding : '') . 'background:' . $highlight['background'] . ($i === 0 && $highlight['border'] !== '' ? ';' . $highlight['border'] : '') . '">' . $value . '</td>';
+                    $first = true;
+                    foreach ($boundValues as $id => $value) {
+                        $html .= '<td class="' . $columns[$id]['class'] . '" style="' . $cell . ($id === 'quantity' ? $quantityPadding : '') . 'background:' . $highlight['background'] . ($first && $highlight['border'] !== '' ? ';' . $highlight['border'] : '') . '">' . $value . '</td>';
+                        $first = false;
                     }
                     $html .= '</tr>';
                     }
@@ -1191,6 +1336,11 @@ function document_report_render(array $definition, array $data, array $options =
     $s = $definition['styles'];
     $columns = array_filter($data['columns'], fn ($c) => ($c['type'] ?? 'text') !== 'money'
         || (values_enabled() && (!empty($data['report_money_authorized']) || can('projects.finance'))));
+    $baseWidths = $s['layout'] === 'reference' ? $s['reference_widths'] : $s['column_widths'];
+    $widths = count($data['columns']) <= count($baseWidths) ? array_slice($baseWidths, 0, count($data['columns'])) : array_fill(0, count($data['columns']), 1);
+    $widths = $data['columns'] ? array_combine(array_keys($data['columns']), $widths) : [];
+    $columns = document_order_columns($columns, $s['report_column_order']);
+    $widths = array_map(fn ($key) => $widths[$key], array_keys($columns));
     $tokens = $data + ['contact' => '', 'client' => '', 'contact_label' => '', 'dates' => '', 'reference' => '', 'business_address' => '', 'finance' => false];
     $editor = !empty($options['editor']);
     $quantity = count($data['rows']);
@@ -1228,16 +1378,15 @@ function document_report_render(array $definition, array $data, array $options =
                 $html .= '<p>' . e($tokens['business']) . ' · ' . e($tokens['show']) . '<br>' . e($tokens['reference']) . '</p>';
                 break;
             case 'items':
-                $widths = $s['layout'] === 'reference' ? $s['reference_widths'] : $s['column_widths'];
-                $widths = count($columns) <= count($widths) ? array_slice($widths, 0, count($columns)) : array_fill(0, count($columns), 1);
-                $html .= '<h2>' . $text . '</h2><table style="table-layout:fixed;border-collapse:' . ($s['cell_spacing'] ? 'separate' : 'collapse') . ';border-spacing:' . $s['cell_spacing'] . 'px"><colgroup>';
+                $html .= '<h2>' . $text . '</h2><table' . ($editor ? ' data-column-kind="report" data-columns="' . e(json_encode(array_map(fn ($column) => $column['label'], $columns), JSON_THROW_ON_ERROR)) . '"' : '') . ' style="table-layout:fixed;border-collapse:' . ($s['cell_spacing'] ? 'separate' : 'collapse') . ';border-spacing:' . $s['cell_spacing'] . 'px"><colgroup>';
                 $percent = $widths ? array_map(fn ($width) => round($width / array_sum($widths) * 100, 4), $widths) : [];
                 foreach ($percent as $width) {
                     $html .= '<col style="width:' . $width . '%">';
                 }
-                $html .= '</colgroup><thead' . ($s['table_header_mode'] === 'hidden' ? ' style="display:none"' : '') . '><tr>';
-                foreach (array_values($columns) as $i => $column) {
-                    $html .= '<th class="' . (in_array($column['type'] ?? 'text', ['money', 'number', 'percent'], true) ? 'document-num' : 'document-text-col') . '" style="width:' . $percent[$i] . '%;' . document_cell_style($s, 'table_header', $font) . 'background:' . $s['table_header_background'] . ';color:' . $s['table_header_color'] . '">' . e($column['label']) . '</th>';
+                $html .= '</colgroup><thead' . ($s['table_header_mode'] === 'hidden' ? ' style="display:none"' : '') . '><tr class="document-column-header">';
+                $i = 0;
+                foreach ($columns as $key => $column) {
+                    $html .= '<th' . ($editor && preg_match('/^[a-zA-Z_][a-zA-Z0-9_]{0,63}$/D', (string) $key) ? ' data-column-id="' . e($key) . '"' : '') . ' class="' . (in_array($column['type'] ?? 'text', ['money', 'number', 'percent'], true) ? 'document-num' : 'document-text-col') . '" style="width:' . $percent[$i++] . '%;' . document_cell_style($s, 'table_header', $font) . 'background:' . $s['table_header_background'] . ';color:' . $s['table_header_color'] . '">' . e($column['label']) . '</th>';
                 }
                 $html .= '</tr></thead><tbody>';
                 foreach ($data['rows'] as $i => $row) {
@@ -1415,12 +1564,16 @@ function document_sample_data(): array
         'reference' => 'Preview · sample data', 'barcode' => 'SHOW-EXAMPLE', 'finance' => $finance, 'currency' => setting('business.currency_symbol', '£'),
         'rows' => [
             ['category' => 'Lighting', 'name' => 'Example wash light', 'category_code' => 'LX - FIX - LED', 'quantity' => 6, 'unit_cost' => 25,
+                'required_quantity' => 5, 'spare_quantity' => 1,
                 'details' => ['Includes 2 × Power cable'], 'quantity_delta' => 2, 'quantity_label' => '6 (+2)'],
             ['category' => 'Lighting', 'name' => 'Example spot light', 'category_code' => 'LX - SPOT', 'quantity' => 3, 'unit_cost' => 30,
+                'required_quantity' => 3, 'spare_quantity' => 0,
                 'quantity_delta' => 0, 'quantity_label' => '3', 'note' => 'Rig on the upstage truss.'],
             ['category' => 'Lighting', 'name' => 'Example hazer', 'category_code' => 'LX - FX', 'quantity' => 0, 'unit_cost' => null,
+                'required_quantity' => 0, 'spare_quantity' => 0,
                 'details' => ['Removed from order'], 'quantity_delta' => -1, 'quantity_label' => '0 (-1)', 'removed' => true],
             ['category' => 'Sound', 'name' => 'Example speaker', 'category_code' => 'SND - SPK', 'quantity' => 2, 'unit_cost' => 40,
+                'required_quantity' => 2, 'spare_quantity' => 0,
                 'quantity_delta' => -1, 'quantity_label' => '2 (-1)', 'note' => 'Bring spare driver.'],
         ]];
     if (!$finance) {

@@ -37,6 +37,7 @@ foreach (['id="document-editor"', 'data-preview-url=', 'id="document-palette"', 
     'data-tab="page"', 'data-tab="header"', 'data-tab="table"', 'data-tab="changes"', 'data-tab="selected"', 'role="tablist"',
     'data-header-style="band"', 'data-header-style="split"', 'data-style="show_logo"', 'data-style="show_notes"', 'data-style="notes_column"', 'data-style="highlight_changes"',
     'data-appearance-preset="ocean"', 'data-appearance-preset="paper"',
+    'aria-label="Sheet layouts"', 'doc-layout-thumbnail', 'data-style="show_required"', 'data-style="show_spare"', 'data-style="show_quantity"', 'id="document-column-order"',
     'data-style="table_header_mode"', 'data-style-array="reference_labels"', 'data-block-action="up"', 'data-block-action="delete"', 'id="document-definition"'] as $needle) {
     $check(str_contains($html, $needle), 'editor page contains ' . $needle);
 }
@@ -44,6 +45,11 @@ $check(str_contains($html, 'data-block-index="0"') && str_contains($html, 'data-
 $check(!preg_match('/\son[a-z]+="/i', $html), 'no inline event handlers');
 $check(preg_match_all('/<script(?![^>]*nonce=)/', $html) === 0, 'every inline script carries the CSP nonce');
 $check(!str_contains($html, '<script>'), 'no bare script tags');
+$editorSource = file_get_contents($root . '/modules/reports/editor.js');
+$check(str_contains($editorSource, "direction: 'horizontal'") && str_contains($editorSource, "filter: '[data-column-id],[data-element-key]")
+    && str_contains($editorSource, "table.querySelectorAll('tr,colgroup').forEach(reorder)")
+    && str_contains($editorSource, "core.reorderColumns(table.dataset.columnKind, keys)")
+    && str_contains($editorSource, 'if (!root.confirm('), 'horizontal header drags, nested drag isolation, aligned optimistic updates and layout confirmation are wired');
 if ($valuesDisabled) {
     $preview = preg_match('/id="document-live-preview".*?<\/section>/s', $html, $p) ? $p[0] : '';
     $check($preview !== '' && !str_contains($preview, '>Unit cost<') && !str_contains($preview, '>Item Cost<') && !preg_match('/\d\.\d\d</', $preview), 'values-disabled preview hides money columns and prices');
@@ -58,7 +64,45 @@ const ok = (fn, label) => { try { fn(); checks++; } catch (e) { console.error('F
 const core = api.createCore(initial);
 const blocks = () => core.definition().blocks.map(b => b.type);
 const start = blocks();
-ok(() => { const before = JSON.stringify(core.definition().blocks); const logo = core.definition().styles.show_logo; core.applyPreset('forest'); assert.equal(core.definition().styles.accent, initial.presets.forest.styles.accent); assert.equal(JSON.stringify(core.definition().blocks), before); assert.equal(core.definition().styles.show_logo, logo); assert.throws(() => core.applyPreset('missing')); }, 'presets change only appearance and reject unknown keys');
+ok(() => {
+    const layouts = new Set();
+    assert.equal(Object.keys(initial.presets).length, 10);
+    for (const key of Object.keys(initial.presets)) {
+        const c = api.createCore(initial);
+        const custom = c.addBlock('text');
+        c.setBlockText(custom, 'Customer-specific <message>');
+        c.setLayout(custom, true);
+        c.updateElement(custom, 'text', {x: 17, w: 60});
+        c.setStyle('show_logo', true);
+        c.setStyle('logo_position', 'right');
+        const text = JSON.stringify(c.definition().blocks[custom]);
+        const before = c.serialize();
+        assert.throws(() => c.applyPreset(key));
+        assert.equal(c.serialize(), before);
+        c.applyPreset(key, true);
+        assert.equal(JSON.stringify(c.definition().blocks.find(b => b.text === 'Customer-specific <message>')), text);
+        assert.equal(c.definition().styles.show_logo, true);
+        assert.equal(c.definition().styles.logo_position, 'right');
+        assert.equal(c.definition().blocks.length, initial.definition.blocks.length + 1);
+        assert.equal(c.validate(), '');
+        layouts.add(JSON.stringify([c.definition().blocks.map(b => b.type), c.definition().blocks.find(b => b.type === 'heading').layout]));
+    }
+    assert.equal(layouts.size, 10);
+    assert.throws(() => core.applyPreset('missing', true));
+}, 'ten structural layouts require consent and preserve custom blocks, free text and logo settings');
+ok(() => {
+    core.reorderColumns('equipment', ['notes', 'quantity', 'item']);
+    assert.deepEqual(core.definition().styles.equipment_column_order, ['notes', 'quantity', 'item']);
+    core.reorderColumns('equipment', ['item', 'quantity']);
+    assert.deepEqual(core.definition().styles.equipment_column_order, ['item', 'quantity', 'notes']);
+    core.reorderColumns('report', ['project', 'status']);
+    assert.throws(() => core.reorderColumns('equipment', ['fake']));
+    assert.throws(() => core.reorderColumns('report', ['status', 'status']));
+    assert.throws(() => core.reorderColumns('report', ['name; DROP TABLE']));
+    assert.throws(() => core.reorderColumns('report', ['x'.repeat(65)]));
+    core.setStyle('show_required', true); core.setStyle('show_spare', true); core.setStyle('show_quantity', false);
+    assert.equal(JSON.parse(core.serialize()).styles.show_quantity, false);
+}, 'stable allowlisted column orders and independent quantity toggles serialize');
 ok(() => assert.ok(start.includes('items') && start.includes('heading')), 'default template has heading and items');
 ok(() => { const at = core.addBlock('logo', 0); assert.equal(at, 0); assert.equal(blocks()[0], 'logo'); }, 'palette adds a logo block at the top');
 ok(() => { const at = core.addBlock('spacer'); assert.equal(blocks()[at], 'spacer'); assert.equal(core.definition().blocks[at].sizing.min_height, 32); }, 'spacer gets a default height');
@@ -103,6 +147,15 @@ ok(() => assert.notEqual(initial.definition.blocks.length, core.definition().blo
     const q2 = api.createPreviewQueue({payload: () => ({}), fetch: async () => ({ok: false, error: 'Bad widths'}), onResult: () => errs.push('ok'), onError: e => errs.push(e), setTimer: fn => fn()});
     await q2.run();
     ok(() => assert.deepEqual(errs, ['Bad widths']), 'validation error reported, preview kept');
+    let resolveStale;
+    const staleResults = [];
+    const q3 = api.createPreviewQueue({payload: () => ({}), fetch: () => new Promise(resolve => { resolveStale = resolve; }),
+        onResult: result => staleResults.push(result), onError: error => staleResults.push(error), setTimer: () => 1, clearTimer: () => {}});
+    const pending = q3.run();
+    q3.schedule();
+    resolveStale({ok: true, html: 'old definition'});
+    await pending;
+    ok(() => assert.equal(staleResults.length, 0), 'editing invalidates stale requests before the debounce timer fires');
     console.log(checks + ' editor core checks passed');
 })();
 JS;

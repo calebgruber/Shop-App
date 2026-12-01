@@ -60,12 +60,14 @@ foreach ($argv as $arg) {
         $data = document_report_sample_data();
         $data['columns']['value'] = ['label' => 'Sensitive value', 'type' => 'money'];
         $data['rows'][0]['value'] = 1234;
-        $restricted = document_render(document_defaults('report'), $data);
+        $definition = document_defaults('report');
+        $definition['styles']['report_column_order'] = ['value', 'items', 'project'];
+        $restricted = document_render($definition, $data);
         $data['report_money_authorized'] = true;
-        $authorized = document_render(document_defaults('report'), $data);
+        $authorized = document_render($definition, $data);
         DB::insert('settings', ['key' => 'business.values_enabled', 'value' => '0']);
         setting('__flush__');
-        $disabled = document_render(document_defaults('report'), $data);
+        $disabled = document_render($definition, $data);
         echo json_encode(['restricted' => $restricted, 'authorized' => $authorized, 'disabled' => $disabled]);
         exit;
     }
@@ -200,6 +202,8 @@ if (in_array('--values-disabled', $argv, true)) {
     doc_check('disabled preview show data omits prices', !str_contains($previewHtml, 'Item Cost') && !str_contains($previewHtml, '£') && str_contains($previewHtml, 'Wash light'));
     $notesDef = document_defaults('pull-sheet');
     $notesDef['styles']['notes_column'] = true;
+    $notesDef['styles']['show_required'] = $notesDef['styles']['show_spare'] = true;
+    $notesDef['styles']['equipment_column_order'] = ['unit_cost', 'line_total', 'required', 'quantity', 'spare', 'notes'];
     $previewHtml = document_preview_payload(json_encode($notesDef), 'pull-sheet', 0)['html'];
     doc_check('disabled values notes-column preview keeps notes but never prices', str_contains($previewHtml, '>Notes</th>')
         && str_contains($previewHtml, 'Rig on the upstage truss.') && !str_contains($previewHtml, 'Item Cost') && !str_contains($previewHtml, '25.00'));
@@ -214,6 +218,8 @@ if (in_array('--restricted', $argv, true)) {
     doc_check('operational user cost redaction', !array_key_exists('unit_cost', $restricted['rows'][0]));
     $notesDef = document_defaults('pull-sheet');
     $notesDef['styles']['notes_column'] = true;
+    $notesDef['styles']['show_required'] = $notesDef['styles']['show_spare'] = true;
+    $notesDef['styles']['equipment_column_order'] = ['unit_cost', 'line_total', 'required', 'quantity', 'spare', 'notes'];
     $restrictedHtml = document_render($notesDef, ['finance' => true, 'rows' => [['category' => 'A', 'name' => 'Item', 'quantity' => 1, 'unit_cost' => 99, 'note' => 'Private note']]]
         + $restricted);
     doc_check('notes column cannot bypass finance permission', str_contains($restrictedHtml, '>Notes</th>') && str_contains($restrictedHtml, 'Private note')
@@ -360,6 +366,7 @@ doc_check('show-period allocation unit cost', $data['rows'][0]['unit_cost'] === 
 DB::insert('project_order_lines', ['project_id' => 1, 'asset_type_id' => 1, 'required_quantity' => 4, 'spare_quantity' => 2, 'rental_price' => 25]);
 $data = document_data(1, 'shop-order');
 doc_check('planned quantities combine required and spare', $data['rows'][0]['quantity'] === 6);
+doc_check('current order keeps required and spare separately', $data['rows'][0]['required_quantity'] === 4 && $data['rows'][0]['spare_quantity'] === 2);
 doc_check('planned order unit cost', $data['rows'][0]['unit_cost'] === 25.0);
 DB::update('project_orders', ['version' => 1], ['project_id' => 1]);
 DB::delete('project_order_lines', ['project_id' => 1]);
@@ -699,11 +706,12 @@ foreach (['reference', 'legacy'] as $layout) {
         doc_check("$prefix notes headers and continuations align", $aligned && $items->length > 1 && $last->textContent === 'Notes'
             && $qty->textContent === ($layout === 'reference' ? 'Qty.' : 'Total qty')
             && $xpath->query('//tr[contains(@class,"document-category")]/th')->item(0)->getAttribute('colspan') === (string) $expectedCount);
-        $quantityPadded = str_contains($qty->getAttribute('style'), 'padding-right:8px;');
+        $quantityPadded = str_contains($qty->getAttribute('style'), 'padding-right:12px;') && str_contains($qty->getAttribute('style'), 'padding-left:12px;');
         $contexts = 0;
         foreach ($items as $index => $item) {
             $cells = $xpath->query('./td', $item);
-            $quantityPadded = $quantityPadded && str_contains($cells->item($expectedCount - 2)->getAttribute('style'), 'padding-right:8px;');
+            $quantityPadded = $quantityPadded && str_contains($cells->item($expectedCount - 2)->getAttribute('style'), 'padding-right:12px;')
+                && str_contains($cells->item($expectedCount - 2)->getAttribute('style'), 'padding-left:12px;');
             if ($index > 0) {
                 $quantityPadded = $quantityPadded && $cells->item($expectedCount - 2)->textContent === '';
             }
@@ -934,6 +942,11 @@ DB::insert('project_order_revisions', ['id' => 101, 'project_id' => 1, 'revision
 DB::insert('project_order_revisions', ['id' => 102, 'project_id' => 1, 'revision_number' => 102, 'snapshot_json' => json_encode($revisionAfter)]);
 foreach (['shop-order', 'pull-sheet'] as $kind) {
     $revisionData = document_data(1, $kind, 102);
+    $changedBreakdown = array_values(array_filter($revisionData['rows'], fn ($r) => $r['name'] === 'Changed product'))[0];
+    $removedBreakdown = array_values(array_filter($revisionData['rows'], fn ($r) => !empty($r['removed'])))[0];
+    doc_check($kind . ' frozen revised and removed rows retain accurate required/spare quantities',
+        $changedBreakdown['required_quantity'] === 8 && $changedBreakdown['spare_quantity'] === 1
+        && $removedBreakdown['required_quantity'] === 0 && $removedBreakdown['spare_quantity'] === 0);
     doc_check($kind . ' quantity comparison includes removed products', count($revisionData['rows']) === 3);
     doc_check($kind . ' identifies immediately preceding revision', str_contains($revisionData['reference'], 'compared with revision #101'));
     foreach (['reference', 'legacy'] as $layout) {
@@ -962,7 +975,7 @@ $revisionCsvError = stream_get_contents($csvPipes[2]);
 fclose($csvPipes[1]);
 fclose($csvPipes[2]);
 doc_check('revision CSV exports annotated counts and removed products without past prices', proc_close($csvProcess) === 0 && $revisionCsvError === ''
-    && str_contains($revisionCsv, '9 (+2)') && str_contains($revisionCsv, 'Required: 8 (+3); Spare: 1 (-1)')
+    && str_contains($revisionCsv, '9 (+2)') && str_contains($revisionCsv, 'Required: 8; Spare: 1')
     && str_contains($revisionCsv, 'Removed') && str_contains($revisionCsv, '0 (-4)') && !str_contains($revisionCsv, '987'));
 // ---- Visual editor features: new style fields, header presets, logo, highlights, notes, preview endpoint ----
 $base = document_defaults('pull-sheet');
@@ -1252,5 +1265,157 @@ $finance = $route('finance')['data'] ?? [];
 doc_check('generic report retains financial gate while authorized standard data respects values policy',
     !str_contains($finance['restricted'] ?? '', 'Sensitive value') && str_contains($finance['authorized'] ?? '', 'Sensitive value')
     && !str_contains($finance['disabled'] ?? '', 'Sensitive value'));
+
+// Stable columns bind all presentation to IDs, across every independent toggle.
+$columnData = ['finance' => true, 'rows' => [[
+    'category' => 'Layout fixture', 'name' => 'Fixture item', 'quantity' => 7, 'required_quantity' => 5, 'spare_quantity' => 2,
+    'quantity_delta' => 1, 'quantity_label' => '7 (+1)', 'unit_cost' => 13, 'note' => 'Special note',
+]]] + document_sample_data();
+foreach (['reference', 'legacy'] as $layout) {
+    foreach ([false, true] as $hasFinance) {
+        for ($mask = 0; $mask < 16; $mask++) {
+            $def = document_defaults('pull-sheet');
+            $def['styles'] = array_replace($def['styles'], ['layout' => $layout, 'cell_padding' => 0, 'table_header_mode' => 'top',
+                'show_required' => (bool) ($mask & 1), 'show_spare' => (bool) ($mask & 2),
+                'show_quantity' => (bool) ($mask & 4), 'notes_column' => (bool) ($mask & 8),
+                'equipment_column_order' => array_reverse(document_equipment_column_ids())]);
+            $data = array_replace($columnData, ['finance' => $hasFinance]);
+            $columns = document_equipment_columns(document_definition($def)['styles'], $hasFinance);
+            $html = document_render($def, $data, ['editor' => true]);
+            $dom = new DOMDocument();
+            $dom->loadHTML('<?xml encoding="UTF-8">' . $html, LIBXML_NOERROR | LIBXML_NOWARNING);
+            $xp = new DOMXPath($dom);
+            $headers = $xp->query('//tr[@class="document-column-header"]/th');
+            $cells = $xp->query('//tr[contains(@class,"document-item")][1]/td');
+            $colNodes = $xp->query('//div[contains(@class,"document-block-items")]//col');
+            $valid = $headers->length === count($columns) && $cells->length === count($columns)
+                && abs(array_sum(array_column($columns, 'width')) - 100) < .001;
+            foreach (array_keys($columns) as $i => $id) {
+                $valid = $valid && $headers->item($i)->getAttribute('data-column-id') === $id
+                    && $headers->item($i)->textContent === $columns[$id]['label']
+                    && $headers->item($i)->getAttribute('class') === $cells->item($i)->getAttribute('class')
+                    && str_contains($colNodes->item($i)->getAttribute('style'), 'width:' . round($columns[$id]['width'], 4) . '%');
+                $expected = ['quantity' => '7 (+1)', 'required' => '5', 'spare' => '2', 'notes' => 'Special note'];
+                if (isset($expected[$id])) {
+                    $valid = $valid && $cells->item($i)->textContent === $expected[$id];
+                }
+                if ($id === 'quantity') {
+                    $valid = $valid && str_contains($cells->item($i)->getAttribute('style'), 'padding-left:12px;padding-right:12px;');
+                } elseif ($id === 'required' || $id === 'spare') {
+                    $valid = $valid && !str_contains($cells->item($i)->textContent, '(');
+                }
+            }
+            $valid = $valid && ($hasFinance || (!isset($columns['unit_cost'], $columns['line_total']) && !str_contains($html, '13.00')));
+            $clean = static fn ($html) => preg_replace('/ data-(?:block-index|block-type|column-kind|columns|column-id)="[^"]*"/', '', $html);
+            doc_check("$layout finance=" . (int) $hasFinance . " toggle mask=$mask keeps reordered values, widths, deltas and server parity",
+                $valid && $clean($html) === $clean(document_render($def, $data)));
+        }
+    }
+}
+$known = ['asset_type_id' => 1, 'name' => 'Known', 'quantity' => 5, 'required_quantity' => 3, 'spare_quantity' => 2];
+foreach (['reference', 'legacy'] as $layout) {
+    $def = document_defaults('pull-sheet');
+    $def['styles'] = array_replace($def['styles'], ['layout' => $layout, 'notes_column' => true, 'show_required' => true,
+        'show_spare' => true, 'equipment_column_order' => ['notes', 'required', 'item', 'spare', 'quantity']]);
+    $row = $columnData['rows'][0];
+    $row['note'] = $longNote;
+    $html = document_render($def, ['finance' => true, 'rows' => [$row]] + document_sample_data(), ['editor' => true]);
+    $dom = new DOMDocument();
+    $dom->loadHTML('<?xml encoding="UTF-8">' . $html, LIBXML_NOERROR | LIBXML_NOWARNING);
+    $xp = new DOMXPath($dom);
+    $columns = document_equipment_columns(document_definition($def)['styles'], true);
+    $ids = array_keys($columns);
+    $notes = '';
+    $valid = true;
+    $rows = $xp->query('//tr[contains(@class,"document-item")]');
+    foreach ($rows as $i => $item) {
+        $cells = $xp->query('./td', $item);
+        $notes .= $cells->item(0)->textContent;
+        $valid = $valid && $cells->length === count($columns)
+            && str_contains($cells->item(0)->getAttribute('style'), 'border-left:')
+            && $cells->item(array_search('quantity', $ids, true))->textContent === ($i === 0 ? '7 (+1)' : '')
+            && $cells->item(array_search('required', $ids, true))->textContent === ($i === 0 ? '5' : '');
+    }
+    doc_check("$layout reordered Notes continuations preserve all text, first-column highlights and first-row-only quantities",
+        $valid && $notes === $longNote && $rows->length > 1);
+}
+$aggregate = document_rows([$known, $known], [], false)[0];
+doc_check('required and spare aggregate independently without finance or revision comparison',
+    $aggregate['quantity'] === 10 && $aggregate['required_quantity'] === 6 && $aggregate['spare_quantity'] === 4);
+$unknown = ['asset_type_id' => 1, 'name' => 'Legacy / operation', 'quantity' => 2];
+$mixed = document_rows([$known, $unknown], [], false)[0];
+doc_check('mixed recorded and unknown breakdowns stay unknown rather than inventing counts',
+    $mixed['quantity'] === 7 && $mixed['required_quantity'] === null && $mixed['spare_quantity'] === null);
+$unknownDef = document_defaults('pull-sheet');
+$unknownDef['styles']['show_required'] = $unknownDef['styles']['show_spare'] = true;
+$unknownHtml = document_render($unknownDef, ['finance' => false, 'rows' => document_rows([$unknown], [], false)] + document_sample_data());
+doc_check('unknown operation / legacy required and spare render em dashes', substr_count($unknownHtml, '>—</td>') === 2);
+$initialData = document_data(1, 'shop-order', 10);
+doc_check('initial frozen revision without a comparison carries its recorded required and spare',
+    $initialData['rows'][0]['required_quantity'] === 3 && $initialData['rows'][0]['spare_quantity'] === 1);
+$legacyChanges = document_quantity_changes([['asset_type_id' => 1, 'name' => 'Legacy', 'quantity' => 7]], ['lines' => [
+    ['asset_type_id' => 1, 'name' => 'Legacy', 'quantity' => 5], ['asset_type_id' => 2, 'name' => 'Removed legacy', 'quantity' => 3],
+]]);
+$legacyRows = array_column(document_rows($legacyChanges, [], false), null, 'name');
+doc_check('total-only frozen comparisons and removals preserve totals but never invent required/spare',
+    $legacyRows['Legacy']['quantity'] === 7 && $legacyRows['Legacy']['quantity_label'] === '7 (+2)'
+    && $legacyRows['Legacy']['required_quantity'] === null && $legacyRows['Legacy']['spare_quantity'] === null
+    && $legacyRows['Removed legacy']['quantity'] === 0 && $legacyRows['Removed legacy']['quantity_label'] === '0 (-3)'
+    && $legacyRows['Removed legacy']['required_quantity'] === null && $legacyRows['Removed legacy']['spare_quantity'] === null);
+$initialLegacy = document_quantity_changes([['asset_type_id' => 1, 'quantity' => 7]], null)[0];
+$knownAfterLegacy = document_quantity_changes([['asset_type_id' => 1, 'required_quantity' => 5, 'spare_quantity' => 2]],
+    ['lines' => [['asset_type_id' => 1, 'quantity' => 5]]])[0];
+doc_check('no-comparison total-only snapshots and mixed-era comparisons do not manufacture breakdown deltas',
+    $initialLegacy['quantity'] === 7 && $initialLegacy['required_quantity'] === null && !isset($initialLegacy['quantity_delta'])
+    && $knownAfterLegacy['quantity_delta'] === 2 && !isset($knownAfterLegacy['required_delta'], $knownAfterLegacy['spare_delta']));
+$operationData = document_data(1, 'prep-receipt', 0, 20);
+doc_check('operation allocations never borrow a current order breakdown',
+    count($operationData['rows']) === 1 && count(array_filter($operationData['rows'], fn ($r) => $r['required_quantity'] !== null || $r['spare_quantity'] !== null)) === 0);
+foreach ([
+    ['equipment_column_order' => ['quantity', 'quantity']], ['equipment_column_order' => ['invented']],
+    ['equipment_column_order' => 'quantity'], ['report_column_order' => ['x;DROP TABLE']],
+    ['report_column_order' => [str_repeat('x', 65)]], ['report_column_order' => array_fill(0, 81, 'x')],
+    ['show_required' => 1], ['show_spare' => 'true'], ['show_quantity' => null],
+] as $patch) {
+    $def = document_defaults('pull-sheet');
+    $def['styles'] = array_replace($def['styles'], $patch);
+    try {
+        document_definition($def);
+        doc_check('server rejects invalid column schema ' . json_encode($patch), false);
+    } catch (InvalidArgumentException) {
+        doc_check('server rejects invalid column schema ' . json_encode($patch), true);
+    }
+}
+$legacy = document_definition(['styles' => ['font' => 'sans-serif', 'size' => 9, 'accent' => '#066fd1', 'align' => 'left'],
+    'blocks' => [['type' => 'items', 'text' => '']]])['styles'];
+doc_check('legacy definitions keep original order and optional columns off', $legacy['layout'] === 'legacy'
+    && $legacy['equipment_column_order'] === [] && $legacy['report_column_order'] === []
+    && !$legacy['show_required'] && !$legacy['show_spare'] && $legacy['show_quantity']);
+$compositions = [];
+foreach (document_appearance_presets() as $key => $preset) {
+    $def = document_defaults('pull-sheet');
+    $def['styles'] = array_replace($def['styles'], $preset['styles']);
+    $def['blocks'][0]['layout'] = $preset['composition']['heading'];
+    usort($def['blocks'], fn ($a, $b) => array_search($a['type'], $preset['composition']['order'], true) <=> array_search($b['type'], $preset['composition']['order'], true));
+    $rendered = document_render($def, $columnData);
+    $structure = json_encode([array_column($def['blocks'], 'type'), $def['blocks'][0]['layout']]);
+    $compositions[$structure] = true;
+    doc_check("layout $key validates and renders positioned masthead with print-safe composition",
+        str_contains($rendered, 'document-element-title') && str_contains($rendered, 'Fixture item') && !preg_match('/display:\s*(flex|grid)/', $rendered));
+}
+doc_check('all ten layouts have different structural compositions, not recolours', count($compositions) === 10);
+$reportDef = document_defaults('report');
+$reportDef['styles']['report_column_order'] = ['second', 'absent', 'first'];
+$reportDef['styles']['reference_widths'] = [10, 30, 20, 20, 20];
+$reportDef['styles']['show_required'] = $reportDef['styles']['show_spare'] = $reportDef['styles']['notes_column'] = true;
+$reportData = ['mode' => 'report', 'columns' => ['first' => ['label' => 'First'], 'second' => ['label' => 'Second']],
+    'rows' => [['first' => 'VALUE_A', 'second' => 'VALUE_B']], 'totals' => ['first' => 'SUM_A', 'second' => 'SUM_B']] + document_report_sample_data();
+$reportHtml = document_render($reportDef, $reportData, ['editor' => true]);
+doc_check('generic report actual keys reorder headers, values and totals without equipment fabrication',
+    strpos($reportHtml, '>Second</th>') < strpos($reportHtml, '>First</th>')
+    && strpos($reportHtml, '>VALUE_B</td>') < strpos($reportHtml, '>VALUE_A</td>')
+    && strpos($reportHtml, '>SUM_B</td>') < strpos($reportHtml, '>SUM_A</td>')
+    && !str_contains($reportHtml, 'Used / Required') && !str_contains($reportHtml, '>Spare</th>') && !str_contains($reportHtml, '>Notes</th>')
+    && str_contains($reportHtml, 'width:25%') && str_contains($reportHtml, 'data-column-id="second"'));
 echo "$checks checks, $fail failures\n";
 exit($fail ? 1 : 0);

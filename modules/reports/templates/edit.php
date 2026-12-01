@@ -103,11 +103,21 @@ $blockIcons = ['heading' => 'layout-navbar', 'text' => 'align-left', 'details' =
             <button type="button" class="doc-preset" data-header-style="<?= e($value) ?>" aria-pressed="false"><span class="doc-preset-swatch doc-preset-<?= e($value) ?>" aria-hidden="true"></span><span><?= e($label) ?></span></button>
         <?php endforeach; ?>
         </div>
-        <h3 class="doc-editor-heading mt-3">Appearance presets</h3>
-        <p class="small text-secondary">Apply a look, then fine-tune its colours and spacing. Blocks and positions are retained.</p>
-        <div class="doc-palette-list" role="group" aria-label="Appearance presets">
+        <h3 class="doc-editor-heading mt-3">Layouts</h3>
+        <p class="small text-secondary">Ten different sheet compositions. Applying a layout resets positions after confirmation, never your blocks or text. All settings remain editable.</p>
+        <div class="doc-palette-list" role="group" aria-label="Sheet layouts">
         <?php foreach (document_appearance_presets() as $key => $preset): ?>
-            <button type="button" class="doc-preset" data-appearance-preset="<?= e($key) ?>"><span class="doc-preset-swatch" style="background:<?= e($preset['styles']['accent']) ?>" aria-hidden="true"></span><span><?= e($preset['name']) ?></span></button>
+            <button type="button" class="doc-preset doc-layout-choice" data-appearance-preset="<?= e($key) ?>" title="<?= e($preset['description']) ?>">
+                <svg class="doc-layout-thumbnail" viewBox="0 0 100 130" aria-hidden="true">
+                    <rect x="1" y="1" width="98" height="128" fill="white" stroke="#adb5bd"/>
+                    <?php foreach (array_slice($preset['composition']['heading']['elements'], 0, 3) as $element): ?>
+                    <rect x="<?= 5 + $element['x'] * .9 ?>" y="<?= 5 + $element['y'] * .4 ?>" width="<?= $element['w'] * .9 ?>" height="<?= $element['key'] === 'title' ? 7 : 4 ?>" fill="<?= e($preset['styles']['accent']) ?>"/>
+                    <?php endforeach; ?>
+                    <?php $y = 47; foreach (array_slice($preset['composition']['order'], 1) as $type): ?>
+                    <rect x="5" y="<?= $y ?>" width="<?= ($preset['composition']['widths'][$type] ?? 100) * .9 ?>" height="<?= $type === 'items' ? 27 : 4 ?>" fill="<?= $type === 'items' ? '#cbd5e1' : '#64748b' ?>"/>
+                    <?php $y += $type === 'items' ? 32 : 7; endforeach; ?>
+                </svg><span><strong><?= e($preset['name']) ?></strong><small><?= e($preset['description']) ?></small></span>
+            </button>
         <?php endforeach; ?>
         </div>
     </aside>
@@ -170,8 +180,17 @@ $blockIcons = ['heading' => 'layout-navbar', 'text' => 'align-left', 'details' =
                 <?= $select('table_header_mode', 'Column headers', ['auto' => 'Automatic (layout default)', 'repeat' => 'Repeat under each category', 'top' => 'Once at the top', 'hidden' => 'Hidden']) ?>
             </div>
             <?= $field('show_categories', 'Show category rows', 'checkbox') ?>
-            <?= $field('notes_column', 'Put notes in a separate final column', 'checkbox') ?>
-            <p class="small text-secondary">The Notes column uses 20% of the table width; other columns share the remaining space. Include line notes must also be enabled to show their content.</p>
+            <div data-equipment-only>
+            <?= $field('show_required', 'Used / Required column (planned units excluding spare)', 'checkbox') ?>
+            <?= $field('show_spare', 'Spare quantity column', 'checkbox') ?>
+            <?= $field('show_quantity', 'Total quantity column (required + spare)', 'checkbox') ?>
+            <?= $field('notes_column', 'Separate Notes column', 'checkbox') ?>
+            <p class="small text-secondary">Used / Required means planned required units, not scanned usage. Unknown breakdowns display —. Revision +/− appears only on Total. Notes use 20%, Required and Spare 12% each; other visible columns share the remaining width. Enable Include line notes to show note content.</p>
+            </div>
+            <h4>Column order</h4>
+            <p class="small text-secondary">Drag visible headers left/right on the page, or drag this list / use its arrow buttons (also works with hidden headers). Report columns use the actual result fields.</p>
+            <div id="document-column-order" aria-label="Column order"></div>
+            <div data-equipment-only>
             <h4 class="mt-3" id="doc-columns-reference">Compact columns</h4>
             <div class="row g-2 mb-2">
             <?php foreach (['Line', 'Item', 'Description', 'Quantity', 'Cost'] as $i => $label): ?><?php if (!$finance && $i > 3) continue; ?>
@@ -187,6 +206,7 @@ $blockIcons = ['heading' => 'layout-navbar', 'text' => 'align-left', 'details' =
             <?php endforeach; ?>
             </div>
             <p class="small text-secondary">Widths in each set must total 100%.</p>
+            </div>
             <div class="row g-2 mb-2">
                 <?= $field('category_background', 'Category background', 'color') ?><?= $field('category_color', 'Category text', 'color') ?>
                 <?= $field('table_header_background', 'Header row background', 'color') ?><?= $field('table_header_color', 'Header row text', 'color') ?>
