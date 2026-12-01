@@ -63,7 +63,7 @@ function document_style_defaults(bool $modern = false): array
         'column_labels' => ['Equipment', 'Total qty', 'Unit cost', 'Line total'],
         'reference_labels' => ['Line', 'ITEM', 'Description', 'Qty.', 'Item Cost'],
         'show_deltas' => true, 'highlight_changes' => $modern, 'increase_color' => '#2fb344', 'decrease_color' => '#d63939',
-        'show_notes' => $modern, 'highlight_notes' => $modern, 'note_color' => '#206bc4',
+        'show_notes' => $modern, 'notes_column' => false, 'highlight_notes' => $modern, 'note_color' => '#206bc4',
     ];
 }
 
@@ -133,7 +133,7 @@ function document_definition(mixed $data): array
         }
         $extra[$field] = (int) $extra[$field];
     }
-    foreach (['alternate_rows', 'header_box', 'show_logo', 'show_categories', 'show_deltas', 'highlight_changes', 'show_notes', 'highlight_notes'] as $field) {
+    foreach (['alternate_rows', 'header_box', 'show_logo', 'show_categories', 'show_deltas', 'highlight_changes', 'show_notes', 'notes_column', 'highlight_notes'] as $field) {
         if (!is_bool($extra[$field])) {
             throw new InvalidArgumentException('On/off options must be true or false.');
         }
@@ -337,7 +337,7 @@ function document_row_details(array $row, bool $breakdown = false): array
 function document_row_lines(array $row, array $s): array
 {
     $note = trim((string) ($row['note'] ?? ''));
-    return array_merge(document_row_details($row), $s['show_notes'] && $note !== '' ? ['Note: ' . $note] : []);
+    return array_merge(document_row_details($row), $s['show_notes'] && !$s['notes_column'] && $note !== '' ? ['Note: ' . $note] : []);
 }
 
 /** Solid tint of $color over $background, so print and Dompdf need no alpha support. */
@@ -785,10 +785,10 @@ function document_block_style(array $b, array $s): string
 }
 
 /** Dompdf cannot split a table cell across pages; use modest continuation rows. */
-function document_item_fragments(array $row, array $s, array $block): array
+function document_item_fragments(array $row, array $s, array $block, ?array $effectiveWidths = null): array
 {
     $reference = $s['layout'] === 'reference';
-    $widths = $reference ? $s['reference_widths'] : $s['column_widths'];
+    $widths = $effectiveWidths ?? ($reference ? $s['reference_widths'] : $s['column_widths']);
     $font = ($block['sizing']['text_size'] ?? 0) ?: $s['size'];
     $width = ($block['sizing']['width'] ?? 100) / 100;
     $split = static function (string $text, int $column) use ($font, $width, $widths, $s): array {
@@ -812,9 +812,23 @@ function document_item_fragments(array $row, array $s, array $block): array
     $details = implode("\n", document_row_lines($row, $s));
     $names = $split($reference ? (string) $row['name'] : $row['name'] . ($details !== '' ? "\n" . $details : ''), $reference ? 1 : 0);
     $descriptions = $reference ? $split($details, 2) : [''];
+    $notes = [''];
+    if ($s['notes_column'] && $s['show_notes']) {
+        $note = trim((string) ($row['note'] ?? ''));
+        // Keep explicit line breaks when fragments are joined across continuation rows.
+        $noteLines = explode("\n", $note);
+        $notes = [];
+        foreach ($noteLines as $i => $line) {
+            $parts = $split($line, count($widths) - 1);
+            if ($i < count($noteLines) - 1) {
+                $parts[count($parts) - 1] .= "\n";
+            }
+            array_push($notes, ...$parts);
+        }
+    }
     $out = [];
-    for ($i = 0; $i < max(count($names), count($descriptions)); $i++) {
-        $out[] = ['name' => $names[$i] ?? '', 'description' => $descriptions[$i] ?? '', 'continuation' => $i > 0];
+    for ($i = 0; $i < max(count($names), count($descriptions), count($notes)); $i++) {
+        $out[] = ['name' => $names[$i] ?? '', 'description' => $descriptions[$i] ?? '', 'note' => $notes[$i] ?? '', 'continuation' => $i > 0];
     }
     return $out;
 }
@@ -986,17 +1000,41 @@ function document_render(array $definition, array $data, array $options = []): s
                 break;
             case 'items':
                 $cell = document_cell_style($s, 'item', $font * .9);
-                $count = $data['finance'] ? ($reference ? 5 : 4) : ($reference ? 4 : 2);
+                $baseCount = $data['finance'] ? ($reference ? 5 : 4) : ($reference ? 4 : 2);
+                $quantityIndex = $reference ? 3 : 1;
+                $indices = range(0, $baseCount - 1);
+                if ($s['notes_column']) {
+                    $indices = array_values(array_filter($indices, fn ($i) => $i !== $quantityIndex));
+                    $indices[] = $quantityIndex;
+                }
+                $count = $baseCount + (int) $s['notes_column'];
                 $html .= '<h2>' . $text . '</h2><table style="table-layout:fixed;border-collapse:' . ($s['cell_spacing'] ? 'separate' : 'collapse') . ';border-spacing:' . $s['cell_spacing'] . 'px"><colgroup>';
-                $widths = array_slice($reference ? $s['reference_widths'] : $s['column_widths'], 0, $count);
-                $percent = array_map(fn ($width) => round($width / array_sum($widths) * 100, 4), $widths);
-                $align = array_slice(document_item_column_classes($reference), 0, $count);
+                $baseWidths = $reference ? $s['reference_widths'] : $s['column_widths'];
+                $widths = array_map(fn ($i) => $baseWidths[$i], $indices);
+                $percent = array_map(fn ($width) => round($width / array_sum($widths) * ($s['notes_column'] ? 80 : 100), 4), $widths);
+                $baseAlign = document_item_column_classes($reference);
+                $align = array_map(fn ($i) => $baseAlign[$i], $indices);
+                $labels = $reference ? $s['reference_labels'] : $s['column_labels'];
+                $labels = array_map(fn ($i) => $labels[$i], $indices);
+                if ($s['notes_column']) {
+                    $percent[] = 20;
+                    $align[] = 'document-text-col';
+                    $labels[] = 'Notes';
+                }
+                $fragmentWidths = $baseWidths;
+                foreach ($indices as $i => $index) {
+                    $fragmentWidths[$index] = $percent[$i];
+                }
+                if ($s['notes_column']) {
+                    $fragmentWidths[] = 20;
+                }
+                $edgePadding = !$s['notes_column'] && end($indices) === $quantityIndex ? 'padding-right:' . max(12, $s['cell_padding']) . 'px;' : '';
                 foreach ($percent as $width) {
                     $html .= '<col style="width:' . $width . '%">';
                 }
                 $header = '<tr class="document-column-header">';
-                foreach (array_slice($reference ? $s['reference_labels'] : $s['column_labels'], 0, $count) as $i => $label) {
-                    $header .= '<th class="' . $align[$i] . '" style="width:' . $percent[$i] . '%;' . document_cell_style($s, 'table_header', $font * .9) . 'background:' . $s['table_header_background'] . ';color:' . $s['table_header_color'] . '">' . e($label) . '</th>';
+                foreach ($labels as $i => $label) {
+                    $header .= '<th class="' . $align[$i] . '" style="width:' . $percent[$i] . '%;' . document_cell_style($s, 'table_header', $font * .9) . ($i === $count - 1 ? $edgePadding : '') . 'background:' . $s['table_header_background'] . ';color:' . $s['table_header_color'] . '">' . e($label) . '</th>';
                 }
                 $header .= '</tr>';
                 $headerMode = $s['table_header_mode'] === 'auto' ? ($reference ? 'repeat' : 'top') : $s['table_header_mode'];
@@ -1016,7 +1054,7 @@ function document_render(array $definition, array $data, array $options = []): s
                     $highlight = document_row_highlight($r, $s, $background);
                     $rowIndex++;
                     $restricted = !$data['finance'] || ($r['unit_cost'] ?? null) === null;
-                    $fragments = document_item_fragments($r, $s, $b);
+                    $fragments = document_item_fragments($r, $s, $b, $fragmentWidths);
                     foreach ($fragments as $fragment) {
                     $continuation = $fragment['continuation'];
                     $html .= '<tr class="document-item' . ($continuation ? ' document-continuation' : '') . $highlight['class'] . '">';
@@ -1025,13 +1063,16 @@ function document_render(array $definition, array $data, array $options = []): s
                     $lineText = !empty($r['removed']) ? '—' : ($restricted ? 'Restricted' : e(money($r['unit_cost'] * $r['quantity'])));
                     $values = $reference ? [$continuation ? '' : (string) $rowIndex, nl2br(e($fragment['name'])), nl2br(e($fragment['description'])), $continuation ? '' : $quantityText, $continuation ? '' : $unitText]
                         : [nl2br(e($fragment['name'])), $continuation ? '' : $quantityText, $continuation ? '' : $unitText, $continuation ? '' : $lineText];
-                    $values = array_slice($values, 0, $count);
                     if (!$reference && count($fragments) === 1) {
                         $lines = document_row_lines($r, $s);
                         $values[0] = e($r['name']) . (!$lines ? '' : '<br><small>' . implode('<br>', array_map('e', $lines)) . '</small>');
                     }
+                    $values = array_map(fn ($i) => $values[$i], $indices);
+                    if ($s['notes_column']) {
+                        $values[] = nl2br(e($fragment['note']));
+                    }
                     foreach ($values as $i => $value) {
-                        $html .= '<td class="' . $align[$i] . '" style="' . $cell . 'background:' . $highlight['background'] . ($i === 0 && $highlight['border'] !== '' ? ';' . $highlight['border'] : '') . '">' . $value . '</td>';
+                        $html .= '<td class="' . $align[$i] . '" style="' . $cell . ($i === $count - 1 ? $edgePadding : '') . 'background:' . $highlight['background'] . ($i === 0 && $highlight['border'] !== '' ? ';' . $highlight['border'] : '') . '">' . $value . '</td>';
                     }
                     $html .= '</tr>';
                     }
