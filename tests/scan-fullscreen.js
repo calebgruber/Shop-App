@@ -3,16 +3,16 @@ const vm = require('vm');
 const assert = require('assert');
 
 const source = fs.readFileSync(__dirname + '/../modules/projects/shows/_tab_scan.php', 'utf8');
-const renderSource = source.slice(source.indexOf('    function renderProducts() {'), source.indexOf('    const receiptIds ='));
+const renderSource = source.slice(source.indexOf('    function barcodeGraphic(code, className) {'), source.indexOf('    const receiptIds ='));
 const keySource = source.slice(source.indexOf("    box?.addEventListener('keydown'"), source.indexOf("    retry.addEventListener"));
 const viewSource = source.slice(source.indexOf('    function setScanView(single)'), source.indexOf("    document.getElementById('scanFinish')?.addEventListener"));
-assert(renderSource.includes('function renderProducts()') && keySource.includes("addEventListener('keydown'"));
+assert(renderSource.includes('function barcodeGraphic(') && renderSource.includes('function renderProducts()') && keySource.includes("addEventListener('keydown'"));
 
 class Element {
     constructor() { this.children = []; this.textContent = ''; this.className = ''; }
     append(...children) { this.children.push(...children); }
     replaceChildren(...children) { this.children = children; }
-    setAttribute() {}
+    setAttribute(name, value) { (this.attrs ||= {})[name] = value; }
 }
 const elements = Object.fromEntries(['scanProductCards', 'scanSingleProduct', 'scanClearWarnings'].map(id => [id, new Element()]));
 elements.scanClearWarnings.addEventListener = function (name, callback) { this.callback = callback; };
@@ -20,7 +20,7 @@ let finishClicks = 0, keyHandler;
 elements.scanFinish = {click() { finishClicks++; }};
 const box = {value: '', addEventListener(name, handler) { keyHandler = handler; }};
 const panel = {classList: {contains(name) { return name === 'scan-view-single'; }}};
-const document = {fullscreenElement: panel, getElementById(id) { return elements[id]; }, createElement() { return new Element(); }, createTextNode(text) { const node = new Element(); node.textContent = text; return node; }};
+const document = {fullscreenElement: panel, getElementById(id) { return elements[id]; }, createElement() { return new Element(); }, createElementNS() { return new Element(); }, createTextNode(text) { const node = new Element(); node.textContent = text; return node; }};
 const product = (id, name, actual) => ({asset_type_id: id, name, category: 'Audio', expected: 2, identifier: id === 1 ? {label: 'SKU', value: '<123>'} : {label: 'Example stock tag (verify stock)', value: 'TAG-2'}, state: {picked_quantity: actual}});
 const products = new Map([[2, product(2, 'Beta', 0)], [1, product(1, 'Alpha', 1)]]);
 const warnings = new Map(), fields = {pick: 'picked_quantity'}, operation = () => 'pick', form = {};
@@ -98,4 +98,15 @@ products.clear();
 context.renderProducts();
 keyHandler({key: 'Enter', preventDefault() { throw new Error('empty order was treated as complete'); }});
 assert.strictEqual(finishClicks, 1);
+products.set(1, product(1, 'Alpha', 1));
+products.get(1).barcode = {value: 'TAG-1', width: 10, height: 4, bars: [[0, 0, 1, 4], [2, 0, 1, 4]]};
+context.renderProducts();
+const alphaCard = elements.scanProductCards.children.map(column => column.children[0]).find(card => card.children[0].textContent === 'Alpha');
+const barcode = alphaCard.children.find(child => child.attrs && child.attrs.class === 'scan-barcode');
+assert(barcode, 'operation card shows the item barcode');
+assert.strictEqual(barcode.attrs.viewBox, '0 0 10 4');
+assert.strictEqual(barcode.children.length, 3, 'title plus one rect per bar');
+delete products.get(1).barcode;
+context.renderProducts();
+assert(!elements.scanProductCards.children.some(column => column.children[0].children.some(child => child.attrs && child.attrs.class === 'scan-barcode')), 'no barcode when none is supplied');
 console.log('Fullscreen scanner progression and Enter checks passed');

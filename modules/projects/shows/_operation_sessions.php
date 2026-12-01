@@ -76,6 +76,45 @@ function projects_operation_identifiers(int $pid): array
     return $identifiers;
 }
 
+function projects_operation_card_barcodes_enabled(): bool
+{
+    return (string) setting('operations.card_barcodes', '1') !== '0';
+}
+
+/**
+ * Small Code 128 geometry for operation cards, drawn client-side as SVG.
+ * Only numeric bar positions leave the server, so no markup is injected.
+ */
+function projects_operation_barcode(string $value): ?array
+{
+    static $cache = [];
+    if ($value === '' || strlen($value) > 80 || preg_match('/[^\x20-\x7e]/', $value)) {
+        return null;
+    }
+    if (array_key_exists($value, $cache)) {
+        return $cache[$value];
+    }
+    $autoload = APP_ROOT . '/vendor/autoload.php';
+    if (!class_exists(\Com\Tecnick\Barcode\Barcode::class)) {
+        if (!is_file($autoload)) {
+            return $cache[$value] = null;
+        }
+        require_once $autoload;
+    }
+    try {
+        $barcode = (new \Com\Tecnick\Barcode\Barcode())->getBarcodeObj('C128', $value, -1, 24, 'black', [0, 0, 0, 0]);
+        $size = $barcode->getArray();
+        $bars = [];
+        foreach ($barcode->getBarsArrayXYWH() as $bar) {
+            $bars[] = [round((float) $bar[0], 3), round((float) $bar[1], 3), round((float) $bar[2], 3), round((float) $bar[3], 3)];
+        }
+        return $cache[$value] = ['value' => $value, 'width' => round((float) $size['full_width'], 3), 'height' => round((float) $size['full_height'], 3), 'bars' => $bars];
+    } catch (\Throwable $ex) {
+        error_log('Operation card barcode failed: ' . $ex->getMessage());
+        return $cache[$value] = null;
+    }
+}
+
 /** Include unscanned order products, not just rows with a physical allocation. */
 function projects_operation_products(int $pid): array
 {
@@ -92,11 +131,13 @@ function projects_operation_products(int $pid): array
     }
     $categories = projects_order_categories();
     $identifiers = projects_operation_identifiers($pid);
+    $barcodes = projects_operation_card_barcodes_enabled();
     foreach ($products as &$product) {
         $product['asset_type_id'] = (int)$product['asset_type_id'];
         $product['expected'] = (int)$product['expected'];
         $product['category'] = $categories[$product['category_id']] ?? 'Uncategorised';
         $product['identifier'] = $identifiers[$product['asset_type_id']] ?? null;
+        $product['barcode'] = $barcodes && $product['identifier'] ? projects_operation_barcode((string) $product['identifier']['value']) : null;
     }
     return array_values($products);
 }

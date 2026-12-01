@@ -42,10 +42,15 @@ own sub-menu, and pages inside a module use tabs.
 * **Live updates**: open pages quietly poll `/live` (every ~2.5 s while visible, ~20 s in the background) and reload
   themselves when someone — on any device — changes something relevant to that page (the same record on detail pages,
   anything in the module on list pages; scans only refresh the show they belong to). Reloads wait until no modal,
-  offcanvas or dropdown is open and no form has unsaved input; meanwhile a small *This page was updated · Reload*
-  notice is shown. Scroll position and focus are restored. Only the action, record id and module are sent – never
+  offcanvas or dropdown is open and no form has unsaved input; only if a reload stays blocked for ~15 s is a small,
+  dismissible *Updated elsewhere · Reload* pill shown, once. Scroll position and focus are restored. Only the action, record id and module are sent – never
   audit details or IP addresses – and only for modules the user can open. Pages with their own live mechanism opt out
   of reloading with `page(['live' => false])` (or `window.AppLive.pause()/resume()`).
+* **Notifications** are unobtrusive: flash messages appear as a small stack that fades out (success ~3 s, info ~4 s,
+  warnings ~7 s; hovering pauses), errors stay until dismissed, and toasts close after ~2.5 s.
+* **Deleting a show** that still holds stock (allocated, prepared, picked or dispatched) is administrator-only: the
+  stock is automatically returned (allocations released, assets set back to available, return movements recorded)
+  before the show is deleted. Other users get a clear error and must return the stock first.
 * **Passkey sign-in**: users type their username or email first. Sign-in options appear automatically after a brief
   pause; no Continue button is needed. If that account has a passkey, the form animates
   to a *Sign in with passkey* button; otherwise it slides open the password box. Passkeys are added, renamed and
@@ -120,13 +125,20 @@ with restricted financial predicates cannot run or reveal those predicates until
    change, regenerate again before creating stock; editing a tag alone does not update printed labels.
    Paperwork uses the full category hierarchy joined by hyphens. Define packages containing products, and component
    recipes for accessories such as safety cables or adapters.
-   Administrators (wildcard role) can tick rows in **Packages**, **Stock** and the **Products** list view and bulk delete
-   them after confirmation. Package deletes leave stock untouched; stock deletes are soft and skip units still out on a
-   show; product deletes permanently remove the product and all its stock, skipping products used by packages,
-   components or show orders and products whose stock has show, scan, maintenance or link history.
+   There is no separate Stock list: **Products** is the inventory. Expand a product row (or search by tag, serial or
+   barcode) to see its stock units, or open the product's **Stock** tab to view, edit, add and bulk-manage units.
+   The old `/assets/items` list URL redirects to Products; individual stock pages (`/assets/items/{id}`) still work.
+   Administrators (wildcard role) can tick rows in **Packages**, a product's **Stock** tab and the **Products** list
+   view and bulk delete them after confirmation. Package deletes leave stock untouched; stock deletes are soft and skip
+   units still out on a show; product deletes permanently remove the product and all its stock, skipping products used
+   by packages, components or show orders and products whose stock has show, scan, maintenance or link history.
+   A product whose stock units were all deleted earlier can now be deleted (its soft-deleted stock is purged with it).
+   In **Assets › Settings › Categories**, tick categories (or **Select all**) and set a new colour and/or icon for all
+   of them at once with **Apply to selected**; blank fields keep the current value.
 3. Open **Assets › Availability** for a searchable, filtered 30-day forecast. It compares planned demand with physical
    allocations without counting both twice, and excludes maintenance-blocked stock. Planning can show overbooking;
-   physical preparation enforces available stock. **Full screen** expands the grid with sticky day/product headers;
+   physical preparation enforces available stock. Ranges of up to 31 days fit the page width exactly (no sideways
+   scrolling); longer ranges scroll only inside the grid. **Full screen** expands the grid with sticky day/product headers;
    **Filters** reveals the search controls. Exit with the button or Escape. A mobile/restricted-browser fallback
    and development-site caution markings are supported.
 4. On a show, use the **Product order** spreadsheet to enter required/spare quantities, notes and unit rental prices.
@@ -174,7 +186,9 @@ with restricted financial predicates cannot run or reveal those predicates until
    **Operations › Settings** (`operations.manage`) sets the default steps for all shows (**Pick → Return → QC** by
    default) and per-show steps until the show's first scan. Return is always on. Migration
    `0016_operation_default_steps.sql` keeps the original five steps for shows that already had scans. Automatic status
-   changes after each step remain under **Projects › Settings › Operations**. Show labels and paperwork always use
+   changes after each step remain under **Projects › Settings › Operations**. **Show item barcodes on operation cards**
+   (on by default) draws a small barcode of each item's tag on pick/return/QC cards for easy test scanning; untick it
+   to hide them. Show labels and paperwork always use
    **PDF417**; a 2D scanner that supports PDF417 is required to scan them.
 6. Open **Reports › My reports** (`/reports/custom`) to build private, reusable custom reports.
    Creating, editing and deleting definitions requires `reports.templates`; running requires `reports.view`
@@ -207,8 +221,9 @@ with restricted financial predicates cannot run or reveal those predicates until
 8. Open **Reports › Documents** to select the show, revision or operation and export paperwork. **Templates** provides
    a visual block editor, drag ordering and live preview, modern boxed headers and detailed equipment-table controls:
    column widths, cell padding, row height, alternating backgrounds and header/category colours.
-   Built-ins use compact white paperwork: business/address, centred show and title/real totals,
-   a contact/date/reference metadata line, blue category bands followed by repeated column headings,
+   Built-ins use compact white paperwork in a neutral palette (near-black text, light grey hairlines, one restrained
+   navy accent, 10 pt body): business/address, centred show and title/real totals,
+   a contact/date/reference metadata line, light grey category rows followed by repeated column headings,
    continuous line numbers and striped equipment rows. Choose **Legacy** to retain stacked headings
    and the original four columns; missing new fields in saved templates retain that appearance.
    Reference and legacy column widths are stored separately. Item Cost is the recorded unit cost,
@@ -218,7 +233,8 @@ with restricted financial predicates cannot run or reveal those predicates until
    text size and space after (including the equipment table and barcode image).
    Dimensions are bounded whole pixels; text sizes are points (0 inherits), and maximum 0 is automatic.
    When financial columns are unavailable, their width controls are omitted, their stored dimensions are retained,
-   and the remaining column widths expand proportionally. Keep the displayed width total unchanged when editing.
+   and the remaining column widths expand proportionally. Widths always total 100%: changing one width rebalances the
+   other visible columns proportionally (whole percents, each 5–85%) as you type, and the preview updates immediately.
    Row/header/category/heading heights are limited to 600 px to fit printable A4 pages.
    Maxima are content-safe preferred fits: they cap requested row whitespace, padding and barcode
    image height, but wrapped text and complete tables expand when needed rather than clipping,
@@ -234,9 +250,12 @@ with restricted financial predicates cannot run or reveal those predicates until
    barcode and equipment-specific options do not create data in reports. **Layouts** offers ten sheet compositions:
    Dispatch strip, Summary first, Field checklist, Cover masthead, Compact ledger, Centered certificate,
    Picking ticket, Handover record, Audit register and Editorial sheet. Thumbnails show different mastheads,
-   block sequences, summary/signature placement and table density, not just colours. Applying a layout requires
-   confirmation before resetting block order, header positions and selected widths; every block, custom text,
-   logo setting and non-header free-position configuration is retained. All settings remain editable.
+   block sequences, summary/signature placement and table density, not just colours. All ten use professional,
+   neutral styling (white backgrounds, hairline rules, modest 13–16 pt titles, no coloured header bars).
+   Clicking a layout applies it immediately, without a confirmation popup: block order, header positions, summary
+   widths and appearance are fully replaced by that layout every time (re-applying or switching back and forth
+   always gives the same result), while every block, custom text, logo setting and non-header free-position
+   configuration is retained. The layout matching the current settings is highlighted. All settings remain editable.
    Existing templates are unchanged until a layout is explicitly applied; save to persist changes.
    Customer-facing quantities combine required and spare, grouped by category with unit prices and totals.
    **Reports › Templates** sets a default template per action (for example pick or return receipts); receipts use it
@@ -250,8 +269,10 @@ with restricted financial predicates cannot run or reveal those predicates until
    stays pinned beside the settings on desktop and above them (45% of the screen) on small screens, so it is always
    visible. Keyboard: Alt+↑/↓ moves a focused block, Delete removes it, arrows nudge a focused text item (Shift = 5%)
    and Alt+←/→ changes its width; toolbar buttons also move, duplicate and delete the selected block.
-   The preview is rendered by the server with the same code as print/PDF (debounced, latest request wins; on a
-   validation error the last good preview stays visible with the message). **Preview data** shows built-in example
+   The preview is rendered by the server with the same code as print/PDF and refreshes after every change (checkboxes,
+   selects, colours, column drags/reorders, block actions and layouts immediately; typing after a brief pause). Only
+   the latest request is applied; older requests are cancelled. If a change cannot be previewed, the previous page is
+   dimmed and outlined as out of date with the message until the next valid change. **Preview data** shows built-in example
    data (including a +2 row, a −1 row, a removed row and notes) or a real show you choose; shows whose order is not
    created yet, or document types you cannot access, fall back to the example with an explanation. Finance-restricted
    users never receive prices in the preview.
@@ -295,7 +316,8 @@ with restricted financial predicates cannot run or reveal those predicates until
    start/end range (maximum 366 days), or use the 30/60/90/180/365-day presets before applying filters.
    Blank dates restore the default. Filters, reset and pagination work without leaving native or fallback
    fullscreen; dropdowns use native controls so they remain accessible there.
-   Events show the assigned manager. Additional dates (load-in, rehearsal, pickup…) are added on the show page and
+   Events show the assigned manager. Additional dates (load-in, rehearsal, pickup…) are managed on the show's
+   **Dates** tab (`?tab=dates`: add, edit, delete) and
    appear as separate events. A production calendar (PDF or image) uploaded under **Admin › Settings › Business**
    is previewed on the dashboard.
 8. **Show status automation** — **Projects › Settings › Operation status** maps each operation's start and finish to a
@@ -458,6 +480,9 @@ node tests/scan-fullscreen.js                        # scanner fullscreen progre
 node tests/scan-search.js                            # operation stock search and selection
 php tests/operation-revision.php                    # current-order revision labels (requires PDO SQLite)
 php tests/bulk-delete.php                           # admin-only bulk delete of packages/stock/products (requires PDO SQLite)
+php tests/category-bulk.php                         # bulk category colour/icon editing and permissions (requires PDO SQLite)
+php tests/show-delete-return.php                    # admin show delete auto-returns stock; non-admins blocked
+php tests/operation-card-barcodes.php               # operation card tag barcodes and their setting
 php modules/assets/_inventory_test.php              # inventory/barcode/category checks
 php modules/projects/shows/_order_test.php           # order/scan/revision checks
 php modules/reports/_documents_test.php              # safe templates and document checks

@@ -24,7 +24,7 @@ function document_visible_kinds(): array
 function document_defaults(string $kind): array
 {
     if ($kind === 'report') {
-        return ['styles' => ['font' => 'sans-serif', 'size' => 9, 'accent' => '#066fd1', 'align' => 'left',
+        return ['styles' => ['font' => 'sans-serif', 'size' => 10, 'accent' => '#1f3a5f', 'align' => 'left',
             'reference_widths' => [25, 25, 20, 15, 15], 'column_widths' => [35, 25, 20, 20]] + document_style_defaults(true),
             'blocks' => [
                 ['type' => 'heading', 'text' => '{{show}}', 'sizing' => document_block_defaults()],
@@ -40,7 +40,7 @@ function document_defaults(string $kind): array
         'prep-receipt', 'pick-receipt', 'dispatch-receipt', 'return-receipt', 'qc-receipt' => 'Recorded equipment operation receipt.',
         default => 'Equipment quantities include all planned units.',
     };
-    return ['styles' => ['font' => 'sans-serif', 'size' => 9, 'accent' => '#066fd1', 'align' => 'left'] + document_style_defaults(true),
+    return ['styles' => ['font' => 'sans-serif', 'size' => 10, 'accent' => '#1f3a5f', 'align' => 'left'] + document_style_defaults(true),
         'blocks' => [
             ['type' => 'heading', 'text' => $title, 'sizing' => document_block_defaults()],
             ['type' => 'details', 'text' => ''],
@@ -64,10 +64,10 @@ function document_style_defaults(bool $modern = false): array
         'heading_min_height' => 0, 'heading_max_height' => 0,
         'column_widths' => [50, 14, 18, 18], 'cell_padding' => $modern ? 3 : 8, 'cell_spacing' => 0,
         'row_height' => 0, 'alternate_rows' => $modern, 'row_background' => '#ffffff',
-        'alternate_background' => $modern ? '#eeeeee' : '#f3f6fa', 'category_background' => $modern ? '#066fd1' : '#f0f2f5',
-        'category_color' => $modern ? '#ffffff' : '#066fd1', 'table_header_background' => '#ffffff',
+        'alternate_background' => $modern ? '#f8f9fa' : '#f3f6fa', 'category_background' => $modern ? '#f3f4f6' : '#f0f2f5',
+        'category_color' => $modern ? '#1f2937' : '#066fd1', 'table_header_background' => '#ffffff',
         'table_header_color' => '#182433',
-        'header_box' => false, 'header_background' => $modern ? '#ffffff' : '#edf4fc', 'header_color' => $modern ? '#182433' : '#066fd1',
+        'header_box' => false, 'header_background' => $modern ? '#ffffff' : '#edf4fc', 'header_color' => $modern ? '#111827' : '#066fd1',
         'header_style' => 'classic', 'show_logo' => false, 'logo_position' => 'left', 'logo_height' => 48,
         'table_header_mode' => 'auto', 'show_categories' => true,
         'column_labels' => ['Equipment', 'Total qty', 'Unit cost', 'Line total'],
@@ -85,62 +85,87 @@ function document_header_styles(): array
     return ['classic' => 'Classic', 'minimal' => 'Minimal', 'band' => 'Colour band', 'split' => 'Split', 'centered' => 'Centered'];
 }
 
-/** Explicitly applied layouts; existing templates never acquire a composition implicitly. */
+/**
+ * Explicitly applied layouts; existing templates never acquire a composition implicitly.
+ * Each layout is a complete, deterministic recipe: applying it (again, or after another layout) always produces
+ * the same styles, block order, summary widths and header positions. Palettes are neutral (near-black text, grey
+ * hairlines, white table headers, light grey category rows) with one restrained accent used for table titles.
+ */
 function document_appearance_presets(): array
 {
-    $looks = [
-        'ocean' => ['Ocean', '#066fd1', '#eaf3fc', '#ffffff', '#182433', 'minimal', 'sans-serif', 4],
-        'midnight' => ['Midnight', '#253858', '#edf1f7', '#253858', '#ffffff', 'band', 'sans-serif', 6],
-        'forest' => ['Forest', '#287451', '#edf7f0', '#287451', '#ffffff', 'split', 'sans-serif', 6],
-        'terracotta' => ['Terracotta', '#a8432c', '#fcf2ed', '#a8432c', '#ffffff', 'band', 'serif', 7],
-        'slate' => ['Slate', '#475569', '#f1f5f9', '#e2e8f0', '#1e293b', 'minimal', 'sans-serif', 4],
-        'plum' => ['Plum', '#70428c', '#f6effa', '#70428c', '#ffffff', 'centered', 'serif', 7],
-        'amber' => ['Amber', '#9a6700', '#fff8e6', '#f3dba0', '#3e310f', 'split', 'sans-serif', 6],
-        'teal' => ['Teal', '#087f8c', '#e8f7f7', '#087f8c', '#ffffff', 'band', 'sans-serif', 5],
-        'monochrome' => ['Monochrome', '#222222', '#f1f1f1', '#333333', '#ffffff', 'classic', 'monospace', 4],
-        'paper' => ['Editorial paper', '#795548', '#faf5ef', '#ece1d4', '#352922', 'centered', 'serif', 8],
+    $el = static fn (string $key, int $x, int $y, int $w, string $align = 'left', int $size = 0, bool $bold = false, bool $hidden = false)
+        => ['key' => $key, 'x' => $x, 'y' => $y, 'w' => $w, 'align' => $align, 'size' => $size, 'bold' => $bold, 'hidden' => $hidden];
+    // [name, description, accent, font, header style, table layout, cell padding, alternate rows, order, heading height, elements, details width, totals width]
+    $layouts = [
+        'ocean' => ['Dispatch strip', 'Three-column masthead: business left, show centred, title and totals right; metadata above a compact table.',
+            '#1f3a5f', 'sans-serif', 'minimal', 'reference', 4, true, ['heading', 'details', 'barcode', 'items', 'totals', 'text', 'signature'], 84, [
+                $el('business', 0, 0, 34, 'left', 0, true), $el('show', 35, 0, 30, 'center', 11, true), $el('title', 66, 0, 34, 'right', 14, true),
+                $el('address', 0, 22, 34), $el('dates', 35, 26, 30, 'center'), $el('total_quantity', 66, 34, 34, 'right'), $el('line_total', 66, 54, 34, 'right'),
+                $el('logo', 0, 58, 30), $el('contact', 35, 50, 30, 'center', 0, false, true), $el('reference', 0, 82, 60, 'left', 0, false, true)], 100, 100],
+        'midnight' => ['Summary first', 'Title and show at left, business at right; the quantity summary leads into the table, metadata follows it.',
+            '#1f2937', 'sans-serif', 'minimal', 'reference', 5, true, ['heading', 'totals', 'items', 'details', 'barcode', 'text', 'signature'], 92, [
+                $el('business', 62, 0, 38, 'right', 0, true), $el('show', 0, 34, 60, 'left', 11), $el('title', 0, 0, 60, 'left', 15, true),
+                $el('address', 62, 20, 38, 'right'), $el('dates', 0, 56, 60), $el('logo', 62, 58, 38, 'right'),
+                $el('contact', 0, 78, 60, 'left', 0, false, true), $el('reference', 62, 82, 38, 'right', 0, false, true),
+                $el('total_quantity', 0, 80, 30, 'left', 0, false, true), $el('line_total', 30, 80, 30, 'left', 0, false, true)], 100, 100],
+        'forest' => ['Field checklist', 'Title and show at left, business at right; signature and narrow metadata precede a classic stacked checklist.',
+            '#2f4f3e', 'sans-serif', 'split', 'legacy', 6, false, ['heading', 'details', 'signature', 'items', 'totals', 'barcode', 'text'], 80, [
+                $el('business', 60, 0, 40, 'right', 0, true), $el('show', 0, 36, 56, 'left', 11, true), $el('title', 0, 0, 56, 'left', 14, true),
+                $el('address', 60, 22, 40, 'right'), $el('dates', 0, 62, 56), $el('logo', 60, 62, 40, 'right'),
+                $el('contact', 0, 80, 56, 'left', 0, false, true), $el('reference', 60, 84, 40, 'right', 0, false, true),
+                $el('total_quantity', 0, 84, 30, 'left', 0, false, true), $el('line_total', 30, 84, 30, 'left', 0, false, true)], 70, 100],
+        'terracotta' => ['Cover masthead', 'Business and reference on a top line, centred title and show beneath; barcode leads into a spacious table.',
+            '#6b4a3a', 'serif', 'centered', 'legacy', 7, false, ['heading', 'barcode', 'details', 'items', 'text', 'signature', 'totals'], 124, [
+                $el('business', 0, 0, 48, 'left', 0, true), $el('show', 10, 62, 80, 'center', 11), $el('title', 10, 42, 80, 'center', 16, true),
+                $el('address', 0, 13, 48), $el('reference', 52, 0, 48, 'right'), $el('dates', 10, 80, 80, 'center'), $el('logo', 52, 13, 48, 'right'),
+                $el('contact', 0, 90, 40, 'left', 0, false, true), $el('total_quantity', 60, 90, 20, 'right', 0, false, true), $el('line_total', 80, 90, 20, 'right', 0, false, true)], 100, 60],
+        'slate' => ['Compact ledger', 'Single-line masthead with dates and reference beneath; narrow metadata and summary above a dense numbered ledger.',
+            '#475569', 'sans-serif', 'minimal', 'reference', 2, true, ['heading', 'details', 'totals', 'items', 'signature', 'text', 'barcode'], 56, [
+                $el('business', 70, 6, 30, 'right', 0, true), $el('show', 36, 6, 34, 'left', 10, true), $el('title', 0, 0, 36, 'left', 13, true),
+                $el('dates', 36, 52, 34), $el('reference', 70, 52, 30, 'right'), $el('address', 0, 52, 36, 'left', 0, false, true),
+                $el('logo', 0, 0, 20, 'left', 0, false, true), $el('contact', 36, 80, 34, 'left', 0, false, true),
+                $el('total_quantity', 70, 80, 15, 'right', 0, false, true), $el('line_total', 85, 80, 15, 'right', 0, false, true)], 60, 40],
+        'plum' => ['Centered certificate', 'Fully centred business, title, show and dates; the acceptance signature sits directly below the heading.',
+            '#3f3a5a', 'serif', 'centered', 'legacy', 6, false, ['heading', 'signature', 'details', 'items', 'barcode', 'totals', 'text'], 128, [
+                $el('business', 10, 0, 80, 'center', 0, true), $el('show', 10, 60, 80, 'center', 11), $el('title', 10, 38, 80, 'center', 16, true),
+                $el('address', 10, 12, 80, 'center'), $el('dates', 10, 78, 80, 'center'), $el('logo', 0, 0, 20, 'left'),
+                $el('contact', 10, 90, 80, 'center', 0, false, true), $el('reference', 80, 0, 20, 'right', 0, false, true),
+                $el('total_quantity', 0, 90, 30, 'left', 0, false, true), $el('line_total', 70, 90, 30, 'right', 0, false, true)], 80, 80],
+        'amber' => ['Picking ticket', 'Title and show stacked at left for quick scanning; barcode and summary above compact picking rows.',
+            '#7a5c1e', 'sans-serif', 'minimal', 'reference', 3, true, ['heading', 'barcode', 'totals', 'items', 'signature', 'details', 'text'], 88, [
+                $el('business', 64, 0, 36, 'right', 0, true), $el('show', 0, 30, 60, 'left', 12, true), $el('title', 0, 0, 60, 'left', 15, true),
+                $el('address', 64, 20, 36, 'right'), $el('dates', 0, 56, 60), $el('reference', 64, 62, 36, 'right'),
+                $el('logo', 64, 80, 36, 'right', 0, false, true), $el('contact', 0, 80, 60, 'left', 0, false, true),
+                $el('total_quantity', 0, 84, 30, 'left', 0, false, true), $el('line_total', 30, 84, 30, 'left', 0, false, true)], 55, 100],
+        'teal' => ['Handover record', 'Business and title at left, show, dates and contact at right; the table comes first and acceptance follows.',
+            '#24524f', 'sans-serif', 'split', 'legacy', 6, false, ['heading', 'items', 'details', 'signature', 'totals', 'text', 'barcode'], 96, [
+                $el('business', 0, 0, 50, 'left', 0, true), $el('show', 55, 0, 45, 'right', 11, true), $el('title', 0, 54, 50, 'left', 15, true),
+                $el('address', 0, 18, 50), $el('dates', 55, 22, 45, 'right'), $el('contact', 55, 42, 45, 'right'), $el('total_quantity', 55, 64, 45, 'right'),
+                $el('line_total', 55, 80, 45, 'right'), $el('logo', 0, 80, 30, 'left', 0, false, true), $el('reference', 0, 90, 50, 'left', 0, false, true)], 100, 70],
+        'monochrome' => ['Audit register', 'Full-width title over a business / show row; summary and barcode open a dense ledger closed by reference and signature.',
+            '#111111', 'sans-serif', 'classic', 'reference', 2, false, ['heading', 'totals', 'barcode', 'items', 'text', 'details', 'signature'], 84, [
+                $el('business', 0, 34, 45, 'left', 0, true), $el('show', 55, 34, 45, 'right', 11, true), $el('title', 0, 0, 100, 'left', 14, true),
+                $el('address', 0, 54, 45), $el('reference', 55, 56, 45, 'right'), $el('dates', 55, 76, 45, 'right'),
+                $el('logo', 70, 0, 30, 'right', 0, false, true), $el('contact', 0, 84, 45, 'left', 0, false, true),
+                $el('total_quantity', 0, 90, 20, 'left', 0, false, true), $el('line_total', 20, 90, 20, 'left', 0, false, true)], 100, 50],
+        'paper' => ['Editorial sheet', 'Business column at left, show and title set at right; a notes paragraph and metadata introduce the equipment.',
+            '#4a4036', 'serif', 'split', 'legacy', 7, false, ['heading', 'text', 'details', 'items', 'totals', 'signature', 'barcode'], 108, [
+                $el('business', 0, 0, 36, 'left', 0, true), $el('show', 42, 0, 58, 'left', 11), $el('title', 42, 20, 58, 'left', 16, true),
+                $el('address', 0, 16, 36), $el('dates', 42, 48, 58), $el('logo', 0, 56, 36),
+                $el('contact', 42, 66, 58, 'left', 0, false, true), $el('reference', 42, 84, 58, 'left', 0, false, true),
+                $el('total_quantity', 0, 88, 18, 'left', 0, false, true), $el('line_total', 18, 88, 18, 'left', 0, false, true)], 70, 100],
     ];
     $presets = [];
-    foreach ($looks as $key => [$name, $accent, $alternate, $header, $headerText, $style, $font, $padding]) {
-        $presets[$key] = ['name' => $name, 'styles' => [
-            'accent' => $accent, 'font' => $font, 'header_style' => $style,
-            'header_color' => $accent, 'header_background' => '#ffffff', 'header_box' => false,
-            'table_header_background' => $header, 'table_header_color' => $headerText,
-            'category_background' => $accent, 'category_color' => '#ffffff',
-            'row_background' => '#ffffff', 'alternate_rows' => true, 'alternate_background' => $alternate,
-            'cell_padding' => $padding,
-        ]];
-    }
-    $compositions = [
-        'ocean' => ['Dispatch strip', 'Left business, centered show, right title; metadata above a compact table, summary and signature below.', ['heading','details','barcode','items','totals','text','signature'], 'reference', 3, 110, [[0,0,30],[35,0,30],[70,0,30]], 100, 100],
-        'midnight' => ['Summary first', 'Right-aligned title above a full-width summary; metadata and barcode follow the equipment.', ['heading','totals','items','details','barcode','text','signature'], 'reference', 5, 130, [[0,55,45],[0,0,55],[60,0,40]], 100, 65],
-        'forest' => ['Field checklist', 'Title at left, business at right; signature and metadata precede the classic stacked checklist.', ['heading','details','signature','items','totals','barcode','text'], 'legacy', 8, 145, [[60,0,40],[0,50,55],[0,0,55]], 75, 100],
-        'terracotta' => ['Cover masthead', 'Centered title, two-sided business and show; barcode leads into a spacious classic table.', ['heading','barcode','details','items','text','signature','totals'], 'legacy', 10, 170, [[0,55,45],[55,55,45],[15,0,70]], 100, 60],
-        'slate' => ['Compact ledger', 'Single-line title and business; narrow metadata and summary before a dense numbered ledger.', ['heading','details','totals','items','signature','text','barcode'], 'reference', 1, 90, [[55,0,45],[0,48,100],[0,0,50]], 60, 55],
-        'plum' => ['Centered certificate', 'Business above a centered title and show; acceptance signature directly below the heading.', ['heading','signature','details','items','barcode','totals','text'], 'legacy', 7, 180, [[10,0,80],[10,65,80],[10,30,80]], 80, 80],
-        'amber' => ['Picking ticket', 'Oversized title with show beneath on the left; barcode and summary above compact picking rows.', ['heading','barcode','totals','items','signature','details','text'], 'reference', 2, 150, [[65,0,35],[0,42,60],[0,0,60]], 55, 100],
-        'teal' => ['Handover record', 'Business and title on the left, show on the right; metadata and acceptance follow the table.', ['heading','items','details','signature','totals','text','barcode'], 'legacy', 6, 125, [[0,0,45],[55,0,45],[0,45,100]], 100, 70],
-        'monochrome' => ['Audit register', 'Title across the top, business and show on a second row; reference and signature close the dense ledger.', ['heading','totals','barcode','items','text','details','signature'], 'reference', 0, 120, [[0,50,45],[55,50,45],[0,0,100]], 100, 50],
-        'paper' => ['Editorial sheet', 'Tall left masthead with stacked show and title at right; notes and metadata introduce the equipment.', ['heading','text','details','items','totals','signature','barcode'], 'legacy', 9, 200, [[0,0,35],[45,0,55],[45,42,55]], 70, 100],
-    ];
-    foreach ($compositions as $key => [$name, $description, $order, $table, $padding, $height, $positions, $detailsWidth, $totalsWidth]) {
-        $elements = [];
-        foreach (['business', 'show', 'title'] as $i => $element) {
-            [$x, $y, $w] = $positions[$i];
-            $align = in_array($key, ['plum', 'terracotta'], true) || ($key === 'ocean' && $element === 'show') ? 'center'
-                : ((in_array($key, ['ocean', 'midnight'], true) && $element === 'title')
-                    || (in_array($key, ['forest', 'slate', 'amber'], true) && $element === 'business') ? 'right' : 'left');
-            $elements[] = ['key' => $element, 'x' => $x, 'y' => $y, 'w' => $w, 'align' => $align,
-                'size' => $element === 'title' ? 18 : 12, 'bold' => true, 'hidden' => false];
-        }
-        // Keep address, logo and reference available, without overlapping the masthead.
-        $elements[] = ['key' => 'address', 'x' => 0, 'y' => 78, 'w' => 65, 'align' => 'left', 'size' => 0, 'bold' => false, 'hidden' => false];
-        $presets[$key]['name'] = $name;
-        $presets[$key]['description'] = $description;
-        $presets[$key]['composition'] = ['order' => $order, 'heading' => ['height' => $height, 'elements' => $elements],
-            'widths' => ['details' => $detailsWidth, 'totals' => $totalsWidth]];
-        $presets[$key]['styles']['layout'] = $table;
-        $presets[$key]['styles']['cell_padding'] = $padding;
+    foreach ($layouts as $key => [$name, $description, $accent, $font, $style, $table, $padding, $alternate, $order, $height, $elements, $detailsWidth, $totalsWidth]) {
+        $presets[$key] = ['name' => $name, 'description' => $description, 'styles' => [
+            'accent' => $accent, 'font' => $font, 'size' => 10, 'align' => 'left', 'header_style' => $style, 'layout' => $table,
+            'header_color' => '#111827', 'header_background' => '#ffffff', 'header_box' => false,
+            'table_header_background' => '#ffffff', 'table_header_color' => '#111827',
+            'category_background' => '#f3f4f6', 'category_color' => '#1f2937',
+            'row_background' => '#ffffff', 'alternate_rows' => $alternate, 'alternate_background' => '#f8f9fa',
+            'cell_padding' => $padding, 'cell_spacing' => 0,
+        ], 'composition' => ['order' => $order, 'heading' => ['height' => $height, 'elements' => $elements],
+            'widths' => ['details' => $detailsWidth, 'totals' => $totalsWidth]]];
     }
     return $presets;
 }
@@ -1154,14 +1179,14 @@ function document_header_html(array $s, array $data, string $title, int $quantit
         case 'split':
             return '<div class="document-header document-header-split" style="color:' . $s['header_color'] . ';' . $box . '">' . document_logo_row($s, $logo)
                 . '<table style="table-layout:fixed;width:100%;border-collapse:collapse;font-size:1em"><tr><td style="' . $reset . 'width:50%;padding-right:14px">' . $business . '</td>'
-                . '<td style="' . $reset . 'width:50%;padding-left:14px;border-left:3px solid ' . $s['accent'] . '"><h1 style="' . $h1 . '">' . $title . '</h1>' . $show . '<br>' . $totals . '</td></tr></table></div>';
+                . '<td style="' . $reset . 'width:50%;padding-left:14px;border-left:1px solid ' . $s['accent'] . '"><h1 style="' . $h1 . '">' . $title . '</h1>' . $show . '<br>' . $totals . '</td></tr></table></div>';
         case 'centered':
             return '<div class="document-header document-header-centered" style="text-align:center;color:' . $s['header_color'] . ';padding-bottom:8px;border-bottom:1px solid ' . $s['accent'] . ';' . $box . '">'
                 . document_logo_row($s, $logo) . $business . '<h1 style="' . $h1 . 'margin:6px 0 2px">' . $title . '</h1><div>' . $show . '</div><div style="font-size:.9em">' . $totals . '</div></div>';
         default:
             return '<div class="document-header document-header-minimal" style="color:' . $s['header_color'] . ';' . $box . '">' . document_logo_row($s, $logo)
-                . '<table style="table-layout:fixed;width:100%;border-collapse:collapse;font-size:1em"><tr><td style="' . $reset . 'width:60%;padding-bottom:6px;border-bottom:2px solid ' . $s['accent'] . '"><h1 style="' . $h1 . '">' . $title . '</h1>' . $show . '</td>'
-                . '<td style="' . $reset . 'width:40%;padding-bottom:6px;text-align:right;border-bottom:2px solid ' . $s['accent'] . '">' . $business . '<div style="margin-top:4px;font-size:.9em">' . $totals . '</div></td></tr></table></div>';
+                . '<table style="table-layout:fixed;width:100%;border-collapse:collapse;font-size:1em"><tr><td style="' . $reset . 'width:60%;padding-bottom:6px;border-bottom:1px solid ' . $s['accent'] . '"><h1 style="' . $h1 . '">' . $title . '</h1>' . $show . '</td>'
+                . '<td style="' . $reset . 'width:40%;padding-bottom:6px;text-align:right;border-bottom:1px solid ' . $s['accent'] . '">' . $business . '<div style="margin-top:4px;font-size:.9em">' . $totals . '</div></td></tr></table></div>';
     }
 }
 

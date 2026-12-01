@@ -20,7 +20,7 @@ if ($find !== '') {
         && !array_filter($hits,fn($hit)=>(bool)$hit['serial_match'])) {
         redirect('assets/types/' . (int)$hits[0]['asset_type_id']);
     }
-    redirect('assets/items', ['q' => $find, 'state'=>'all']);
+    redirect('assets/types', ['q' => $find]);
 }
 
 $color = module_color('assets');
@@ -109,7 +109,7 @@ $maxTop = $topTypes ? max(array_map(fn ($r) => (int) $r['n'], $topTypes)) : 1;
 </div>
 <div class="row row-deck row-cards mt-0">
     <div class="col-sm-6 col-lg-4 col-xxl"><?= stat_card('Products / models', $typeCount, 'category', $color, url('assets/types')) ?></div>
-    <div class="col-sm-6 col-lg-4 col-xxl"><?= stat_card('Individual assets', $assetCount, 'box', '#4299e1', url('assets/items')) ?></div>
+    <div class="col-sm-6 col-lg-4 col-xxl"><?= stat_card('Individual assets', $assetCount, 'box', '#4299e1', url('assets/types')) ?></div>
     <?php if (values_enabled()): ?><div class="col-sm-6 col-lg-4 col-xxl"><?= stat_card('Total value', money($totalValue), 'cash', '#ae3ec9', '', 'Replacement value of active assets') ?></div><?php endif; ?>
     <div class="col-sm-6 col-lg-4 col-xxl"><?= stat_card('Out on projects', $outNow, 'truck-delivery', '#f76707', '', 'Right now') ?></div>
     <div class="col-sm-6 col-lg-4 col-xxl"><?= stat_card('Flagged by maintenance', $flagged, 'flag', '#d63939', can('maintenance.view') ? url('maintenance/jobs') : '') ?></div>
@@ -144,7 +144,7 @@ $maxTop = $topTypes ? max(array_map(fn ($r) => (int) $r['n'], $topTypes)) : 1;
         <div class="card">
             <div class="card-header">
                 <h3 class="card-title"><?= icon('clock', 'me-2') ?>Recently added</h3>
-                <div class="card-actions"><a href="<?= e(url('assets/items', ['sort' => 'created', 'dir' => 'desc'])) ?>" class="btn btn-sm">View all</a></div>
+                <div class="card-actions"><a href="<?= e(url('assets/types')) ?>" class="btn btn-sm">View all</a></div>
             </div>
             <?php if (!$recent): ?>
                 <div class="card-body"><?= empty_state('No stock yet', 'Create a product / model, then add individual units or bulk quantity.', 'box', can('assets.create') ? btn('Add stock', url('assets/items/new'), 'plus') : '') ?></div>

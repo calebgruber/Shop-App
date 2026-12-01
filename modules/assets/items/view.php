@@ -44,7 +44,7 @@ if (is_post()) {
                 redirect($self);
             }
             flash('success', 'Asset ' . $asset['tag'] . ' deleted.');
-            redirect('assets/items');
+            redirect('assets/types/' . (int) $asset['asset_type_id']);
         case 'barcode_add':
             require_perm('assets.edit');
             $value = str_in('value', 190);
@@ -123,8 +123,8 @@ if (!$deleted) {
 page([
     'title'    => $asset['tag'],
     'pretitle' => $asset['type_name'],
-    'back'     => url('assets/items'),
-    'menu'     => 'items',
+    'back'     => url('assets/types/' . (int) $asset['asset_type_id']),
+    'menu'     => 'types',
     'actions'  => '<div class="btn-list">' . $actions . '</div>',
 ]);
 

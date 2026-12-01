@@ -124,7 +124,7 @@ foreach (['types' => ['type' => $type], 'items' => ['type' => $type, 'asset' => 
     $assert(str_contains($html, 'name="mass_kg"'), $kind . ' form keeps mass');
 }
 
-foreach (['types' => ['Alpha', 'Zulu'], 'items' => ['A-0001', 'Z-0001'], 'groups' => ['Alpha kit', 'Zulu kit']] as $kind => [$first, $second]) {
+foreach (['types' => ['Alpha', 'Zulu'], 'groups' => ['Alpha kit', 'Zulu kit']] as $kind => [$first, $second]) {
     foreach (['value', 'day_rate'] as $sort) {
         $_GET = ['sort' => $sort, 'dir' => 'asc'];
         $html = $render('modules/assets/' . $kind . '/index.php');

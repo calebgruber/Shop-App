@@ -180,13 +180,17 @@ try {
 
         <div class="page-body">
             <div class="container-xl">
-                <?php foreach (flashes() as $f): $type = in_array($f['type'], ['success', 'danger', 'warning', 'info'], true) ? $f['type'] : 'info'; ?>
-                    <div class="alert alert-<?= $type ?> alert-dismissible" role="alert">
+                <?php $flashes = flashes(); if ($flashes): ?>
+                <div class="flash-stack d-print-none" aria-live="polite">
+                <?php foreach ($flashes as $f): $type = in_array($f['type'], ['success', 'danger', 'warning', 'info'], true) ? $f['type'] : 'info'; ?>
+                    <div class="alert alert-<?= $type ?> alert-dismissible flash-message fade show" role="<?= $type === 'danger' ? 'alert' : 'status' ?>" data-flash="<?= $type ?>">
                         <div class="alert-icon"><?= icon(['success' => 'circle-check', 'danger' => 'alert-circle', 'warning' => 'alert-triangle', 'info' => 'info-circle'][$type], 'icon alert-icon') ?></div>
                         <div><?= e($f['message']) ?></div>
-                        <a class="btn-close" data-bs-dismiss="alert" aria-label="close"></a>
+                        <button type="button" class="btn-close" data-bs-dismiss="alert" aria-label="Dismiss"></button>
                     </div>
                 <?php endforeach; ?>
+                </div>
+                <?php endif; ?>
                 <?= $content ?>
             </div>
         </div>

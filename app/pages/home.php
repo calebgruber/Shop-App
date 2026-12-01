@@ -28,7 +28,7 @@ if (isset($mods['projects'])) {
     ), $mods['projects']['icon'], $mods['projects']['color'], url('projects/shows')];
 }
 if (isset($mods['assets'])) {
-    $stats[] = ['Assets', (int) DB::value('SELECT COUNT(*) FROM assets WHERE deleted_at IS NULL AND archived = 0'), $mods['assets']['icon'], $mods['assets']['color'], url('assets/items')];
+    $stats[] = ['Assets', (int) DB::value('SELECT COUNT(*) FROM assets WHERE deleted_at IS NULL AND archived = 0'), $mods['assets']['icon'], $mods['assets']['color'], url('assets/types')];
 }
 if (isset($mods['maintenance'])) {
     $stats[] = ['Open maintenance jobs', (int) DB::value(

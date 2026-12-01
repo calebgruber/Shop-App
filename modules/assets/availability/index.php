@@ -138,7 +138,8 @@ page(['title' => 'Stock availability', 'menu' => 'availability', 'actions' => bt
 <style>
 #availability-panel .availability-legend { display: flex; flex-wrap: wrap; gap: .35rem 1rem; align-items: center; font-size: .8125rem; }
 #availability-panel .availability-legend .availability-swatch { display: inline-block; width: 1.1rem; height: 1.1rem; border-radius: 4px; vertical-align: -.2rem; margin-right: .35rem; border: 1px solid var(--tblr-border-color); }
-#availability-panel .availability-grid > .table-responsive { max-height: 75vh; overflow: auto; }
+#availability-panel .availability-grid > .table-responsive { max-height: 75vh; overflow: auto; position: relative; }
+#availability-panel .availability-num { position: relative; }
 #availability-panel.availability-expanded .availability-grid > .table-responsive { max-height: none; }
 #availability-panel .availability-swatch.availability-weekend { background: rgba(120, 130, 150, .16); }
 #availability-panel .availability-table { border-collapse: separate; border-spacing: 0; margin: 0; font-size: .8125rem; }
@@ -170,6 +171,15 @@ page(['title' => 'Stock availability', 'menu' => 'availability', 'actions' => bt
 #availability-panel .availability-use { display: block; font-size: .6875rem; color: var(--tblr-secondary); white-space: nowrap; margin-top: .15rem; }
 #availability-panel .availability-shows { display: block; font-size: .6875rem; line-height: 1.25; margin-top: .15rem; text-align: left; max-width: 8rem; }
 #availability-panel .availability-shows a { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* Up to a month: columns share the available width exactly instead of forcing a wide scroll. */
+#availability-panel .availability-table.availability-fit { table-layout: fixed; width: 100%; min-width: calc(11rem + var(--availability-days, 31) * 2.1rem); }
+#availability-panel .availability-fit thead th, #availability-panel .availability-fit .availability-cell { min-width: 0; }
+#availability-panel .availability-fit th, #availability-panel .availability-fit td { padding: .3rem .15rem; }
+#availability-panel .availability-fit col.availability-product-col { width: 13rem; }
+#availability-panel .availability-fit .availability-product { min-width: 0; max-width: none; padding-left: .5rem; padding-right: .5rem; }
+#availability-panel .availability-fit thead th .availability-dow, #availability-panel .availability-fit thead th .availability-mon { font-size: .625rem; overflow: hidden; text-overflow: clip; }
+#availability-panel .availability-fit .availability-num { font-size: .9375rem; padding: .1rem 0; }
+#availability-panel .availability-fit .availability-use, #availability-panel .availability-fit .availability-shows { max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
 @media print {
     #availability-panel .availability-grid > .table-responsive { max-height: none; overflow: visible; }
     #availability-panel .availability-table thead th, #availability-panel .availability-table .availability-product { position: static; }
@@ -192,7 +202,9 @@ page(['title' => 'Stock availability', 'menu' => 'availability', 'actions' => bt
         <span class="text-secondary">Big number = available that day; “used” = allocated / planned.</span>
     </div>
     <div class="table-responsive">
-        <table class="table table-vcenter card-table availability-table">
+        <?php $fit = count($days) <= 31; ?>
+        <table class="table table-vcenter card-table availability-table<?= $fit ? ' availability-fit' : '' ?>"<?= $fit ? ' style="--availability-days: ' . count($days) . '"' : '' ?>>
+            <?php if ($fit): ?><colgroup><col class="availability-product-col"><?php foreach ($days as $day): ?><col><?php endforeach; ?></colgroup><?php endif; ?>
             <thead><tr>
                 <th class="availability-product" scope="col">Product / model<div class="small text-secondary fw-normal">Usable stock</div></th>
                 <?php foreach ($days as $day):

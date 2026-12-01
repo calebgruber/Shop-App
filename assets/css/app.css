@@ -318,3 +318,36 @@ body.development-site :fullscreen::before {
     body.development-site :fullscreen::after,
     .development-site .development-banner { display: none !important; }
 }
+
+/* Products list: expandable stock rows */
+[data-stock-toggle] .stock-toggle-icon { transition: transform .15s ease; }
+[data-stock-toggle][aria-expanded="true"] .stock-toggle-icon { transform: rotate(180deg); }
+.stock-row > td { border-bottom-width: 2px; }
+.stock-subtable { background: transparent; }
+.stock-subtable thead th { font-size: .7rem; }
+
+/* Flash messages: compact stack in the corner instead of full-width banners */
+.flash-stack {
+    position: fixed; top: 4.5rem; right: 1rem; z-index: 1085;
+    display: flex; flex-direction: column; gap: .5rem;
+    width: min(24rem, calc(100vw - 2rem)); pointer-events: none;
+}
+.flash-stack .flash-message {
+    pointer-events: auto; margin: 0; padding: .5rem 2.25rem .5rem .75rem;
+    font-size: .8125rem; box-shadow: var(--tblr-box-shadow-dropdown, 0 .5rem 1rem rgba(0,0,0,.1));
+    background: var(--tblr-bg-surface); transition: opacity .2s ease, transform .2s ease;
+}
+.flash-stack .flash-message:not(.show) { opacity: 0; transform: translateY(-.25rem); }
+.flash-stack .flash-message .alert-icon { margin-right: .5rem; }
+.flash-stack .flash-message .btn-close { padding: .65rem; }
+
+/* Live-update hint: small, unobtrusive pill */
+.live-notice {
+    position: fixed; left: 1rem; bottom: 1rem; z-index: 1080;
+    display: inline-flex; align-items: center; gap: .5rem;
+    padding: .25rem .5rem .25rem .75rem; border-radius: 999px; font-size: .75rem;
+    color: var(--tblr-secondary); background: var(--tblr-bg-surface);
+    border: 1px solid var(--tblr-border-color); box-shadow: 0 .125rem .5rem rgba(0,0,0,.08);
+}
+.live-notice .btn-close { width: .5rem; height: .5rem; padding: .25rem; background-size: .5rem; }
+@media print { .flash-stack, .live-notice { display: none !important; } }

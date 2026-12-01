@@ -129,17 +129,17 @@ $blockIcons = ['heading' => 'layout-navbar', 'text' => 'align-left', 'details' =
         <?php endforeach; ?>
         </div>
         <h3 class="doc-editor-heading mt-3">Layouts</h3>
-        <p class="small text-secondary">Ten different sheet compositions. Applying a layout resets positions after confirmation, never your blocks or text. All settings remain editable.</p>
+        <p class="small text-secondary">Ten clean sheet compositions. Click one to apply it immediately: block order, header positions and colours change; your blocks and text are kept. Everything stays editable.</p>
         <div class="doc-palette-list" role="group" aria-label="Sheet layouts">
         <?php foreach (document_appearance_presets() as $key => $preset): ?>
-            <button type="button" class="doc-preset doc-layout-choice" data-appearance-preset="<?= e($key) ?>" title="<?= e($preset['description']) ?>">
+            <button type="button" class="doc-preset doc-layout-choice" data-appearance-preset="<?= e($key) ?>" aria-pressed="false" title="<?= e($preset['description']) ?>">
                 <svg class="doc-layout-thumbnail" viewBox="0 0 100 130" aria-hidden="true">
                     <rect x="1" y="1" width="98" height="128" fill="white" stroke="#adb5bd"/>
                     <?php foreach (array_slice($preset['composition']['heading']['elements'], 0, 3) as $element): ?>
-                    <rect x="<?= 5 + $element['x'] * .9 ?>" y="<?= 5 + $element['y'] * .4 ?>" width="<?= $element['w'] * .9 ?>" height="<?= $element['key'] === 'title' ? 7 : 4 ?>" fill="<?= e($preset['styles']['accent']) ?>"/>
+                    <rect x="<?= 5 + $element['x'] * .9 ?>" y="<?= 5 + $element['y'] * .4 ?>" width="<?= $element['w'] * .9 ?>" height="<?= $element['key'] === 'title' ? 6 : 3 ?>" fill="<?= $element['key'] === 'title' ? '#1f2937' : '#94a3b8' ?>"/>
                     <?php endforeach; ?>
                     <?php $y = 47; foreach (array_slice($preset['composition']['order'], 1) as $type): ?>
-                    <rect x="5" y="<?= $y ?>" width="<?= ($preset['composition']['widths'][$type] ?? 100) * .9 ?>" height="<?= $type === 'items' ? 27 : 4 ?>" fill="<?= $type === 'items' ? '#cbd5e1' : '#64748b' ?>"/>
+                    <rect x="5" y="<?= $y ?>" width="<?= ($preset['composition']['widths'][$type] ?? 100) * .9 ?>" height="<?= $type === 'items' ? 27 : 4 ?>" fill="<?= $type === 'items' ? '#e2e8f0' : '#94a3b8' ?>"/>
                     <?php $y += $type === 'items' ? 32 : 7; endforeach; ?>
                 </svg><span><strong><?= e($preset['name']) ?></strong><small><?= e($preset['description']) ?></small></span>
             </button>
@@ -230,7 +230,7 @@ $blockIcons = ['heading' => 'layout-navbar', 'text' => 'align-left', 'details' =
                 <div class="col-5"><label class="form-label small mb-1" for="style-column_widths-<?= $i ?>">Width %</label><input class="form-control form-control-sm" type="number" min="5" max="85" id="style-column_widths-<?= $i ?>" data-style-array="column_widths" data-index="<?= $i ?>"></div>
             <?php endforeach; ?>
             </div>
-            <p class="small text-secondary">Widths in each set must total 100%.</p>
+            <p class="small text-secondary">Widths in each set always total 100%: changing one width rebalances the others proportionally (5–85% each).</p>
             </div>
             <div class="row g-2 mb-2">
                 <?= $field('category_background', 'Category background', 'color') ?><?= $field('category_color', 'Category text', 'color') ?>

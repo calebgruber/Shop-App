@@ -54,21 +54,7 @@ if (is_post() && input('action') === 'barcode_type') {
 
 if (is_post() && input('action') === 'delete') {
     require_perm('assets.delete');
-    $error = DB::transaction(function () use ($typeId, $type) {
-        assets_lock_identifiers();
-        $n = (int) DB::value('SELECT COUNT(*) FROM assets WHERE asset_type_id = ?', [$typeId]);
-        if (DB::value('SELECT 1 FROM asset_type_components WHERE component_type_id = ? LIMIT 1', [$typeId])
-            || DB::value('SELECT 1 FROM asset_group_products WHERE asset_type_id = ? LIMIT 1', [$typeId])
-            || DB::value('SELECT 1 FROM project_order_lines WHERE asset_type_id = ? LIMIT 1', [$typeId])) {
-            return 'Remove this product from components, packages and show order lines before deleting it.';
-        }
-        if ($n > 0) {
-            return 'This product still has ' . $n . ' stock record' . ($n === 1 ? '' : 's') . ' (including deleted ones) and cannot be deleted.';
-        }
-        DB::delete('asset_types', ['id' => $typeId]);
-        audit('asset_type.delete', 'asset_type', $typeId, ['name' => $type['name']]);
-        return null;
-    });
+    $error = assets_delete_product($typeId);
     if ($error) {
         flash('danger', $error);
         redirect('assets/types/' . $typeId);
@@ -86,7 +72,7 @@ if (can('assets.edit')) {
     $actions .= btn('Edit', url('assets/types/' . $typeId . '/edit'), 'edit', 'btn-outline-primary');
 }
 if (can('assets.delete')) {
-    $actions .= post_button(url('assets/types/' . $typeId), 'Delete', 'trash', 'btn-outline-danger', ['action' => 'delete'], 'Delete this product? This is only possible when it has no stock.');
+    $actions .= post_button(url('assets/types/' . $typeId), 'Delete', 'trash', 'btn-outline-danger', ['action' => 'delete'], 'Delete this product? Delete its stock first; previously deleted stock without history is removed with it.');
 }
 page([
     'title'    => $type['name'],
@@ -97,7 +83,8 @@ page([
 ]);
 
 $assets = DB::all(
-    'SELECT a.*, l.name AS location, ' . assets_flag_sql('a.id') . ' AS flag_level, ' . assets_out_now_sql('a.id') . ' AS out_now
+    'SELECT a.*, l.name AS location, ' . assets_flag_sql('a.id') . ' AS flag_level, ' . assets_out_now_sql('a.id') . ' AS out_now,
+            (SELECT b.value FROM asset_barcodes b WHERE b.asset_id = a.id ORDER BY b.id LIMIT 1) AS barcode
        FROM assets a LEFT JOIN locations l ON l.id = a.storage_location_id
       WHERE a.asset_type_id = ? AND a.deleted_at IS NULL ORDER BY a.archived, a.tag',
     [$typeId]
@@ -117,6 +104,9 @@ $projects = DB::all(
     [$typeId]
 );
 $fields = assets_custom_fields($type['custom_fields']);
+$isAdmin = is_admin();
+$canBulk = can('assets.edit') || can('assets.delete') || $isAdmin;
+$groups = $canBulk ? assets_group_options() : [];
 $c = hex_color($type['color'], '#868e96');
 ?>
 <div class="row row-cards">
@@ -224,26 +214,83 @@ $c = hex_color($type['color'], '#868e96');
             <?php elseif (!$assets): ?>
                 <div class="card-body"><?= empty_state('No stock for this product', 'Add individual units or bulk stock using this product’s tracking mode.', 'box', can('assets.create') ? btn('Add stock', url('assets/items/new', ['type' => $typeId]), 'plus') : '') ?></div>
             <?php else: ?>
-                <div class="card-body border-bottom py-2">
-                    <div class="input-icon"><span class="input-icon-addon"><?= icon('search') ?></span>
-                        <input type="search" class="form-control form-control-sm" placeholder="Filter these assets…" data-filter="#type-assets tbody tr"></div>
+                <div class="card-body border-bottom py-2 d-flex gap-2 align-items-center">
+                    <div class="input-icon flex-fill"><span class="input-icon-addon"><?= icon('search') ?></span>
+                        <input type="search" class="form-control form-control-sm" placeholder="Filter this stock by tag, serial, barcode or location…" data-filter="#type-assets tbody tr"></div>
+                    <?php if (can('assets.create')): ?><?= btn('Add stock', url('assets/items/new', ['type' => $typeId]), 'plus', 'btn-sm btn-primary') ?><?php endif; ?>
                 </div>
+                <?php if ($canBulk): ?>
+                <form method="post" action="<?= e(url('assets/items')) ?>" id="bulk-form">
+                    <?= csrf_field() ?>
+                    <div class="card-body border-bottom py-2 d-flex flex-wrap gap-2 align-items-center">
+                        <span class="text-secondary small"><?= icon('checkbox', 'me-1') ?>With selected stock:</span>
+                        <div style="min-width: 11rem">
+                            <select name="bulk_action" class="form-select form-select-sm" data-no-ts aria-label="Bulk action">
+                                <option value="">Choose action…</option>
+                                <?php if (can('assets.edit') && $groups): ?><option value="group">Add to package</option><?php endif; ?>
+                                <?php if (can('assets.delete')): ?><option value="archive">Archive</option><option value="unarchive">Unarchive</option><?php endif; ?>
+                                <?php if ($isAdmin): ?><option value="delete">Delete (admin)</option><?php endif; ?>
+                            </select>
+                        </div>
+                        <?php if (can('assets.edit') && $groups): ?>
+                            <div style="min-width: 13rem"><?= form_select('group_id', '', $groups, null, ['empty' => 'Package…', 'wrap_class' => 'mb-0']) ?></div>
+                        <?php endif; ?>
+                        <button type="submit" class="btn btn-sm btn-primary"><?= icon('player-play') ?> Apply</button>
+                    </div>
+                <?php endif; ?>
                 <div class="table-responsive">
                     <table class="table table-vcenter card-table table-hover" id="type-assets">
-                        <thead><tr><th>Tag</th><th>Serial</th><th>Storage location</th><th>Status</th><th class="w-1"></th></tr></thead>
+                        <thead><tr>
+                            <?php if ($canBulk): ?><th class="w-1"><input class="form-check-input m-0 align-middle" type="checkbox" data-check-all aria-label="Select all stock"></th><?php endif; ?>
+                            <th>Tag</th><th>Serial</th><th>Barcode</th><?php if ($type['tracking_mode'] !== 'serial'): ?><th class="text-end">Qty</th><?php endif; ?><th>Storage location</th><th>Status</th><th class="w-1"></th>
+                        </tr></thead>
                         <tbody>
                         <?php foreach ($assets as $a): ?>
                             <tr class="<?= $a['archived'] ? 'opacity-50' : '' ?>">
+                                <?php if ($canBulk): ?><td><input class="form-check-input m-0 align-middle" type="checkbox" name="ids[]" value="<?= (int) $a['id'] ?>" aria-label="Select <?= e($a['tag']) ?>"></td><?php endif; ?>
                                 <td><a href="<?= e(url('assets/items/' . (int) $a['id'])) ?>" class="fw-bold"><?= icon('tag', 'me-1') ?><?= e($a['tag']) ?></a></td>
                                 <td class="text-secondary"><?= e($a['serial'] ?? '—') ?></td>
+                                <td class="text-secondary font-monospace small"><?= e($a['barcode'] ?? '—') ?></td>
+                                <?php if ($type['tracking_mode'] !== 'serial'): ?><td class="text-end"><?= (int) $a['quantity'] ?></td><?php endif; ?>
                                 <td><?= $a['location'] ? icon('map-pin', 'me-1') . e($a['location']) : '<span class="text-secondary">—</span>' ?></td>
                                 <td><?= assets_status_badges($a) ?></td>
-                                <td><?= btn('Open', url('assets/items/' . (int) $a['id']), '', 'btn-sm') ?></td>
+                                <td class="text-nowrap">
+                                    <?= btn('Open', url('assets/items/' . (int) $a['id']), '', 'btn-sm') ?>
+                                    <?php if (can('assets.edit')): ?><a href="<?= e(url('assets/items/' . (int) $a['id'] . '/edit')) ?>" class="btn btn-sm btn-icon btn-ghost-secondary" title="Edit stock" aria-label="Edit <?= e($a['tag']) ?>"><?= icon('edit') ?></a><?php endif; ?>
+                                </td>
                             </tr>
                         <?php endforeach; ?>
                         </tbody>
                     </table>
                 </div>
+                <?php if ($canBulk): ?>
+                </form>
+                <script nonce="<?= e(csp_nonce()) ?>">
+                (function () {
+                    var form = document.getElementById('bulk-form');
+                    if (!form) { return; }
+                    form.addEventListener('change', function (e) {
+                        if (!e.target.matches('[data-check-all]')) { return; }
+                        form.querySelectorAll('input[name="ids[]"]').forEach(function (c) {
+                            if (!c.closest('tr').classList.contains('d-none')) { c.checked = e.target.checked; }
+                        });
+                    });
+                    form.addEventListener('submit', function (e) {
+                        if (form.elements.bulk_action.value !== 'delete' || form.dataset.confirmed) { return; }
+                        e.preventDefault();
+                        e.stopPropagation();
+                        var n = form.querySelectorAll('input[name="ids[]"]:checked').length;
+                        var message = 'Delete ' + n + ' selected stock record' + (n === 1 ? '' : 's') + '? Stock still out on a show is skipped.';
+                        var go = function () {
+                            form.dataset.confirmed = '1';
+                            if (window.App && App.loader) { App.loader.show(); }
+                            form.submit();
+                        };
+                        if (window.App && App.confirm) { App.confirm(message, go); } else if (window.confirm(message)) { go(); }
+                    });
+                })();
+                </script>
+                <?php endif; ?>
             <?php endif; ?>
         </div>
     </div>

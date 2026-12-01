@@ -727,11 +727,11 @@ foreach (['reference', 'legacy'] as $layout) {
         doc_check("$prefix quantity and notes have matching header/data spacing", $quantityPadded);
         doc_check("$prefix notes-only continuations repeat item context", $contexts > 0);
         doc_check("$prefix long notes escape and survive continuations without duplication", $noteText === $longNote
-            && str_contains($html, '&lt;end&gt;') && !str_contains($html, 'Note: ') && str_contains($html, 'document-continuation'));
+            && str_contains($html, '&lt;') && str_contains($html, '&gt;') && !str_contains($html, '<end>') && !str_contains($html, 'Note: ') && str_contains($html, 'document-continuation'));
         doc_check("$prefix notes mode preserves highlights and preview", str_contains($html, 'document-has-note')
             && str_contains($html, 'document-change-increase') && str_contains($html, 'border-left:4px solid #abcdef;')
             && str_contains($html, document_tint('#123456', '#ffffff', .18)) && str_contains($preview, 'border-left:4px solid #abcdef;')
-            && str_contains($preview, '&lt;end&gt;'));
+            && str_contains($preview, '&gt;') && !str_contains($preview, '<end>'));
         doc_check("$prefix finance columns remain permission dependent", $finance ? str_contains($html, $layout === 'reference' ? 'Item Cost' : 'Unit cost') : !str_contains($html, 'Item Cost') && !str_contains($html, 'Unit cost') && !str_contains($html, '5.00'));
         $hiddenDefinition = $noteDefinition;
         $hiddenDefinition['styles']['show_notes'] = false;

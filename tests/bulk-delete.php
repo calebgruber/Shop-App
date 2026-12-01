@@ -1,5 +1,5 @@
 <?php
-/** Admin-only bulk delete regression for packages, stock and products: php tests/bulk-delete.php (requires PDO SQLite) */
+/** Delete regression for packages, stock and products (bulk + single product delete): php tests/bulk-delete.php (requires PDO SQLite) */
 declare(strict_types=1);
 
 if (PHP_SAPI !== 'cli') {
@@ -12,7 +12,7 @@ function csp_nonce(): string
 {
     return 'bulk-delete-test-nonce';
 }
-foreach (['DB', 'helpers', 'ProductionContact', 'Auth', 'Modules', 'View', 'Files', 'Domain'] as $lib) {
+foreach (['DB', 'helpers', 'ProductionContact', 'Auth', 'Modules', 'View', 'Files', 'Domain', 'Router'] as $lib) {
     require APP_ROOT . '/app/lib/' . $lib . '.php';
 }
 require APP_ROOT . '/modules/assets/_lib.php';
@@ -39,7 +39,7 @@ CREATE TABLE settings (`key` TEXT PRIMARY KEY, `value` TEXT);
 CREATE TABLE roles (id INTEGER PRIMARY KEY, name TEXT, permissions TEXT, color TEXT);
 CREATE TABLE users (id INTEGER PRIMARY KEY, role_id INTEGER, password_hash TEXT, is_active INTEGER, deleted_at TEXT,
     first_name TEXT, last_name TEXT, color TEXT, email TEXT);
-CREATE TABLE manufacturers (id INTEGER PRIMARY KEY, name TEXT);
+CREATE TABLE manufacturers (id INTEGER PRIMARY KEY, name TEXT, website TEXT);
 CREATE TABLE asset_categories (id INTEGER PRIMARY KEY, name TEXT, tag TEXT, parent_id INTEGER, sort_order INTEGER, color TEXT, icon TEXT, short_name TEXT);
 CREATE TABLE asset_types (id INTEGER PRIMARY KEY, name TEXT, tag TEXT, tracking_mode TEXT, category_id INTEGER, manufacturer_id INTEGER,
     custom_fields TEXT, description TEXT, product_link TEXT, day_rate NUMERIC, week_rate NUMERIC, value NUMERIC, mass_kg NUMERIC, created_at TEXT);
@@ -50,8 +50,8 @@ CREATE TABLE locations (id INTEGER PRIMARY KEY, name TEXT, parent_id INTEGER, ar
 CREATE TABLE asset_barcodes (id INTEGER PRIMARY KEY, asset_id INTEGER, value TEXT);
 CREATE TABLE project_orders (project_id INTEGER PRIMARY KEY, barcode TEXT);
 CREATE TABLE project_order_lines (project_id INTEGER, asset_type_id INTEGER, quantity INTEGER);
-CREATE TABLE projects (id INTEGER PRIMARY KEY, deleted_at TEXT, status_id INTEGER, start_at TEXT, end_at TEXT);
-CREATE TABLE project_statuses (id INTEGER PRIMARY KEY, assets_released INTEGER, is_cancelled INTEGER);
+CREATE TABLE projects (id INTEGER PRIMARY KEY, name TEXT, deleted_at TEXT, status_id INTEGER, start_at TEXT, end_at TEXT);
+CREATE TABLE project_statuses (id INTEGER PRIMARY KEY, name TEXT, color TEXT, assets_released INTEGER, is_cancelled INTEGER);
 CREATE TABLE project_assets (id INTEGER PRIMARY KEY, project_id INTEGER, asset_id INTEGER,
     prepared_quantity INTEGER DEFAULT 0, picked_quantity INTEGER DEFAULT 0, returned_quantity INTEGER DEFAULT 0);
 CREATE TABLE project_asset_operations (id INTEGER PRIMARY KEY, project_id INTEGER, asset_id INTEGER);
@@ -60,7 +60,7 @@ CREATE TABLE maintenance_job_assets (job_id INTEGER, asset_id INTEGER);
 CREATE TABLE maintenance_statuses (id INTEGER PRIMARY KEY, is_closed INTEGER);
 CREATE TABLE asset_groups (id INTEGER PRIMARY KEY, name TEXT, description TEXT, color TEXT, created_by INTEGER);
 CREATE TABLE asset_group_items (group_id INTEGER, asset_id INTEGER);
-CREATE TABLE asset_group_products (group_id INTEGER, asset_type_id INTEGER);
+CREATE TABLE asset_group_products (group_id INTEGER, asset_type_id INTEGER, quantity INTEGER DEFAULT 1);
 CREATE TABLE asset_type_components (type_id INTEGER, component_type_id INTEGER, quantity INTEGER);
 CREATE TABLE audit_log (id INTEGER PRIMARY KEY, user_id INTEGER, action TEXT, entity_type TEXT, entity_id INTEGER, details TEXT, ip TEXT, created_at TEXT);
 INSERT INTO roles VALUES (1, 'Administrator', '["*"]', '#123456'),
@@ -92,9 +92,9 @@ INSERT INTO assets (id, asset_type_id, tag, quantity, archived, deleted_at, link
     (11, 5, 'S-2', 1, 0, NULL, NULL, '2026-01-01');
 INSERT INTO asset_barcodes VALUES (1, 1, 'F-1-BC'), (2, 2, 'F-2-BC');
 INSERT INTO asset_type_components VALUES (10, 3, 1);
-INSERT INTO asset_group_products VALUES (1, 2);
+INSERT INTO asset_group_products VALUES (1, 2, 1);
 INSERT INTO project_order_lines VALUES (1, 4, 2);
-INSERT INTO projects VALUES (1, NULL, NULL, '2026-01-01 00:00:00', '2026-01-02 00:00:00');
+INSERT INTO projects VALUES (1, 'Fixture show', NULL, NULL, '2026-01-01 00:00:00', '2026-01-02 00:00:00');
 INSERT INTO project_assets (id, project_id, asset_id, prepared_quantity, picked_quantity, returned_quantity) VALUES
     (1, 1, 4, 0, 0, 0), (2, 1, 11, 1, 1, 0);
 INSERT INTO project_asset_operations VALUES (1, 1, 5);
@@ -122,13 +122,22 @@ $render = static function (string $file): string {
     }
 };
 $pages = ['groups' => 'packages', 'items' => 'stock', 'types' => 'products'];
+/** Stock is managed on the product page, so its bulk UI is rendered from types/view.php. */
+$page = static function (string $kind): string {
+    if ($kind !== 'items') {
+        return 'modules/assets/' . $kind . '/index.php';
+    }
+    $GLOBALS['APP_ROUTE'] = ['ids' => [1]];
+    $_GET['tab'] = 'assets';
+    return 'modules/assets/types/view.php';
+};
 
 if ($role !== 'admin') {
     $assert(!is_admin() && can('assets.delete'), 'Crew role has asset permissions but is not an administrator');
     foreach ($pages as $kind => $label) {
         $_SERVER['REQUEST_METHOD'] = 'GET';
         $_POST = [];
-        $html = $render('modules/assets/' . $kind . '/index.php');
+        $html = $render($page($kind));
         $assert(!str_contains($html, 'Delete selected') && !str_contains($html, 'value="delete"'), $label . ' list hides bulk delete from non-admins');
         if ($kind !== 'items') {
             $assert(!str_contains($html, 'name="ids[]"') && !str_contains($html, 'id="bulk-form"'), $label . ' list hides bulk checkboxes from non-admins');
@@ -154,14 +163,26 @@ if ($role !== 'admin') {
 
 $assert(is_admin(), 'Wildcard role is an administrator');
 foreach ($pages as $kind => $label) {
-    $html = $render('modules/assets/' . $kind . '/index.php');
+    $html = $render($page($kind));
     $assert(str_contains($html, 'name="ids[]"') && str_contains($html, 'data-check-all'), $label . ' list shows bulk checkboxes to admins');
     $assert(str_contains($html, 'name="_csrf"'), $label . ' bulk form carries a CSRF token');
     $assert(str_contains($html, 'nonce="bulk-delete-test-nonce"'), $label . ' bulk script carries the CSP nonce');
     $assert(!preg_match('/\son(?:click|submit|change)=/i', $html), $label . ' list uses no inline event handlers');
     $assert($kind === 'items' ? str_contains($html, '<option value="delete">') : str_contains($html, 'Delete selected') && str_contains($html, 'data-confirm='), $label . ' list offers a confirmed bulk delete to admins');
 }
-$assert(str_contains($render('modules/assets/items/index.php'), "bulk_action.value !== 'delete'"), 'stock delete is confirmed in JavaScript before submit');
+$html = $render($page('items'));
+$assert(str_contains($html, "bulk_action.value !== 'delete'"), 'stock delete is confirmed in JavaScript before submit');
+$assert(str_contains($html, 'F-1-BC') && !str_contains($html, 'F-2-BC'), 'Product page lists live stock with barcodes and hides deleted stock');
+$assert(str_contains($html, 'assets/items/new?type=1'), 'Product page offers Add stock for the product');
+$html = $render('modules/assets/types/index.php');
+$assert(str_contains($html, 'data-stock-toggle="1"') && str_contains($html, 'id="stock-1"') && str_contains($html, 'F-1'), 'Products list expands to show each product\'s stock');
+$assert(!str_contains($html, 'F-2'), 'Products list stock rows omit deleted stock');
+$_GET = ['q' => 'F-1-BC'];
+$html = $render('modules/assets/types/index.php');
+$assert(str_contains($html, 'Free product') && !str_contains($html, 'Packaged product'), 'Products search matches stock barcodes');
+$assert(preg_match('/<tr class="stock-row[^"]*" id="stock-1"/', $html) && !preg_match('/<tr class="stock-row[^"]*d-none[^"]*" id="stock-1"/', $html), 'Stock matching the search is expanded');
+$_GET = [];
+$assert(!str_contains(file_get_contents(APP_ROOT . '/app/config/modules.php'), "'path' => 'items'"), 'Inventory menu has no separate Stock tab');
 
 $expect = [
     2 => 'package', 3 => 'component', 4 => 'show order', 5 => 'show history',
@@ -173,6 +194,21 @@ foreach ($expect as $typeId => $fragment) {
 }
 $assert((int) DB::value('SELECT COUNT(*) FROM asset_types WHERE id BETWEEN 2 AND 8') === 7, 'Skipped products are kept');
 $assert((int) DB::value('SELECT COUNT(*) FROM assets WHERE asset_type_id BETWEEN 2 AND 8') === 7, 'Skipped products keep their stock');
+$reason = assets_delete_product(1);
+$assert(is_string($reason) && str_contains($reason, 'still has 1 stock'), 'Single product delete refuses while live stock remains');
+$reason = assets_delete_product(2);
+$assert(is_string($reason) && str_contains($reason, 'still has 1 stock'), 'Single product delete reports live stock before history references');
+DB::run("INSERT INTO asset_types (id, name, tag, tracking_mode, created_at) VALUES (12, 'Historic product', 'H', 'serial', '2026-01-01')");
+DB::run("INSERT INTO assets (id, asset_type_id, tag, quantity, archived, deleted_at, created_at) VALUES (14, 12, 'H-1', 1, 0, '2026-01-02', '2026-01-01')");
+DB::run('INSERT INTO project_assets (id, project_id, asset_id) VALUES (3, 1, 14)');
+$reason = assets_delete_product(12);
+$assert(is_string($reason) && str_contains($reason, 'cannot be deleted') && str_contains($reason, 'show history'), 'Single product delete explains kept history');
+$assert((bool) DB::value('SELECT 1 FROM assets WHERE id = 14'), 'Deleted stock with show history is kept');
+DB::run("INSERT INTO asset_types (id, name, tag, tracking_mode, created_at) VALUES (11, 'Emptied product', 'E', 'serial', '2026-01-01')");
+DB::run("INSERT INTO assets (id, asset_type_id, tag, quantity, archived, deleted_at, created_at) VALUES (12, 11, 'E-1', 1, 0, '2026-01-02', '2026-01-01'), (13, 11, 'E-2', 1, 1, '2026-01-02', '2026-01-01')");
+DB::run("INSERT INTO asset_barcodes VALUES (3, 12, 'E-1-BC')");
+$assert(assets_delete_product(11) === null, 'Product whose stock was all deleted can now be deleted');
+$assert(!DB::value('SELECT 1 FROM asset_types WHERE id = 11') && !DB::value('SELECT 1 FROM assets WHERE asset_type_id = 11'), 'Deleting an emptied product purges its deleted stock (barcodes cascade in MySQL)');
 $assert(assets_purge_product(1) === null, 'Unused product with live and soft-deleted stock is purged');
 $assert(!DB::value('SELECT 1 FROM asset_types WHERE id = 1') && !DB::value('SELECT 1 FROM assets WHERE asset_type_id = 1'), 'Purged product and all of its stock rows are hard-deleted');
 $assert(assets_purge_product(10) === null, 'Product whose recipe uses components (type_id side) is purged');

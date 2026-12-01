@@ -163,6 +163,47 @@ function projects_order_has_outstanding(int $pid): bool
     return (bool) DB::value('SELECT 1 FROM project_assets WHERE project_id=? AND prepared_quantity>returned_quantity LIMIT 1',[$pid]);
 }
 
+/**
+ * Soft-delete a show inside the caller's transaction. Stock still out (prepared but not
+ * returned) is returned through the normal lifecycle and receipted; only administrators may
+ * do this, everyone else must return the stock first. Lock order: project → order → assets.
+ */
+function projects_show_delete(int $pid, bool $admin): array
+{
+    DB::one('SELECT id FROM projects WHERE id=? FOR UPDATE', [$pid]);
+    $project = DB::one('SELECT id,name FROM projects WHERE id=? AND deleted_at IS NULL', [$pid]);
+    if (!$project) {
+        throw new InvalidArgumentException('This show was already deleted.');
+    }
+    DB::one('SELECT project_id FROM project_orders WHERE project_id=? FOR UPDATE', [$pid]);
+    $outstanding = DB::all('SELECT id,asset_id FROM project_assets WHERE project_id=? AND prepared_quantity>returned_quantity ORDER BY asset_id', [$pid]);
+    if ($outstanding && !$admin) {
+        throw new InvalidArgumentException('This show still has ' . count($outstanding) . ' stock item' . (count($outstanding) === 1 ? '' : 's')
+            . ' out (prepared, picked or dispatched). Return the stock first, or ask an administrator to delete the show, which returns it automatically.');
+    }
+    $returned = [];
+    $batch = bin2hex(random_bytes(6));
+    foreach ($outstanding as $row) {
+        $asset = DB::one('SELECT a.id,a.tag,a.asset_type_id,t.name,t.category_id FROM assets a JOIN asset_types t ON t.id=a.asset_type_id WHERE a.id=? FOR UPDATE', [$row['asset_id']]);
+        $line = DB::one('SELECT * FROM project_assets WHERE id=? FOR UPDATE', [$row['id']]);
+        $quantity = $line ? (int)$line['prepared_quantity'] - (int)$line['returned_quantity'] : 0;
+        if (!$asset || $quantity < 1) {
+            continue;
+        }
+        $state = projects_order_transition($line, 'return', $quantity);
+        DB::update('project_assets', $state, ['id' => (int)$line['id']]);
+        $receipt = ['project_id'=>$pid,'show_name'=>$project['name'],'asset_id'=>(int)$asset['id'],'asset_type_id'=>(int)$asset['asset_type_id'],
+            'tag'=>$asset['tag'],'product'=>$asset['name'],'category_name'=>projects_order_categories()[$asset['category_id']] ?? null,
+            'operation'=>'return','quantity'=>$quantity,'state'=>$state,'actor_id'=>auth_id(),'at'=>date('c'),'scanned_code'=>$asset['tag'],
+            'reason'=>'show_deleted','allocations'=>[['asset_id'=>(int)$asset['id'],'tag'=>$asset['tag'],'quantity'=>$quantity,'state'=>$state]]];
+        DB::insert('project_asset_operations', ['project_id'=>$pid,'asset_id'=>(int)$asset['id'],'operation'=>'return','quantity'=>$quantity,
+            'request_key'=>'show-delete-' . $batch . '-' . (int)$line['id'],'receipt_json'=>json_encode($receipt, JSON_THROW_ON_ERROR),'created_by'=>auth_id()]);
+        $returned[] = ['asset_id'=>(int)$asset['id'],'tag'=>$asset['tag'],'quantity'=>$quantity];
+    }
+    DB::update('projects', ['deleted_at' => date('Y-m-d H:i:s')], ['id' => $pid]);
+    return ['name' => $project['name'], 'returned' => $returned];
+}
+
 function projects_order_transaction(callable $fn): mixed
 {
     DB::run('SET TRANSACTION ISOLATION LEVEL READ COMMITTED');

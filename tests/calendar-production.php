@@ -65,6 +65,33 @@ $assert(str_contains($dates, "require_perm('projects.edit')") && str_contains($d
 $view = (string) file_get_contents(APP_ROOT . '/modules/projects/shows/view.php');
 $assert(str_contains($view, "projects_dates_handle(") && str_contains($view, 'csrf_field()'), 'show view handles date actions with CSRF-protected forms');
 
+// Additional dates live in their own deep-linkable show tab, with add / edit / remove.
+$assert(str_contains($view, "\$tabs['dates']") && !str_contains($view, 'id="show-dates"'), 'additional dates moved from the page header into a Dates tab');
+$assert(str_contains($view, "'date_update'") && str_contains($dates, "\$action === 'date_update'") && str_contains($dates, "['tab' => 'dates']"), 'date edits are handled and every date action returns to the Dates tab');
+$actions = (string) file_get_contents(APP_ROOT . '/modules/projects/shows/_actions.php');
+$assert(str_contains($actions, "'overview', 'dates',"), 'show actions accept the dates tab as a return tab');
+$_SESSION = $_SESSION ?? [];
+$renderTab = static function (array $extraDates, int $edit = 0): string {
+    $_GET = $edit ? ['tab' => 'dates', 'edit' => (string) $edit] : ['tab' => 'dates'];
+    $pid = 7;
+    $here = url('projects/shows/7');
+    $canEdit = true;
+    ob_start();
+    require APP_ROOT . '/modules/projects/shows/_tab_dates.php';
+    return (string) ob_get_clean();
+};
+$rows = [
+    ['id' => 3, 'label' => 'Load-in', 'start_at' => '2026-12-01 00:00:00', 'end_at' => '2026-12-01 23:59:00', 'notes' => null],
+    ['id' => 4, 'label' => 'Rehearsal', 'start_at' => '2026-12-02 09:30:00', 'end_at' => '2026-12-02 17:00:00', 'notes' => 'Bring radios'],
+];
+$html = $renderTab($rows);
+$assert(str_contains($html, 'value="date_add"') && str_contains($html, 'value="date_delete"') && str_contains($html, 'edit=4'), 'dates tab lists dates with add, edit and remove controls');
+$html = $renderTab($rows, 4);
+$assert(str_contains($html, 'value="date_update"') && str_contains($html, 'name="date_id" value="4"') && str_contains($html, 'value="Rehearsal"') && str_contains($html, 'value="09:30"'), 'edit link pre-fills the date form for updating');
+$html = $renderTab($rows, 3);
+$assert(str_contains($html, 'value="2026-12-01"') && !str_contains($html, 'value="00:00"') && !str_contains($html, 'value="23:59"'), 'editing an all-day date leaves the times empty');
+$_GET = [];
+
 // Production calendar upload validation.
 $assert(ProductionCalendar::validName('production-calendar-0123456789abcdef.pdf') && !ProductionCalendar::validName('../production-calendar-0123456789abcdef.pdf') && !ProductionCalendar::validName('production-calendar-0123456789abcdef.php'), 'only generated file names are accepted');
 $scratch = APP_ROOT . '/storage/cache/production-calendar-test-' . bin2hex(random_bytes(4));

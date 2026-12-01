@@ -10,7 +10,7 @@ defined('APP_ROOT') || exit;
 require_once __DIR__ . '/../_lib.php';
 
 $action = (string) input('action', '');
-$backTab = input('tab') === 'assets' ? 'order' : enum_in('tab', ['overview', 'order', 'finance', 'notes', 'files', 'log'], 'overview');
+$backTab = input('tab') === 'assets' ? 'order' : enum_in('tab', ['overview', 'dates', 'order', 'finance', 'notes', 'files', 'log'], 'overview');
 $back = function (string $tab = '') use ($pid, $backTab): never {
     $tab = $tab ?: $backTab;
     $tab = $tab === 'assets' ? 'order' : $tab;
@@ -101,20 +101,15 @@ switch ($action) {
 
     case 'delete':
         require_perm('projects.delete');
-        $deleted = DB::transaction(function () use ($pid) {
-            DB::one('SELECT id FROM projects WHERE id=? FOR UPDATE',[$pid]);
-            if (projects_order_has_outstanding($pid)) {
-                return false;
-            }
-            DB::update('projects', ['deleted_at' => date('Y-m-d H:i:s')], ['id' => $pid]);
-            return true;
-        });
-        if (!$deleted) {
-            flash('warning','Complete pick, dispatch and return for all prepared stock before deleting this show.');
+        try {
+            $deleted = projects_order_transaction(fn () => projects_show_delete($pid, is_admin()));
+        } catch (InvalidArgumentException $ex) {
+            flash('danger', $ex->getMessage());
             $back();
         }
-        audit('project.delete', 'project', $pid, ['name' => $project['name']]);
-        flash('success', 'Project deleted.');
+        audit('project.delete', 'project', $pid, ['name' => $project['name'], 'auto_returned' => $deleted['returned']]);
+        $count = count($deleted['returned']);
+        flash('success', 'Project deleted.' . ($count ? ' ' . $count . ' stock item' . ($count === 1 ? ' was' : 's were') . ' returned automatically.' : ''));
         redirect('projects/shows');
 
     case 'duplicate':

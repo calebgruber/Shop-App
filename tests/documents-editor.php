@@ -50,7 +50,14 @@ $editorSource = file_get_contents($root . '/modules/reports/editor.js');
 $check(str_contains($editorSource, "direction: 'horizontal'") && str_contains($editorSource, "filter: '[data-column-id],[data-element-key]")
     && str_contains($editorSource, "table.querySelectorAll('tr,colgroup').forEach(reorder)")
     && str_contains($editorSource, "core.reorderColumns(table.dataset.columnKind, keys)")
-    && str_contains($editorSource, 'if (!root.confirm('), 'horizontal header drags, nested drag isolation, aligned optimistic updates and layout confirmation are wired');
+    && !str_contains($editorSource, 'confirm(') && !preg_match('/\balert\(/', $editorSource)
+    && str_contains($editorSource, 'core.applyPreset(button.dataset.appearancePreset)'), 'horizontal header drags, nested drag isolation, aligned optimistic updates and popup-free layout switching are wired');
+$check(str_contains($editorSource, "['input', 'change'].forEach(type => input.addEventListener(type, onStyle(input)))")
+    && str_contains($editorSource, "['input', 'change'].forEach(type => input.addEventListener(type, onArray(input)))")
+    && str_contains($editorSource, 'core.setWidth(field, index, typed, adjustable, widthBase[field])')
+    && str_contains($editorSource, "preview.classList.add('is-stale')")
+    && preg_match('/keys\.some\(key => !old\.includes\(key\)\)\)?\s*\|\|[^{]*\{\s*\/\/[^\n]*\n\s*changed\(true\)/', $editorSource) === 1, 'every style, label and width input refreshes on input and change; widths rebalance; failed column reorders resync; failed previews are marked stale');
+$check(str_contains($html, 'aria-pressed="false"') && !str_contains($html, 'requires confirmation'), 'layout buttons expose their active state and need no confirmation');
 $check(str_contains($editorSource, "report_source: reportSelect ? reportSelect.value")
     && str_contains($editorSource, "report_filters_json: reportFilters ? reportFilters.value")
     && str_contains($editorSource, "reportSelect.addEventListener('change'")
@@ -81,20 +88,94 @@ ok(() => {
         c.setStyle('show_logo', true);
         c.setStyle('logo_position', 'right');
         const text = JSON.stringify(c.definition().blocks[custom]);
-        const before = c.serialize();
-        assert.throws(() => c.applyPreset(key));
-        assert.equal(c.serialize(), before);
-        c.applyPreset(key, true);
+        assert.equal(c.applyPreset(key), key);
         assert.equal(JSON.stringify(c.definition().blocks.find(b => b.text === 'Customer-specific <message>')), text);
         assert.equal(c.definition().styles.show_logo, true);
         assert.equal(c.definition().styles.logo_position, 'right');
         assert.equal(c.definition().blocks.length, initial.definition.blocks.length + 1);
         assert.equal(c.validate(), '');
+        assert.equal(c.activePreset(), key);
+        const applied = c.serialize();
+        c.applyPreset(key);
+        assert.equal(c.serialize(), applied, 'reapplying the current layout is stable');
         layouts.add(JSON.stringify([c.definition().blocks.map(b => b.type), c.definition().blocks.find(b => b.type === 'heading').layout]));
     }
     assert.equal(layouts.size, 10);
-    assert.throws(() => core.applyPreset('missing', true));
-}, 'ten structural layouts require consent and preserve custom blocks, free text and logo settings');
+    const before = core.serialize();
+    assert.throws(() => core.applyPreset('missing'));
+    assert.equal(core.serialize(), before, 'unknown layout leaves the definition untouched');
+}, 'ten structural layouts apply immediately without consent and preserve custom blocks, free text and logo settings');
+ok(() => {
+    const keys = Object.keys(initial.presets);
+    const c = api.createCore(initial);
+    c.addBlock('text');
+    const snapshots = {};
+    for (const key of keys) { c.applyPreset(key); snapshots[key] = c.serialize(); }
+    // Switch back and forth in every order, with edits in between: the same layout always yields the same result.
+    for (const a of keys) {
+        for (const b of keys) {
+            c.applyPreset(a);
+            c.setStyle('accent', '#123456');
+            const h = c.definition().blocks.findIndex(x => x.type === 'heading');
+            c.updateElement(h, 'business', {x: 40, y: 50, w: 20, hidden: true});
+            assert.equal(c.activePreset(), '');
+            c.applyPreset(b);
+            assert.equal(c.serialize(), snapshots[b], a + ' -> ' + b);
+            assert.equal(c.activePreset(), b);
+            assert.equal(c.validate(), '');
+        }
+    }
+}, 'switching between any two layouts, after edits, is deterministic and always fully applied');
+ok(() => {
+    for (const [key, preset] of Object.entries(initial.presets)) {
+        const s = preset.styles;
+        assert.ok(s.size >= 9 && s.size <= 10.5, key + ' body size');
+        assert.notEqual(s.header_style, 'band', key + ' no loud header band');
+        for (const field of ['header_background', 'table_header_background', 'row_background']) assert.match(s[field], /^#(f[0-9a-f]|e[0-9a-f])/i, key + ' ' + field + ' is light/neutral');
+        assert.match(s.header_color, /^#[0-3]/, key + ' near-black header text');
+        for (const e of preset.composition.heading.elements) assert.ok(e.size === 0 || e.size <= 16, key + ' heading text not oversized');
+    }
+}, 'premade layouts use restrained, professional sizes and neutral colours');
+ok(() => {
+    const b = api.balanceWidths;
+    const sum = a => a.reduce((x, y) => x + y, 0);
+    const input = [50, 14, 18, 18];
+    const out = b(input, 0, 60);
+    assert.deepEqual(input, [50, 14, 18, 18], 'input not mutated');
+    assert.equal(out[0], 60); assert.equal(sum(out), 100);
+    assert.ok(Math.abs(out[2] - out[3]) <= 1 && out[1] < out[2] && out[2] <= 15, 'others shrink proportionally: ' + out);
+    assert.deepEqual(b([25, 25, 25, 25], 0, 90), [85, 5, 5, 5]);
+    assert.deepEqual(b([20, 20, 20, 20, 20], 1, 99), [5, 80, 5, 5, 5]);
+    const low = b([25, 25, 25, 25], 3, 1); assert.equal(low[3], 5); assert.equal(sum(low), 100);
+    const fixed = b([40, 30, 20, 10], 0, 50, {adjustable: [0, 1]});
+    assert.deepEqual(fixed, [50, 20, 20, 10], 'only visible columns are adjusted');
+    const fallback = b([40, 10, 25, 25], 0, 70, {adjustable: [0, 1]});
+    assert.equal(fallback[0], 70); assert.equal(fallback[1], 5); assert.equal(sum(fallback), 100, 'hidden columns absorb what visible ones cannot');
+    assert.throws(() => b([25, 25, 25, 25], 0, ''));
+    assert.throws(() => b([25, 25, 25, 25], 0, NaN));
+    assert.throws(() => b([], 0, 10));
+    for (let n = 4; n <= 5; n++) {
+        for (let trial = 0; trial < 300; trial++) {
+            let widths = Array(n).fill(100 / n).map(Math.floor); widths[0] += 100 - sum(widths);
+            for (let step = 0; step < 5; step++) {
+                widths = b(widths, Math.floor(Math.random() * n), Math.round(Math.random() * 110 - 5));
+                assert.equal(sum(widths), 100);
+                assert.ok(widths.every(w => Number.isInteger(w) && w >= 5 && w <= 85), JSON.stringify(widths));
+            }
+        }
+    }
+    const c = api.createCore(initial);
+    for (const field of ['column_widths', 'reference_widths']) {
+        const next = c.setWidth(field, 1, 41);
+        assert.equal(next[1], 41); assert.equal(sum(next), 100);
+        assert.deepEqual(c.definition().styles[field], next);
+        const base = next.slice();
+        c.setWidth(field, 0, 9, null, base); c.setWidth(field, 0, 30, null, base);
+        assert.deepEqual(c.definition().styles[field], b(base, 0, 30), 'rebalancing from the focus snapshot does not drift');
+        assert.equal(c.validate(), '');
+    }
+    assert.throws(() => c.setWidth('reference_labels', 0, 10));
+}, 'column widths rebalance to exactly 100% within 5-85% bounds');
 ok(() => {
     core.reorderColumns('equipment', ['notes', 'quantity', 'item']);
     assert.deepEqual(core.definition().styles.equipment_column_order, ['notes', 'quantity', 'item']);
@@ -161,6 +242,21 @@ ok(() => assert.notEqual(initial.definition.blocks.length, core.definition().blo
     resolveStale({ok: true, html: 'old definition'});
     await pending;
     ok(() => assert.equal(staleResults.length, 0), 'editing invalidates stale requests before the debounce timer fires');
+    const mixed = [];
+    let n4 = 0;
+    const replies = [];
+    const q4 = api.createPreviewQueue({payload: () => ({n: ++n4}), fetch: p => new Promise(resolve => replies.push(() => resolve(p.n === 1 ? {ok: false, error: 'old error'} : {ok: true, html: 'new'}))),
+        onResult: r => mixed.push(r.html), onError: e => mixed.push('E:' + e), setTimer: () => 1, clearTimer: () => {}});
+    const a = q4.run(); const c2 = q4.run();
+    replies[1](); replies[0]();
+    await Promise.all([a, c2]);
+    ok(() => assert.deepEqual(mixed, ['new']), 'a superseded failure never overrides the latest successful preview');
+    const recover = [];
+    let fail = true;
+    const q5 = api.createPreviewQueue({payload: () => ({}), fetch: async () => fail ? {ok: false, error: 'bad'} : {ok: true, html: 'fixed'},
+        onResult: r => recover.push(r.html), onError: e => recover.push('E:' + e), setTimer: fn => fn(), clearTimer: () => {}});
+    await q5.run(); fail = false; await q5.run();
+    ok(() => assert.deepEqual(recover, ['E:bad', 'fixed']), 'the preview recovers on the next valid change after an error');
     console.log(checks + ' editor core checks passed');
 })();
 JS;

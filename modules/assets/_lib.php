@@ -378,15 +378,21 @@ function assets_change_stock_state(int $id, string $action): bool
  * Products referenced by packages, components or show orders, or whose stock has any
  * show/operation/maintenance history or is linked from other products' stock, are skipped.
  */
-function assets_purge_product(int $typeId): ?string
+function assets_purge_product(int $typeId, bool $onlyDeletedStock = false): ?string
 {
-    return DB::transaction(function () use ($typeId): ?string {
+    return DB::transaction(function () use ($typeId, $onlyDeletedStock): ?string {
         assets_lock_identifiers();
         $type = DB::one('SELECT id, name FROM asset_types WHERE id = ? FOR UPDATE', [$typeId]);
         if (!$type) {
             return 'Product #' . $typeId . ' no longer exists.';
         }
         $name = (string) $type['name'];
+        if ($onlyDeletedStock) {
+            $live = (int) DB::value('SELECT COUNT(*) FROM assets WHERE asset_type_id = ? AND deleted_at IS NULL', [$typeId]);
+            if ($live > 0) {
+                return 'This product still has ' . $live . ' stock record' . ($live === 1 ? '' : 's') . ' (including archived). Delete its stock first.';
+            }
+        }
         $blockers = [
             'SELECT 1 FROM asset_type_components WHERE component_type_id = ? LIMIT 1' => 'is a component of another product',
             'SELECT 1 FROM asset_group_products WHERE asset_type_id = ? LIMIT 1' => 'is used in a package',
@@ -409,6 +415,19 @@ function assets_purge_product(int $typeId): ?string
         audit('asset_type.delete', 'asset_type', $typeId, ['name' => $name, 'stock_deleted' => $stock]);
         return null;
     });
+}
+
+/**
+ * Delete a single product from its page. Live (non-deleted) stock must be deleted first;
+ * stock that was already deleted is purged with the product unless it still has history.
+ */
+function assets_delete_product(int $typeId): ?string
+{
+    $reason = assets_purge_product($typeId, true);
+    if ($reason === null || str_starts_with($reason, 'This product still has')) {
+        return $reason;
+    }
+    return 'This product cannot be deleted: ' . $reason . ' Remove those references first (deleted stock with show, scan or maintenance history is kept for the record).';
 }
 
 function assets_tracking_modes(): array
@@ -508,6 +527,53 @@ function assets_valid_hierarchy(array $parents): bool
         }
     }
     return true;
+}
+
+/**
+ * Bulk-sets colour and/or icon on categories. Blank values leave that field unchanged; values are
+ * validated with the same rules as the single edit form (#rrggbb colour, Tabler icon name).
+ * Returns the number of categories changed.
+ */
+function assets_category_bulk_style(array $ids, ?string $color, ?string $icon): int
+{
+    $ids = array_values(array_unique(array_filter(array_map('intval', $ids), fn ($id) => $id > 0)));
+    $color = trim((string) $color);
+    $icon = strtolower(trim((string) $icon));
+    $icon = str_starts_with($icon, 'ti-') ? substr($icon, 3) : $icon;
+    if (!$ids) {
+        throw new InvalidArgumentException('Select at least one category.');
+    }
+    if (count($ids) > 1000) {
+        throw new InvalidArgumentException('Too many categories selected.');
+    }
+    if ($color === '' && $icon === '') {
+        throw new InvalidArgumentException('Choose a colour or an icon to apply.');
+    }
+    if ($color !== '' && !preg_match('/^#[0-9a-fA-F]{6}$/D', $color)) {
+        throw new InvalidArgumentException('Colour must be a hex value like #2fb344.');
+    }
+    if ($icon !== '' && (strlen($icon) > 60 || !preg_match('/^[a-z0-9-]+$/D', $icon))) {
+        throw new InvalidArgumentException('Icon must be a Tabler icon name, e.g. bulb or speaker.');
+    }
+    $data = array_filter(['color' => $color === '' ? null : strtolower($color), 'icon' => $icon === '' ? null : $icon], fn ($v) => $v !== null);
+    return DB::transaction(function () use ($ids, $data) {
+        $marks = implode(',', array_fill(0, count($ids), '?'));
+        $rows = DB::all("SELECT * FROM asset_categories WHERE id IN ($marks) ORDER BY id FOR UPDATE", $ids);
+        if (count($rows) !== count($ids)) {
+            throw new InvalidArgumentException('One or more selected categories no longer exist. Reload and try again.');
+        }
+        $changed = 0;
+        foreach ($rows as $row) {
+            $diff = assets_changed($data, $row);
+            if (!$diff) {
+                continue;
+            }
+            DB::update('asset_categories', $data, ['id' => (int) $row['id']]);
+            audit('asset_category.update', 'asset_category', (int) $row['id'], ['changed' => $diff, 'bulk' => true]);
+            $changed++;
+        }
+        return $changed;
+    });
 }
 
 function assets_category_rows(): array

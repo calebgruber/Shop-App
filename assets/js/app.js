@@ -78,8 +78,41 @@
         t.innerHTML = '<div class="d-flex"><div class="toast-body">' + App.esc(message) +
             '</div><button type="button" class="btn-close btn-close-white me-2 m-auto" data-bs-dismiss="toast" aria-label="Close"></button></div>';
         wrap.appendChild(t);
-        setTimeout(function () { t.remove(); }, 3500);
+        setTimeout(function () { t.remove(); }, type === 'danger' ? 6000 : 2500);
     };
+
+    /* ------------------------------------------------------------------
+     * Flash messages: compact, dismissible, and auto-hidden (errors stay
+     * until dismissed). Hovering or focusing a message pauses its timer.
+     * ---------------------------------------------------------------- */
+    var FLASH_MS = { success: 3000, info: 4000, warning: 7000 };
+    function dismissFlash(el) {
+        if (!el.isConnected) { return; }
+        el.classList.remove('show');
+        setTimeout(function () {
+            var stack = el.parentNode;
+            el.remove();
+            if (stack && stack.classList.contains('flash-stack') && !stack.children.length) { stack.remove(); }
+        }, 200);
+    }
+    doc.querySelectorAll('[data-flash]').forEach(function (el) {
+        var ms = FLASH_MS[el.getAttribute('data-flash')];
+        if (!ms) { return; }
+        var timer = setTimeout(function () { dismissFlash(el); }, ms);
+        var hold = function () { clearTimeout(timer); };
+        var release = function () { clearTimeout(timer); timer = setTimeout(function () { dismissFlash(el); }, 1500); };
+        el.addEventListener('mouseenter', hold);
+        el.addEventListener('focusin', hold);
+        el.addEventListener('mouseleave', release);
+        el.addEventListener('focusout', release);
+    });
+    doc.addEventListener('click', function (e) {
+        var close = e.target.closest('.flash-stack [data-bs-dismiss="alert"]');
+        if (!close) { return; }
+        e.preventDefault();
+        e.stopPropagation();
+        dismissFlash(close.closest('[data-flash]'));
+    }, true);
 
     /* ------------------------------------------------------------------
      * Confirm dialogs (Tabler modal-status) for [data-confirm]
@@ -754,8 +787,9 @@
  *
  * Polls for changes made by anyone (any device) and reloads the page when a
  * relevant change happened – but only when it is safe: no open modal /
- * offcanvas / dropdown and no unsaved form input. Otherwise a small notice
- * offers a reload, and the page reloads by itself once it becomes safe.
+ * offcanvas / dropdown and no unsaved form input. Otherwise the page reloads
+ * by itself once it becomes safe; a small, one-time hint offering a reload only
+ * appears if that has been blocked for a while.
  * Also enforces sign-out immediately (idle timeout, deactivation, password
  * or role changes) by redirecting to the sign-in page on a 401.
  *
@@ -855,6 +889,7 @@
     var cursor = cfg.cursor || 0, opCursor = cfg.op_cursor || 0;
     var timer = null, expiryTimer = null, inflight = false, failures = 0, interacted = false;
     var stopped = false, paused = false, pending = false, snapshot = null, notice = null, busyUntil = 0;
+    var NOTICE_DELAY_MS = 15000, blockedSince = 0, noticeDismissed = false;
     var stateKey = 'app-live:' + location.pathname + location.search;
 
     function controls() {
@@ -900,30 +935,34 @@
         saveState();
         location.reload();
     }
+    // The "updated" hint is deliberately quiet: it only appears when a reload has been
+    // blocked for a while (not for a briefly open dropdown), shows once per page, and
+    // once dismissed never returns – the page still reloads by itself when it is safe.
     function showNotice() {
-        if (notice) { return; }
+        if (notice || noticeDismissed) { return; }
         notice = doc.createElement('div');
-        notice.className = 'alert alert-info alert-dismissible shadow position-fixed bottom-0 start-0 m-3 d-flex align-items-center gap-2 d-print-none';
+        notice.className = 'live-notice d-print-none';
         notice.setAttribute('role', 'status');
-        notice.style.zIndex = '1090';
-        var text = doc.createElement('div');
-        text.textContent = 'This page was updated.';
+        var text = doc.createElement('span');
+        text.textContent = 'Updated elsewhere';
         var btn = doc.createElement('button');
         btn.type = 'button';
-        btn.className = 'btn btn-sm btn-primary';
+        btn.className = 'btn btn-link btn-sm p-0';
         btn.textContent = 'Reload';
         btn.addEventListener('click', reload);
         var close = doc.createElement('button');
         close.type = 'button';
         close.className = 'btn-close';
         close.setAttribute('aria-label', 'Dismiss');
-        close.addEventListener('click', function () { notice.remove(); notice = null; pending = false; });
+        close.addEventListener('click', function () { notice.remove(); notice = null; noticeDismissed = true; });
         notice.append(text, btn, close);
         doc.body.appendChild(notice);
     }
     function maybeReload() {
         if (!pending || paused || !cfg.reload) { return; }
-        if (safeToReload()) { reload(); } else { showNotice(); }
+        if (safeToReload()) { reload(); return; }
+        if (!blockedSince) { blockedSince = Date.now(); }
+        if (Date.now() - blockedSince >= NOTICE_DELAY_MS) { showNotice(); }
     }
 
     function signedOut() {

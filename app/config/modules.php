@@ -33,7 +33,6 @@ return [
         'menu'       => [
             ['label' => 'Overview',  'path' => '',         'icon' => 'layout-dashboard'],
             ['label' => 'Products',  'path' => 'types',    'icon' => 'category'],
-            ['label' => 'Stock',     'path' => 'items',    'icon' => 'box'],
             ['label' => 'Packages',  'path' => 'groups',   'icon' => 'stack-2'],
             ['label' => 'Availability', 'path' => 'availability', 'icon' => 'calendar-stats'],
             ['label' => 'Barcodes',  'path' => 'barcodes', 'icon' => 'barcode'],

@@ -61,7 +61,7 @@ $def = fn (string $k, string $unit = 'money') => $type ? 'Product default: ' . (
         <?php endif; ?>
     </div>
     <div class="card-footer text-end">
-        <a href="<?= e(url(!$isNew ? 'assets/items/' . $asset['id'] : 'assets/items')) ?>" class="btn btn-link">Cancel</a>
+        <a href="<?= e(!$isNew ? url('assets/items/' . $asset['id']) : (!empty($type['id']) ? url('assets/types/' . (int) $type['id'], ['tab' => 'assets']) : url('assets/types'))) ?>" class="btn btn-link">Cancel</a>
         <button type="submit" class="btn btn-primary"><?= icon('device-floppy') ?> Save</button>
     </div>
 </form>

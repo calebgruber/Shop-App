@@ -26,6 +26,13 @@ if (is_post()) {
             flash('success', 'Default steps saved. They apply to shows that do not have their own steps.');
             redirect('operations/settings');
         }
+        if (input('action') === 'card_barcodes') {
+            $enabled = input('card_barcodes') === '1';
+            setting_set('operations.card_barcodes', $enabled ? '1' : '0');
+            audit('settings.operations_card_barcodes', 'setting', null, ['enabled' => $enabled]);
+            flash('success', $enabled ? 'Item barcodes are shown on operation cards.' : 'Item barcodes are hidden on operation cards.');
+            redirect('operations/settings', $pid ? ['show_id' => $pid] : []);
+        }
         if (input('action') === 'show_steps') {
             $pid = id_in('show_id');
             if (!$pid) {
@@ -109,6 +116,17 @@ page(['title' => 'Operations settings', 'pretitle' => 'Operations']);
                 </form>
                 <?php endif; ?>
             </div>
+        </div>
+    </div>
+    <div class="col-12">
+        <div class="card">
+            <div class="card-header"><h3 class="card-title">Operation cards</h3></div>
+            <form method="post" class="card-body">
+                <?= csrf_field() ?><input type="hidden" name="action" value="card_barcodes"><input type="hidden" name="card_barcodes" value="0">
+                <label class="form-check form-switch mb-2"><input class="form-check-input" type="checkbox" name="card_barcodes" value="1"<?= projects_operation_card_barcodes_enabled() ? ' checked' : '' ?>><span class="form-check-label">Show item barcodes on operation cards</span></label>
+                <p class="text-secondary small">Adds a small Code 128 barcode of each product’s stock tag or SKU to the Pull / Pick / Dispatch / Return / QC cards, so a scanner can be tested straight from the screen.</p>
+                <button class="btn btn-primary" type="submit">Save</button>
+            </form>
         </div>
     </div>
     <div class="col-12">

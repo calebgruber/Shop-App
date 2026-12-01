@@ -82,11 +82,11 @@ function projects_date_event(array $row, string $color): array
 function projects_dates_handle(string $action, int $pid): never
 {
     require_perm('projects.edit');
-    $back = fn () => redirect('projects/shows/' . $pid);
+    $back = fn () => redirect('projects/shows/' . $pid, ['tab' => 'dates']);
     if ($action === 'date_add') {
         [$data, $errors] = projects_date_form_data();
         if ($errors) {
-            fail_back($errors, 'projects/shows/' . $pid);
+            fail_back($errors, 'projects/shows/' . $pid . '?tab=dates');
         }
         $id = DB::insert('project_dates', $data + ['project_id' => $pid]);
         audit('project.date_add', 'project', $pid, ['date_id' => (int) $id, 'label' => $data['label']]);
@@ -97,6 +97,19 @@ function projects_dates_handle(string $action, int $pid): never
     $row = $id ? DB::one('SELECT id, label FROM project_dates WHERE id = ? AND project_id = ?', [$id, $pid]) : null;
     if (!$row) {
         abort(404);
+    }
+    if ($action === 'date_update') {
+        [$data, $errors] = projects_date_form_data();
+        if ($errors) {
+            fail_back($errors, 'projects/shows/' . $pid . '?tab=dates&edit=' . (int) $row['id']);
+        }
+        DB::run(
+            'UPDATE project_dates SET label = ?, start_at = ?, end_at = ?, notes = ? WHERE id = ? AND project_id = ?',
+            [$data['label'], $data['start_at'], $data['end_at'], $data['notes'], $row['id'], $pid]
+        );
+        audit('project.date_update', 'project', $pid, ['date_id' => (int) $row['id'], 'label' => $data['label']]);
+        flash('success', 'Date updated.');
+        $back();
     }
     DB::run('DELETE FROM project_dates WHERE id = ? AND project_id = ?', [$row['id'], $pid]);
     audit('project.date_delete', 'project', $pid, ['date_id' => (int) $row['id'], 'label' => $row['label']]);

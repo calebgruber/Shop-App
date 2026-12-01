@@ -55,8 +55,10 @@ $params = [];
 $productCodes = assets_product_code_map();
 if ($q !== '') {
     $codeIds = array_keys(array_filter($productCodes, fn ($code) => stripos($code, $q) !== false));
-    $where[] = '(t.name LIKE :q1 OR t.description LIKE :q2 OR m.name LIKE :q3 OR t.id IN (' . implode(',', $codeIds ?: [0]) . '))';
-    $params += ['q1' => DB::like($q), 'q2' => DB::like($q), 'q3' => DB::like($q)];
+    $where[] = '(t.name LIKE :q1 OR t.description LIKE :q2 OR m.name LIKE :q3 OR t.id IN (' . implode(',', $codeIds ?: [0]) . ')'
+        . ' OR EXISTS (SELECT 1 FROM assets sa WHERE sa.asset_type_id = t.id AND sa.deleted_at IS NULL AND (sa.tag LIKE :q4 OR sa.serial LIKE :q5'
+        . ' OR EXISTS (SELECT 1 FROM asset_barcodes sb WHERE sb.asset_id = sa.id AND sb.value LIKE :q6))))';
+    $params += ['q1' => DB::like($q), 'q2' => DB::like($q), 'q3' => DB::like($q), 'q4' => DB::like($q), 'q5' => DB::like($q), 'q6' => DB::like($q)];
 }
 if ($cat > 0) {
     $where[] = 't.category_id IN (' . implode(',', assets_category_descendants($cat)) . ')';
@@ -81,6 +83,28 @@ $p = paginate(
     $params,
     $view === 'grid' ? 24 : 25
 );
+$stockLimit = 50;
+$stock = [];
+if ($view === 'list' && $p['rows']) {
+    $pageIds = implode(',', array_map(fn ($t) => (int) $t['id'], $p['rows']));
+    foreach (DB::all(
+        'SELECT a.id, a.asset_type_id, a.tag, a.serial, a.quantity, a.archived, l.name AS location,
+                (SELECT b.value FROM asset_barcodes b WHERE b.asset_id = a.id ORDER BY b.id LIMIT 1) AS barcode, '
+            . assets_flag_sql('a.id') . ' AS flag_level, ' . assets_out_now_sql('a.id') . ' AS out_now
+           FROM assets a LEFT JOIN locations l ON l.id = a.storage_location_id
+          WHERE a.deleted_at IS NULL AND a.asset_type_id IN (' . $pageIds . ')
+          ORDER BY a.asset_type_id, a.archived, a.tag'
+    ) as $a) {
+        $stock[(int) $a['asset_type_id']][] = $a;
+    }
+}
+$stockMatches = static function (array $a) use ($q): bool {
+    if ($q === '') { return false; }
+    foreach (['tag', 'serial', 'barcode'] as $k) {
+        if ($a[$k] !== null && stripos((string) $a[$k], $q) !== false) { return true; }
+    }
+    return false;
+};
 $catOptions = ['' => 'All categories (with children)', 'none' => 'Uncategorised'] + assets_category_options();
 $manOptions = ['' => 'All manufacturers'] + assets_manufacturer_options();
 ?>
@@ -91,7 +115,7 @@ $manOptions = ['' => 'All manufacturers'] + assets_manufacturer_options();
             <div class="col-12 col-lg">
                 <div class="input-icon">
                     <span class="input-icon-addon"><?= icon('search') ?></span>
-                    <input type="search" name="q" value="<?= e($q) ?>" class="form-control" placeholder="Search product code, name, description, manufacturer…">
+                    <input type="search" name="q" value="<?= e($q) ?>" class="form-control" placeholder="Search product, code, manufacturer, or stock tag / serial / barcode…">
                 </div>
             </div>
             <div class="col-sm-6 col-lg-3">
@@ -165,7 +189,10 @@ $manOptions = ['' => 'All manufacturers'] + assets_manufacturer_options();
                     <th class="w-1"></th>
                 </tr></thead>
                 <tbody>
-                <?php foreach ($p['rows'] as $t): ?>
+                <?php foreach ($p['rows'] as $t):
+                    $units = $stock[(int) $t['id']] ?? [];
+                    $hit = $q !== '' && array_filter($units, $stockMatches);
+                ?>
                     <tr>
                         <?php if ($isAdmin): ?><td><input class="form-check-input m-0 align-middle" type="checkbox" name="ids[]" value="<?= (int) $t['id'] ?>" aria-label="Select <?= e($t['name']) ?>"></td><?php endif; ?>
                         <td><a href="<?= e(url('assets/types/' . (int) $t['id'])) ?>" class="d-flex align-items-center text-reset">
@@ -179,7 +206,13 @@ $manOptions = ['' => 'All manufacturers'] + assets_manufacturer_options();
                         <td class="text-end"><?= e(money($t['day_rate'])) ?></td>
                         <td class="text-end"><?= e(money($t['value'])) ?></td>
                         <?php endif; ?>
-                        <td class="text-end"><span class="badge bg-green-lt"><?= (int) $t['asset_count'] ?></span><div class="small text-secondary"><?= e($t['tracking_mode']) ?></div></td>
+                        <td class="text-end">
+                            <?php if ($units): ?>
+                                <button type="button" class="btn btn-sm btn-ghost-secondary px-2" data-stock-toggle="<?= (int) $t['id'] ?>" aria-expanded="<?= $hit ? 'true' : 'false' ?>" aria-controls="stock-<?= (int) $t['id'] ?>" title="Show stock">
+                                    <span class="badge bg-green-lt me-1"><?= (int) $t['asset_count'] ?></span><?= icon('chevron-down', 'stock-toggle-icon') ?>
+                                </button>
+                            <?php else: ?><span class="badge bg-green-lt"><?= (int) $t['asset_count'] ?></span><?php endif; ?>
+                            <div class="small text-secondary"><?= e($t['tracking_mode']) ?></div></td>
                         <td>
                             <div class="dropdown">
                                 <button type="button" class="btn btn-sm btn-icon" data-bs-toggle="dropdown" aria-label="Actions"><?= icon('dots-vertical') ?></button>
@@ -187,11 +220,41 @@ $manOptions = ['' => 'All manufacturers'] + assets_manufacturer_options();
                                     <a class="dropdown-item" href="<?= e(url('assets/types/' . (int) $t['id'])) ?>"><?= icon('eye', 'dropdown-item-icon') ?>Open</a>
                                     <?php if (can('assets.edit')): ?><a class="dropdown-item" href="<?= e(url('assets/types/' . (int) $t['id'] . '/edit')) ?>"><?= icon('edit', 'dropdown-item-icon') ?>Edit</a><?php endif; ?>
                                     <?php if (can('assets.create')): ?><a class="dropdown-item" href="<?= e(url('assets/items/new', ['type' => (int) $t['id']])) ?>"><?= icon('plus', 'dropdown-item-icon') ?>Add asset</a><?php endif; ?>
-                                    <a class="dropdown-item" href="<?= e(url('assets/items', ['type' => (int) $t['id']])) ?>"><?= icon('box', 'dropdown-item-icon') ?>List assets</a>
+                                    <a class="dropdown-item" href="<?= e(url('assets/types/' . (int) $t['id'], ['tab' => 'assets'])) ?>"><?= icon('box', 'dropdown-item-icon') ?>Manage stock</a>
                                 </div>
                             </div>
                         </td>
                     </tr>
+                    <?php if ($units): ?>
+                    <tr class="stock-row bg-body-tertiary<?= $hit ? '' : ' d-none' ?>" id="stock-<?= (int) $t['id'] ?>" data-stock-for="<?= (int) $t['id'] ?>">
+                        <td colspan="<?= ($isAdmin ? 1 : 0) + 5 + (values_enabled() ? 2 : 0) ?>" class="p-0">
+                            <table class="table table-sm table-vcenter mb-0 stock-subtable">
+                                <thead><tr><th class="ps-5">Stock tag</th><th>Serial</th><th>Barcode</th><?php if ($t['tracking_mode'] !== 'serial'): ?><th class="text-end">Qty</th><?php endif; ?><th>Location</th><th>Status</th><th class="w-1"></th></tr></thead>
+                                <tbody>
+                                <?php foreach (array_slice($units, 0, $stockLimit) as $a): ?>
+                                    <tr class="<?= $a['archived'] ? 'opacity-50' : '' ?><?= $stockMatches($a) ? ' table-active' : '' ?>">
+                                        <td class="ps-5"><a href="<?= e(url('assets/items/' . (int) $a['id'])) ?>" class="fw-bold"><?= icon('tag', 'me-1') ?><?= e($a['tag']) ?></a></td>
+                                        <td class="text-secondary"><?= e($a['serial'] ?? '—') ?></td>
+                                        <td class="text-secondary font-monospace small"><?= e($a['barcode'] ?? '—') ?></td>
+                                        <?php if ($t['tracking_mode'] !== 'serial'): ?><td class="text-end"><?= (int) $a['quantity'] ?></td><?php endif; ?>
+                                        <td class="text-secondary"><?= e($a['location'] ?? '—') ?></td>
+                                        <td><?= assets_status_badges($a) ?></td>
+                                        <td class="text-nowrap">
+                                            <a href="<?= e(url('assets/items/' . (int) $a['id'])) ?>" class="btn btn-sm">Open</a>
+                                            <?php if (can('assets.edit')): ?><a href="<?= e(url('assets/items/' . (int) $a['id'] . '/edit')) ?>" class="btn btn-sm btn-icon btn-ghost-secondary" title="Edit stock" aria-label="Edit <?= e($a['tag']) ?>"><?= icon('edit') ?></a><?php endif; ?>
+                                        </td>
+                                    </tr>
+                                <?php endforeach; ?>
+                                </tbody>
+                            </table>
+                            <div class="d-flex gap-2 px-5 py-2 small">
+                                <?php if (count($units) > $stockLimit): ?><span class="text-secondary">Showing <?= $stockLimit ?> of <?= count($units) ?> stock records.</span><?php endif; ?>
+                                <a href="<?= e(url('assets/types/' . (int) $t['id'], ['tab' => 'assets'])) ?>"><?= icon('list-check', 'me-1') ?>Manage stock</a>
+                                <?php if (can('assets.create')): ?><a href="<?= e(url('assets/items/new', ['type' => (int) $t['id']])) ?>"><?= icon('plus', 'me-1') ?>Add stock</a><?php endif; ?>
+                            </div>
+                        </td>
+                    </tr>
+                    <?php endif; ?>
                 <?php endforeach; ?>
                 </tbody>
             </table>
@@ -199,12 +262,20 @@ $manOptions = ['' => 'All manufacturers'] + assets_manufacturer_options();
         <?php if ($isAdmin): ?></form><?php endif; ?>
         <?= pagination($p) ?>
     </div>
-    <?php if ($isAdmin): ?>
     <script nonce="<?= e(csp_nonce()) ?>">
+    <?php if ($isAdmin): ?>
     document.addEventListener('change', function (e) {
         if (!e.target.matches('[data-check-all]')) { return; }
         document.querySelectorAll('#bulk-form input[name="ids[]"]').forEach(function (c) { c.checked = e.target.checked; });
     });
-    </script>
     <?php endif; ?>
+    document.addEventListener('click', function (e) {
+        var btn = e.target.closest('[data-stock-toggle]');
+        if (!btn) { return; }
+        var row = document.getElementById('stock-' + btn.getAttribute('data-stock-toggle'));
+        if (!row) { return; }
+        var open = row.classList.toggle('d-none') === false;
+        btn.setAttribute('aria-expanded', open ? 'true' : 'false');
+    });
+    </script>
 <?php endif; ?>

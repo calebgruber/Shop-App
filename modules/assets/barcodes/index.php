@@ -22,7 +22,7 @@ if ($scan !== '') {
     });
     if (count($assetIds) + count($locationIds) > 1) {
         flash('warning', 'This code matches multiple records. Select the intended stock record from the results.');
-        redirect('assets/items', ['q' => $scan]);
+        redirect('assets/types', ['q' => $scan]);
     }
     $b = $hits[0] ?? null;
     if ($b && $b['asset_id']) {

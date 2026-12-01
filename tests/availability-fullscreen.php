@@ -6,6 +6,15 @@ $source = file_get_contents($root . '/modules/assets/availability/index.php');
 if (substr_count($source, 'form_select(') !== substr_count($source, "'data-no-ts' => true")) {
     throw new RuntimeException('Every availability dropdown must opt out of body-mounted Tom Select controls.');
 }
+// Screen-reader-only labels are absolutely positioned; the grid scroller must contain them or the
+// whole page scrolls sideways far past the table.
+if (!preg_match('/\.availability-grid > \.table-responsive \{[^}]*position: relative/', $source) || !str_contains($source, '.availability-num { position: relative; }')) {
+    throw new RuntimeException('Availability grid must contain its visually-hidden labels so the page cannot over-scroll.');
+}
+// A month or less fits the width exactly: fixed layout, full width, no per-day minimum width.
+if (!str_contains($source, '$fit = count($days) <= 31;') || !preg_match('/\.availability-table\.availability-fit \{ table-layout: fixed; width: 100%;/', $source) || !str_contains($source, '.availability-fit thead th, #availability-panel .availability-fit .availability-cell { min-width: 0; }')) {
+    throw new RuntimeException('Ranges up to 31 days must fit the available width.');
+}
 if (!preg_match('/<script nonce="[^"]*">(.*?)<\/script>/s', $source, $match)) {
     throw new RuntimeException('Availability fullscreen script must use a CSP nonce.');
 }

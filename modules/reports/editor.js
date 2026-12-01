@@ -16,6 +16,78 @@
         item_min_height: [0, 600], item_max_height: [0, 600], table_header_min_height: [0, 600], table_header_max_height: [0, 600],
         category_min_height: [0, 600], category_max_height: [0, 600], heading_min_height: [0, 600], heading_max_height: [0, 600]};
     const SIZING_FIELDS = {width: [5, 100], min_height: [0, 2400], max_height: [0, 2400], padding: [0, 100], text_size: [0, 48], spacing: [0, 200]};
+    const WIDTH_MIN = 5, WIDTH_MAX = 85, WIDTH_TOTAL = 100;
+
+    /**
+     * Sets widths[index] to value and rebalances the other widths so the set totals exactly 100 (whole percents).
+     * The other columns keep their relative proportions and stay within min–max; the edited value is clamped to what
+     * the other columns can absorb. `adjustable` limits which columns absorb the change (e.g. only visible inputs);
+     * when they cannot, every other column is used. Pure: returns a new array.
+     */
+    function balanceWidths(widths, index, value, options) {
+        const opts = options || {};
+        const min = opts.min ?? WIDTH_MIN, max = opts.max ?? WIDTH_MAX, total = opts.total ?? WIDTH_TOTAL;
+        const n = Array.isArray(widths) ? widths.length : 0;
+        if (n < 2 || !Number.isInteger(index) || index < 0 || index >= n) throw new RangeError('Unknown column width.');
+        const base = widths.map(w => clamp(Math.round(Number(w)) || min, min, max));
+        const others = base.map((_, i) => i).filter(i => i !== index);
+        const requested = Number(value);
+        if (value === '' || value === null || !Number.isFinite(requested)) throw new RangeError('Enter a width from ' + min + ' to ' + max + '%.');
+        const attemptWith = (set, strict) => {
+            if (!set.length) return null;
+            const fixed = others.filter(i => !set.includes(i));
+            const fixedSum = fixed.reduce((sum, i) => sum + base[i], 0);
+            const lo = Math.max(min, total - fixedSum - max * set.length), hi = Math.min(max, total - fixedSum - min * set.length);
+            if (lo > hi) return null;
+            const own = clamp(Math.round(requested), lo, hi);
+            if (strict && own !== clamp(Math.round(requested), min, max)) return null;
+            const remaining = total - fixedSum - own;
+            // Proportional water-fill: clamp columns that hit a bound, share the rest among the remainder.
+            const target = {};
+            let free = set.slice(), pool = remaining;
+            for (let guard = 0; guard <= set.length && free.length; guard++) {
+                const weight = free.reduce((sum, i) => sum + base[i], 0);
+                let clamped = false;
+                free.forEach(i => { target[i] = pool * base[i] / weight; });
+                for (const i of free.slice()) {
+                    const bound = target[i] < min ? min : (target[i] > max ? max : null);
+                    if (bound !== null) {
+                        target[i] = bound;
+                        pool -= bound;
+                        free = free.filter(j => j !== i);
+                        clamped = true;
+                    }
+                }
+                if (!clamped) break;
+            }
+            // Largest-remainder rounding to whole percents without leaving the bounds.
+            const rounded = {};
+            set.forEach(i => { rounded[i] = clamp(Math.floor(target[i] + 1e-9), min, max); });
+            let deficit = remaining - set.reduce((sum, i) => sum + rounded[i], 0);
+            const order = set.slice().sort((a, b) => (target[b] - Math.floor(target[b] + 1e-9)) - (target[a] - Math.floor(target[a] + 1e-9)) || a - b);
+            for (let pass = 0; deficit !== 0 && pass < total; pass++) {
+                let progressed = false;
+                for (const i of order) {
+                    if (deficit > 0 && rounded[i] < max) { rounded[i]++; deficit--; progressed = true; }
+                    else if (deficit < 0 && rounded[i] > min) { rounded[i]--; deficit++; progressed = true; }
+                    if (deficit === 0) break;
+                }
+                if (!progressed) return null;
+            }
+            const next = base.slice();
+            next[index] = own;
+            set.forEach(i => { next[i] = rounded[i]; });
+            return next;
+        };
+        const preferred = Array.isArray(opts.adjustable)
+            ? Array.from(new Set(opts.adjustable.map(Number))).filter(i => Number.isInteger(i) && i !== index && i >= 0 && i < n) : others;
+        const result = attemptWith(preferred, true) || attemptWith(others, false);
+        if (!result) throw new RangeError('These column widths cannot total 100%.');
+        return result;
+    }
+
+    const layoutSignature = layout => layout ? JSON.stringify([Number(layout.height), (layout.elements || [])
+        .map(e => [e.key, Number(e.x), Number(e.y), Number(e.w), e.align, Number(e.size) || 0, !!e.bold, !!e.hidden])]) : '';
 
     function createCore(initial) {
         let definition = clone(initial.definition);
@@ -151,30 +223,53 @@
                 }
                 return styles[field];
             },
-            applyPreset(key, resetConfirmed = false) {
+            /**
+             * Applies a sheet layout immediately and deterministically: every style in the recipe, the full header
+             * layout, summary widths and block order are replaced, so re-applying or switching back always gives
+             * the same result. Custom blocks and their text, logo settings and other blocks' layouts are untouched.
+             * All-or-nothing: on any error the previous definition is restored.
+             */
+            applyPreset(key) {
                 const preset = (initial.presets || {})[key];
                 if (!preset) throw new Error('Unknown layout.');
-                if (preset.composition && !resetConfirmed) throw new Error('Confirm resetting block and header positions before applying a layout.');
-                Object.entries(preset.styles).forEach(([field, value]) => core.setStyle(field, value));
-                if (preset.composition) {
-                    const recipe = preset.composition;
-                    const heading = definition.blocks.find(b => b.type === 'heading');
-                    if (heading) {
-                        const existing = heading.layout ? heading.layout.elements : [];
-                        const layout = clone(recipe.heading);
-                        layout.elements = layout.elements.map(element => {
-                            const prior = existing.find(e => e.key === element.key);
-                            return Object.assign({}, element, prior ? {hidden: prior.hidden} : {});
-                        }).concat(existing.filter(e => !layout.elements.some(next => next.key === e.key)));
-                        heading.layout = layout;
+                const backup = clone(definition);
+                try {
+                    Object.entries(preset.styles).forEach(([field, value]) => core.setStyle(field, value));
+                    if (preset.composition) {
+                        const recipe = preset.composition;
+                        const heading = definition.blocks.find(b => b.type === 'heading');
+                        if (heading) heading.layout = clone(recipe.heading);
+                        Object.entries(recipe.widths).forEach(([type, width]) => {
+                            definition.blocks.filter(b => b.type === type).forEach(target => {
+                                target.sizing = Object.assign({}, blockDefaults, target.sizing || {}, {width});
+                            });
+                        });
+                        const rank = b => recipe.order.includes(b.type) ? recipe.order.indexOf(b.type) : recipe.order.length;
+                        definition.blocks = definition.blocks.map((b, i) => [b, i]).sort((a, b) => rank(a[0]) - rank(b[0]) || a[1] - b[1]).map(pair => pair[0]);
                     }
-                    Object.entries(recipe.widths).forEach(([type, width]) => {
-                        const target = definition.blocks.find(b => b.type === type);
-                        if (target) target.sizing = Object.assign({}, blockDefaults, target.sizing || {}, {width});
-                    });
-                    const rank = b => recipe.order.includes(b.type) ? recipe.order.indexOf(b.type) : recipe.order.length;
-                    definition.blocks.sort((a, b) => rank(a) - rank(b));
+                } catch (error) {
+                    definition = backup;
+                    throw error;
                 }
+                return key;
+            },
+            /** Key of the layout the current definition matches exactly, or '' once anything diverges. */
+            activePreset() {
+                const styles = definition.styles;
+                for (const [key, preset] of Object.entries(initial.presets || {})) {
+                    if (!Object.entries(preset.styles).every(([field, value]) => styles[field] === value)) continue;
+                    const recipe = preset.composition;
+                    if (recipe) {
+                        const heading = definition.blocks.find(b => b.type === 'heading');
+                        if (heading && layoutSignature(heading.layout) !== layoutSignature(recipe.heading)) continue;
+                        if (!Object.entries(recipe.widths).every(([type, width]) => definition.blocks.filter(b => b.type === type)
+                            .every(b => ((b.sizing || {}).width ?? blockDefaults.width) === width))) continue;
+                        const ranks = definition.blocks.filter(b => recipe.order.includes(b.type)).map(b => recipe.order.indexOf(b.type));
+                        if (ranks.some((rank, i) => i && rank < ranks[i - 1])) continue;
+                    }
+                    return key;
+                }
+                return '';
             },
             reorderColumns(kind, visibleOrder) {
                 if (!['equipment', 'report'].includes(kind) || !Array.isArray(visibleOrder) || visibleOrder.length > 80
@@ -185,6 +280,13 @@
                 const field = kind + '_column_order';
                 definition.styles[field] = visibleOrder.concat(definition.styles[field].filter(key => !visibleOrder.includes(key)));
                 return definition.styles[field];
+            },
+            /** Sets one column width and rebalances the rest of the set to total exactly 100%. Returns the new set. */
+            setWidth(field, index, value, adjustable, base) {
+                if (!['column_widths', 'reference_widths'].includes(field) || !Array.isArray(definition.styles[field])) throw new Error('Unknown setting ' + field);
+                const source = Array.isArray(base) && base.length === definition.styles[field].length ? base : definition.styles[field];
+                definition.styles[field] = balanceWidths(source, Number(index), value, {adjustable});
+                return definition.styles[field].slice();
             },
             setStyleArray(field, index, value) {
                 const list = definition.styles[field];
@@ -246,7 +348,7 @@
         return queue;
     }
 
-    const api = {createCore, createPreviewQueue, clamp};
+    const api = {createCore, createPreviewQueue, balanceWidths, clamp};
     root.DocumentEditorCore = api;
     if (typeof module === 'object' && module.exports) module.exports = api;
 
@@ -272,14 +374,16 @@
         let blockSortable = null;
         const columnSortables = new WeakSet();
         let previewError = '';
+        let info = '';
 
-        const setStatus = (message, isError) => {
+        const setStatus = (message, isError, isInfo) => {
             status.textContent = message || '';
             status.classList.toggle('is-error', !!isError);
+            status.classList.toggle('is-info', !isError && !!isInfo);
         };
         const sync = () => { hidden.value = core.serialize(); };
         const queue = createPreviewQueue({
-            delay: 200,
+            delay: 120,
             payload: () => ({definition_json: core.serialize(), kind: kindSelect.value, show_id: showSelect ? showSelect.value : '0',
                 report_source: reportSelect ? reportSelect.value : '', report_filters_json: reportFilters ? reportFilters.value : '{}'}),
             fetch: async (payload, signal) => {
@@ -294,19 +398,25 @@
             },
             onStart: () => preview.classList.add('is-loading'),
             onResult: result => {
-                preview.classList.remove('is-loading');
+                preview.classList.remove('is-loading', 'is-stale');
                 previewError = '';
                 showPreview(result.html);
-                setStatus(result.notice || core.validate(), false);
+                const problem = result.notice || core.validate();
+                setStatus(problem || info, false, !problem && !!info);
             },
             onError: message => {
+                // The page shown no longer matches the settings: mark it as out of date until a preview succeeds.
                 preview.classList.remove('is-loading');
+                preview.classList.add('is-stale');
                 previewError = message;
-                setStatus(message + ' The last valid preview is still shown.', true);
+                setStatus(message + ' The preview above is out of date until this is fixed.', true);
             },
         });
-        const changed = immediate => {
+        // Every edit goes through here: update the saved definition, layout buttons and request a fresh preview.
+        const changed = (immediate, notice) => {
+            info = notice || '';
             sync();
+            updatePresetState();
             queue.schedule(immediate);
         };
         const attempt = fn => {
@@ -419,8 +529,12 @@
         function reorderTable(table, keys, movedHeader) {
             const labels = JSON.parse(table.dataset.columns || '{}');
             const old = Object.keys(labels);
-            if (keys.length !== old.length || keys.some(key => !old.includes(key))) return;
-            if (attempt(() => core.reorderColumns(table.dataset.columnKind, keys)) === false) return;
+            if (keys.length !== old.length || keys.some(key => !old.includes(key))
+                || attempt(() => core.reorderColumns(table.dataset.columnKind, keys)) === false) {
+                // The DOM may already have been rearranged by the drag: re-render from the definition.
+                changed(true);
+                return;
+            }
             const reorder = node => {
                 if (node === movedHeader || node.children.length !== old.length || Array.from(node.children).some(cell => cell.colSpan > 1)) return;
                 const cells = Array.from(node.children);
@@ -648,37 +762,88 @@
                 else input.value = value;
             });
             arrayInputs.forEach(input => { input.value = styles[input.dataset.styleArray][Number(input.dataset.index)]; });
+            styleInputs.concat(arrayInputs).forEach(input => input.setCustomValidity(''));
             form.querySelectorAll('[data-header-style]').forEach(button => button.setAttribute('aria-pressed', button.dataset.headerStyle === styles.header_style ? 'true' : 'false'));
         }
-        const onStyle = input => () => {
+        // Discrete controls (checkboxes, selects, committed values) refresh at once; typing and colour dragging are debounced briefly.
+        const immediateFor = (input, event) => event.type === 'change' || input.type === 'checkbox' || input.tagName === 'SELECT';
+        const onStyle = input => event => {
             const ok = attempt(() => core.setStyle(input.dataset.style, input.type === 'checkbox' ? input.checked : input.value));
             input.setCustomValidity(ok === false ? status.textContent : '');
-            if (ok === false) return;
+            if (ok === false) {
+                // A committed invalid value is reverted so the field always shows what the preview uses.
+                if (event.type === 'change') fillStyles();
+                return;
+            }
             if (input.dataset.style === 'header_style') fillStyles();
-            changed(false);
+            changed(immediateFor(input, event));
         };
-        styleInputs.forEach(input => {
-            input.addEventListener(input.type === 'checkbox' || input.tagName === 'SELECT' ? 'change' : 'input', onStyle(input));
-        });
-        arrayInputs.forEach(input => input.addEventListener('input', () => {
-            const ok = attempt(() => core.setStyleArray(input.dataset.styleArray, Number(input.dataset.index), input.value));
+        styleInputs.forEach(input => ['input', 'change'].forEach(type => input.addEventListener(type, onStyle(input))));
+        const widthInputs = field => arrayInputs.filter(input => input.dataset.styleArray === field);
+        const widthBase = {};
+        const onArray = input => event => {
+            const field = input.dataset.styleArray;
+            const index = Number(input.dataset.index);
+            if (!field.endsWith('_widths')) {
+                const ok = attempt(() => core.setStyleArray(field, index, input.value));
+                input.setCustomValidity(ok === false ? status.textContent : '');
+                if (ok !== false) changed(event.type === 'change');
+                return;
+            }
+            const committed = event.type === 'change';
+            const typed = Number(input.value);
+            if (!committed && (input.value === '' || !Number.isInteger(typed) || typed < WIDTH_MIN || typed > WIDTH_MAX)) {
+                // Mid-typing ("4" on the way to "40"): wait for a usable number instead of rebalancing on a fragment.
+                input.setCustomValidity('Column widths are ' + WIDTH_MIN + '–' + WIDTH_MAX + '%.');
+                return;
+            }
+            if (input.value === '' || !Number.isFinite(typed)) {
+                input.setCustomValidity('');
+                fillStyles();
+                delete widthBase[field];
+                return;
+            }
+            const adjustable = widthInputs(field).map(other => Number(other.dataset.index));
+            // Rebalance from the widths as they were when editing of this field started, so intermediate values do not drift.
+            const ok = attempt(() => core.setWidth(field, index, typed, adjustable, widthBase[field]));
             input.setCustomValidity(ok === false ? status.textContent : '');
-            if (ok !== false) changed(false);
-        }));
+            if (ok === false) return;
+            const widths = core.definition().styles[field];
+            widthInputs(field).forEach(other => {
+                if (other !== input || committed) other.value = widths[Number(other.dataset.index)];
+                other.setCustomValidity('');
+            });
+            changed(committed);
+        };
+        arrayInputs.forEach(input => {
+            ['input', 'change'].forEach(type => input.addEventListener(type, onArray(input)));
+            if (input.dataset.styleArray.endsWith('_widths')) {
+                input.addEventListener('focus', () => { widthBase[input.dataset.styleArray] = core.definition().styles[input.dataset.styleArray].slice(); });
+                input.addEventListener('blur', () => { delete widthBase[input.dataset.styleArray]; });
+            }
+        });
         form.querySelectorAll('[data-header-style]').forEach(button => button.addEventListener('click', () => {
-            attempt(() => core.setStyle('header_style', button.dataset.headerStyle));
+            if (attempt(() => core.setStyle('header_style', button.dataset.headerStyle)) === false) return;
             fillStyles();
             changed(true);
         }));
-        form.querySelectorAll('[data-appearance-preset]').forEach(button => button.addEventListener('click', () => {
-            if (!root.confirm('Apply this sheet layout? Block order, header positions and some widths will reset. All blocks, custom text and logo settings are retained.')) return;
-            if (attempt(() => core.applyPreset(button.dataset.appearancePreset, true))) {
-                select(null, null);
-                fillStyles();
-                changed();
-            }
+        const presetButtons = Array.from(form.querySelectorAll('[data-appearance-preset]'));
+        function updatePresetState() {
+            const active = core.activePreset();
+            form.querySelectorAll('[data-appearance-preset]').forEach(button => button.setAttribute('aria-pressed', button.dataset.appearancePreset === active ? 'true' : 'false'));
+        }
+        // Applying a layout is immediate and non-blocking (no confirmation dialog); it can be re-applied at any time.
+        presetButtons.forEach(button => button.addEventListener('click', () => {
+            if (attempt(() => core.applyPreset(button.dataset.appearancePreset)) === false) return;
+            Object.keys(widthBase).forEach(field => delete widthBase[field]);
+            select(null, null);
+            fillStyles();
+            const name = ((initial.presets || {})[button.dataset.appearancePreset] || {}).name || 'Layout';
+            changed(true, name + ' layout applied. Your blocks and text were kept; every setting stays editable.');
+            setStatus(info, false, true);
         }));
         fillStyles();
+        updatePresetState();
 
         // ---- Inspector: selected block / element -------------------------------------------------------
         const el = (tag, attrs, children) => {
@@ -700,11 +865,11 @@
         };
         const numberInput = (value, min, max, onChange) => {
             const input = el('input', {type: 'number', class: 'form-control form-control-sm', min: String(min), max: String(max), step: '1', value: String(value)});
-            input.addEventListener('input', () => {
+            ['input', 'change'].forEach(type => input.addEventListener(type, () => {
                 const ok = attempt(() => onChange(input.value));
                 input.setCustomValidity(ok === false ? status.textContent : '');
-                if (ok !== false) changed(false);
-            });
+                if (ok !== false) changed(type === 'change');
+            }));
             return input;
         };
         function renderSelectedPanel() {
@@ -719,7 +884,7 @@
             if (!['spacer', 'logo', 'totals', 'details'].includes(b.type)) {
                 const area = el('textarea', {class: 'form-control form-control-sm', rows: b.type === 'text' ? '4' : '2', maxlength: '4000', value: b.text});
                 area.value = b.text;
-                area.addEventListener('input', () => { core.setBlockText(index, area.value); changed(false); });
+                ['input', 'change'].forEach(type => area.addEventListener(type, () => { core.setBlockText(index, area.value); changed(type === 'change'); }));
                 selectedPanel.appendChild(labelled({heading: 'Title', items: 'Table heading', barcode: 'Barcode label', signature: 'Signature label'}[b.type] || 'Text', area, 'mb-2'));
             }
             const sizing = Object.assign({}, initial.blockDefaults, b.sizing || {});
@@ -760,11 +925,11 @@
                         grid.appendChild(labelled('Size pt', numberInput(item.size, 0, 48, value => core.updateElement(index, key, {size: Number(value)})), 'col-4'));
                         const align = el('select', {class: 'form-select form-select-sm'}, ['left', 'center', 'right'].map(v => el('option', {value: v, text: v[0].toUpperCase() + v.slice(1)})));
                         align.value = item.align;
-                        align.addEventListener('change', () => { attempt(() => core.updateElement(index, key, {align: align.value})); changed(false); });
+                        align.addEventListener('change', () => { attempt(() => core.updateElement(index, key, {align: align.value})); changed(true); });
                         grid.appendChild(labelled('Align', align, 'col-4'));
                         const bold = el('input', {type: 'checkbox', class: 'form-check-input'});
                         bold.checked = item.bold;
-                        bold.addEventListener('change', () => { attempt(() => core.updateElement(index, key, {bold: bold.checked})); changed(false); });
+                        bold.addEventListener('change', () => { attempt(() => core.updateElement(index, key, {bold: bold.checked})); changed(true); });
                         grid.appendChild(el('div', {class: 'col-4 d-flex align-items-end'}, [labelled('Bold', bold)]));
                         row.appendChild(grid);
                     }

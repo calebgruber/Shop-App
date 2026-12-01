@@ -86,6 +86,14 @@ if (is_post()) {
             }
             flash('success', 'Category saved.');
             $back('categories');
+        case 'category_bulk_style':
+            try {
+                $n = assets_category_bulk_style(ids_in('ids'), str_in('bulk_color', 32), str_in('bulk_icon', 80));
+                flash('success', $n ? 'Updated ' . $n . ' categor' . ($n === 1 ? 'y' : 'ies') . '.' : 'Selected categories already use that style.');
+            } catch (InvalidArgumentException $ex) {
+                flash('danger', $ex->getMessage());
+            }
+            $back('categories');
         case 'category_delete':
             [$level, $message] = DB::transaction(function () use ($id) {
                 assets_lock_identifiers();
@@ -241,6 +249,7 @@ $modals = '';
             foreach ($rows as $r) {
                 if (($r['parent_id'] === null ? null : (int) $r['parent_id']) !== $parent) { continue; }
                 echo '<div data-category-id="' . (int) $r['id'] . '"><div class="d-flex align-items-center gap-2 p-2 border rounded bg-body">'
+                    . '<input type="checkbox" class="form-check-input m-0" name="ids[]" value="' . (int) $r['id'] . '" form="category-bulk" data-category-select aria-label="Select ' . e($r['name']) . '">'
                     . '<span class="category-handle cursor-move">' . icon('grip-vertical') . '</span>'
                     . assets_cat_avatar($r['icon'], $r['color']) . '<strong>' . e($r['name']) . '</strong><span class="text-secondary">' . e($r['short_name'] ?: assets_abbreviation($r['name'])) . '</span>'
                     . '<span class="badge bg-secondary-lt">Tag: ' . e(assets_code_tag($r['tag'], $r['name'], 'CAT' . (int) $r['id'])) . '</span>'
@@ -252,12 +261,46 @@ $modals = '';
             }
             echo '</div>';
         };
+        ?>
+        <form method="post" action="<?= e($self) ?>" id="category-bulk" class="card-body border-bottom py-2 d-flex flex-wrap align-items-end gap-2">
+            <?= csrf_field() ?>
+            <input type="hidden" name="action" value="category_bulk_style">
+            <label class="form-check mb-2 me-2"><input type="checkbox" class="form-check-input" id="category-select-all"><span class="form-check-label">Select all</span></label>
+            <span class="text-secondary small mb-2 me-auto" id="category-selected-count" aria-live="polite">0 selected</span>
+            <div><label class="form-label small mb-1" for="category-bulk-color">Colour</label>
+                <div class="input-group input-group-sm"><span class="input-group-text p-1"><span class="avatar avatar-xs rounded" data-color-preview></span></span>
+                <input type="text" name="bulk_color" id="category-bulk-color" class="form-control" data-coloris pattern="#[0-9a-fA-F]{6}" maxlength="7" placeholder="Keep current" size="10"></div></div>
+            <div><label class="form-label small mb-1" for="category-bulk-icon">Icon</label>
+                <div class="input-group input-group-sm"><span class="input-group-text" data-icon-preview><?= icon('point') ?></span>
+                <input type="text" name="bulk_icon" id="category-bulk-icon" class="form-control" data-icon-input pattern="[a-z0-9\-]+" maxlength="60" placeholder="Keep current" size="12"></div></div>
+            <button type="submit" class="btn btn-sm btn-primary" id="category-bulk-apply" disabled><?= icon('palette') ?> Apply to selected</button>
+        </form>
+        <?php
         echo '<div id="category-tree" class="card-body">';
         $render(null);
         echo '</div>'; ?>
         <script nonce="<?= e(csp_nonce()) ?>">
         document.addEventListener('DOMContentLoaded', function () {
             var root = document.getElementById('category-tree');
+            var bulk = document.getElementById('category-bulk');
+            var all = document.getElementById('category-select-all');
+            var count = document.getElementById('category-selected-count');
+            var apply = document.getElementById('category-bulk-apply');
+            var boxes = function () { return Array.from(root.querySelectorAll('[data-category-select]')); };
+            var sync = function () {
+                var list = boxes();
+                var n = list.filter(function (box) { return box.checked; }).length;
+                all.checked = n > 0 && n === list.length;
+                all.indeterminate = n > 0 && n < list.length;
+                count.textContent = n + ' selected';
+                apply.disabled = n === 0 || (bulk.elements.bulk_color.value.trim() === '' && bulk.elements.bulk_icon.value.trim() === '');
+            };
+            all.addEventListener('change', function () { boxes().forEach(function (box) { box.checked = all.checked; }); sync(); });
+            root.addEventListener('change', function (event) { if (event.target.matches('[data-category-select]')) { sync(); } });
+            var fieldSync = function (event) { if (event.target.type === 'text') { sync(); } };
+            bulk.addEventListener('input', fieldSync);
+            bulk.addEventListener('change', fieldSync);
+            sync();
             root.querySelectorAll('[data-category-list]').forEach(function (list) {
                 Sortable.create(list, {
                     group: 'inventory-categories', handle: '.category-handle', draggable: '[data-category-id]', animation: 150,

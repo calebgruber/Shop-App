@@ -5,7 +5,8 @@ require_once __DIR__ . '/../_lib.php';
 require_once __DIR__ . '/../_tag_rebuild.php';
 require __DIR__ . '/_save.php';
 
-page(['title' => 'New asset', 'back' => url('assets/items'), 'menu' => 'items']);
+$backType = (int) ($_GET['type'] ?? $_POST['asset_type_id'] ?? 0);
+page(['title' => 'New asset', 'back' => url($backType > 0 ? 'assets/types/' . $backType : 'assets/types', $backType > 0 ? ['tab' => 'assets'] : []), 'menu' => 'types']);
 
 if (is_post()) {
     [$data, $errors] = asset_form_data();
@@ -96,7 +97,7 @@ if (is_post()) {
     }
     if (count($ids) > 1) {
         flash('success', count($ids) . ' assets created.');
-        redirect('assets/items', ['type' => $data['asset_type_id'], 'sort' => 'created', 'dir' => 'desc']);
+        redirect('assets/types/' . (int) $data['asset_type_id'], ['tab' => 'assets']);
     }
     flash('success', 'Stock created with tags, identifiers and barcodes.');
     redirect('assets/items/' . $ids[0]);
