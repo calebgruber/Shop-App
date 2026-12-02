@@ -66,6 +66,9 @@ if ($geometry) {
     $code = $products[1]['barcode'];
     $assert(is_array($code) && $code['value'] === 'SPOT-001' && $code['width'] > 0 && $code['height'] > 0 && !$code['matrix'], 'Enabled cards carry default Code 128 geometry for the stock tag');
     $assert(count($code['bars']) > 5 && !array_filter($code['bars'], fn ($bar) => count($bar) !== 4 || array_filter($bar, fn ($n) => !is_float($n) && !is_int($n))), 'Barcode geometry is numeric only');
+    $dense = projects_operation_barcode('ABCDEFGHIJKLMNOPQRST');
+    $assert(is_array($dense) && $dense['width'] / 2 > 250 && $dense['width'] > $code['width'] * 1.5,
+        'A 20-character Code 128 barcode exposes its full module width rather than a fixed display width');
     $assert(projects_operation_barcode("bad\nvalue") === null && projects_operation_barcode('') === null, 'Unprintable values are rejected');
     $samples = [
         'CODE_128' => 'ABC-123', 'CODE_39' => 'ABC-123', 'QR_CODE' => 'café-123',
@@ -127,8 +130,10 @@ if ($geometry) {
 $scan = (string) file_get_contents(APP_ROOT . '/modules/projects/shows/_tab_scan.php');
 $assert(str_contains($scan, "createElementNS(ns,'rect')") && !str_contains($scan, 'innerHTML'), 'Cards draw barcodes with DOM APIs, never innerHTML');
 $assert(substr_count($scan, 'barcodeGraphic(') >= 3, 'Both the card grid and the single-product view show the barcode');
-$assert(str_contains($scan, 'width: 6rem;') && str_contains($scan, 'width: 3.5rem; height: 3.5rem;')
-    && str_contains($scan, "preserveAspectRatio','xMinYMid meet") && !str_contains($scan, 'max-width: 18rem; height: 3rem'), 'Small linear and matrix displays preserve symbol proportions');
+$assert(str_contains($scan, 'width: max(6rem, calc(var(--barcode-modules) * 1.5px))')
+    && str_contains($scan, 'width: max(3.5rem, calc(var(--barcode-modules) * 1.5px))')
+    && str_contains($scan, 'overflow-x: auto') && str_contains($scan, 'height: auto')
+    && str_contains($scan, "preserveAspectRatio','xMinYMid meet"), 'Barcodes scale by module count and preserve proportions with horizontal overflow');
 $assert(!preg_match('/\son(?:click|submit|change|load)=/i', $scan), 'Scan view uses no inline event handlers');
 $settings = (string) file_get_contents(APP_ROOT . '/modules/operations/settings/index.php');
 $assert(str_contains($settings, 'Show item barcodes on operation cards') && str_contains($settings, "value=\"card_barcodes\"") && str_contains($settings, 'csrf_field()'), 'Operations settings offer the CSRF-protected toggle');
