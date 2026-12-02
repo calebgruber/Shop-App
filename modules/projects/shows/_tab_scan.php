@@ -16,15 +16,23 @@ $canExportReceipts = can('reports.view') && can('reports.export');
 .scan-product-red { --scan-color: #d63939; }
 .scan-product-yellow { --scan-color: #f59f00; }
 .scan-product-green { --scan-color: #2fb344; }
-.scan-product h4 { margin: 0 0 .35rem; font-size: 1.1rem; font-weight: 650; }
-.scan-product .scan-category { margin: 0 0 .55rem; }
-.scan-product .scan-identifier { color: var(--tblr-secondary-color, #667085); font-size: .9rem; overflow-wrap: anywhere; margin: 0 0 .75rem; }
-.scan-product .scan-count { display: block; font-size: 1.5rem; font-weight: 700; line-height: 1.2; margin-bottom: .35rem; }
+.scan-product-heading { display: flex; align-items: flex-start; gap: .75rem; }
+.scan-product-heading h4 { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.scan-product h4 { margin: 0 0 .35rem; font-size: 1.4rem; font-weight: 650; }
+.scan-product .scan-category { margin: 0 0 .55rem; font-size: 1.05rem; }
+.scan-product .scan-identifier { color: var(--tblr-secondary-color, #667085); font-size: 1.05rem; overflow-wrap: anywhere; margin: 0 0 .75rem; }
+.scan-product .scan-count { display: block; font-size: 1.8rem; font-weight: 700; line-height: 1.2; margin-bottom: .35rem; }
 .scan-barcode-scroll { max-width: 100%; min-width: 0; overflow-x: auto; }
 .scan-barcode { display: block; width: max(6rem, calc(var(--barcode-modules) * 1.5px)); height: auto; margin: 0 0 .75rem; background: #fff; fill: #000; }
 .scan-barcode.scan-barcode-matrix { width: max(3.5rem, calc(var(--barcode-modules) * 1.5px)); }
+.scan-card-barcode { flex: 0 0 4.5rem; width: 4.5rem; }
+.scan-card-barcode .scan-barcode { width: 100%; margin: 0; }
+.scan-card-barcode .scan-barcode-matrix { width: 2rem; margin-left: auto; }
+.scan-card-barcode:focus-within { flex-basis: min(60%, 20rem); width: min(60%, 20rem); }
+.scan-card-barcode:focus-within .scan-barcode { width: max(6rem, calc(var(--barcode-modules) * 1.5px)); }
+.scan-card-barcode:focus-within .scan-barcode-matrix { width: max(3.5rem, calc(var(--barcode-modules) * 1.5px)); }
 .scan-single-barcode { margin: .35rem 0 0; }
-.scan-product .scan-detail { margin: 0; color: var(--tblr-secondary-color, #667085); font-size: .9rem; overflow-wrap: anywhere; }
+.scan-product .scan-detail { margin: 0; color: var(--tblr-secondary-color, #667085); font-size: 1.05rem; overflow-wrap: anywhere; }
 #scanFullscreenHeading, #scanViewControls, #scanSingleProduct { display: none; }
 #showScanPanel:fullscreen { overflow: auto; padding: clamp(1rem, 2vw, 2rem); background: var(--tblr-body-bg, #f6f8fb); }
 #showScanPanel:fullscreen .scan-normal-only { display: none !important; }
@@ -39,8 +47,8 @@ $canExportReceipts = can('reports.view') && can('reports.export');
 #showScanPanel:fullscreen.scan-view-single #scanProductCards { display: none; }
 #showScanPanel:fullscreen.scan-view-single #scanSingleProduct { display: block; }
 #showScanPanel:fullscreen .scan-product { padding: 1.2rem 1.35rem; }
-#showScanPanel:fullscreen .scan-product h4 { font-size: clamp(1.15rem,1.5vw,1.45rem); }
-#showScanPanel:fullscreen .scan-product .scan-count { font-size: clamp(1.6rem,2.4vw,2.25rem); }
+#showScanPanel:fullscreen .scan-product h4 { font-size: clamp(1.4rem,1.8vw,1.75rem); }
+#showScanPanel:fullscreen .scan-product .scan-count { font-size: clamp(1.8rem,2.6vw,2.5rem); }
 #showScanPanel:fullscreen.scan-view-single { min-height: 100vh; display: flex; flex-direction: column; }
 #showScanPanel:fullscreen.scan-view-single #scanSingleProduct { flex: 1; display: flex; min-height: 0; }
 #showScanPanel:fullscreen #scanSingleProduct .scan-single-stage {
@@ -233,7 +241,7 @@ html[data-bs-theme="dark"] #showScanPanel:fullscreen #scanSingleProduct .scan-si
         allComplete=ordered.length>0 && ordered.every(r=>r.color==='green');
         if(!allComplete) finishedComplete=false;
         const makeCard=({p,target,actual,color,warning})=>{
-            const card=document.createElement('div'), title=document.createElement('h4'), category=document.createElement('p'), identifier=document.createElement('p'), count=document.createElement('strong'), detail=document.createElement('p');
+            const card=document.createElement('div'), heading=document.createElement('div'), title=document.createElement('h4'), category=document.createElement('p'), identifier=document.createElement('p'), count=document.createElement('strong'), detail=document.createElement('p');
             card.className='card card-body h-100 scan-product scan-product-'+color;
             title.textContent=p.name;
             category.className='scan-category text-secondary small'; category.textContent=p.category;
@@ -241,10 +249,15 @@ html[data-bs-theme="dark"] #showScanPanel:fullscreen #scanSingleProduct .scan-si
             count.className='scan-count';
             count.textContent=actual+' / '+target+' scanned';
             detail.className='scan-detail'; detail.textContent=warning || (color==='green' ? '✓ Complete'+(target===0 ? ' — no stock at this stage' : '') : actual===0 ? 'Not scanned' : actual<target ? (target-actual)+' remaining' : 'Too many scanned');
-            card.append(title,category,identifier);
+            heading.className='scan-product-heading'; heading.append(title);
             const code=barcodeGraphic(p.barcode,'scan-barcode');
-            if(code) card.append(code);
-            card.append(count,detail);
+            if(code) {
+                code.classList.add('scan-card-barcode');
+                code.setAttribute('aria-label','Barcode '+p.barcode.value+'. Focus to enlarge and scroll.');
+                code.title='Focus or click to enlarge barcode';
+                heading.append(code);
+            }
+            card.append(heading,category,identifier,count,detail);
             return card;
         };
         cards.replaceChildren();

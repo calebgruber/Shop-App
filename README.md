@@ -191,8 +191,8 @@ with restricted financial predicates cannot run or reveal those predicates until
    default) and per-show steps until the show's first scan. Return is always on. Migration
    `0016_operation_default_steps.sql` keeps the original five steps for shows that already had scans. Automatic status
    changes after each step remain under **Projects › Settings › Operations**. **Show item barcodes on operation cards**
-   (on by default) draws a small barcode of each item's tag on pick/return/QC cards for easy test scanning; untick it
-   to hide them. Show labels and paperwork always use
+   (on by default) draws a small barcode of each item's tag in the corner of pick/return/QC cards; focus or click it
+   to enlarge it for test scanning. Untick the setting to hide them. Show labels and paperwork always use
    **PDF417**; a 2D scanner that supports PDF417 is required to scan them.
 6. Open **Reports › My reports** (`/reports/custom`) to build private, reusable custom reports.
    Creating, editing and deleting definitions requires `reports.templates`; running requires `reports.view`

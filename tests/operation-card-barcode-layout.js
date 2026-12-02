@@ -55,4 +55,9 @@ assert.equal(pdf417, dense, 'PDF417 modules use the shared renderer’s two-unit
 assert.match(source, /overflow-x:\s*auto/);
 assert.match(source, /width:\s*max\(6rem,\s*calc\(var\(--barcode-modules\)\s*\*\s*1\.5px\)\)/);
 assert.match(source, /width:\s*max\(3\.5rem,\s*calc\(var\(--barcode-modules\)\s*\*\s*1\.5px\)\)/);
+assert.match(source, /\.scan-card-barcode\s*\{\s*flex:\s*0 0 4\.5rem;\s*width:\s*4\.5rem;/);
+assert.match(source, /\.scan-card-barcode \.scan-barcode\s*\{\s*width:\s*100%/);
+assert.match(source, /\.scan-card-barcode:focus-within \.scan-barcode\s*\{\s*width:\s*max\(6rem,\s*calc\(var\(--barcode-modules\)\s*\*\s*1\.5px\)\)/);
+assert.match(source, /\.scan-product-heading\s*\{\s*display:\s*flex/);
+assert.match(source, /\.scan-product h4\s*\{[^}]*font-size:\s*1\.4rem/);
 console.log('Operation card barcode layout checks passed');

@@ -9,7 +9,11 @@ const viewSource = source.slice(source.indexOf('    function setScanView(single)
 assert(renderSource.includes('function barcodeGraphic(') && renderSource.includes('function renderProducts()') && keySource.includes("addEventListener('keydown'"));
 
 class Element {
-    constructor() { this.children = []; this.textContent = ''; this.className = ''; }
+    constructor() {
+        this.children = []; this.textContent = ''; this.className = '';
+        this.classList = {add: name => { this.className += ' ' + name; }};
+        this.style = {setProperty() {}};
+    }
     append(...children) { this.children.push(...children); }
     replaceChildren(...children) { this.children = children; }
     setAttribute(name, value) { (this.attrs ||= {})[name] = value; }
@@ -38,8 +42,15 @@ assert.match(elements.scanSingleProduct.children[0].children[0].children[1].text
 assert.strictEqual(elements.scanSingleProduct.children[0].children[0].children[2].children[1].textContent, '<123>');
 assert.strictEqual(elements.scanSingleProduct.children[0].children[1].children[1].textContent, '1 / 2');
 assert.strictEqual(elements.scanSingleProduct.children[0].children[1].children[0].textContent, 'Scanned / required');
-assert.match(elements.scanProductCards.children[0].children[0].children[0].textContent, /Beta/);
+assert.match(elements.scanProductCards.children[0].children[0].children[0].children[0].textContent, /Beta/);
 assert.strictEqual(elements.scanProductCards.children[0].children[0].children[2].textContent, 'Example stock tag (verify stock): TAG-2');
+products.get(2).barcode = {value: 'TAG-2', width: 120, height: 84, bars: [[10, 8, 2, 20]]};
+context.renderProducts();
+const heading = elements.scanProductCards.children[0].children[0].children[0];
+assert.match(heading.children[0].textContent, /Beta/);
+assert.match(heading.children[1].className, /scan-card-barcode/);
+assert.match(heading.children[1].attrs['aria-label'], /Focus to enlarge/);
+delete products.get(2).barcode;
 assert(!source.includes('scanGiantFeedback'), 'no persistent warning icon in the scanner');
 assert(source.includes('html[data-bs-theme="dark"] #showScanPanel:fullscreen'), 'fullscreen stage has explicit dark-theme surfaces');
 assert(source.includes('var(--tblr-bg-surface'), 'stage surfaces use theme-aware Tabler variables');
@@ -101,12 +112,12 @@ assert.strictEqual(finishClicks, 1);
 products.set(1, product(1, 'Alpha', 1));
 products.get(1).barcode = {value: 'TAG-1', width: 10, height: 4, bars: [[0, 0, 1, 4], [2, 0, 1, 4]]};
 context.renderProducts();
-const alphaCard = elements.scanProductCards.children.map(column => column.children[0]).find(card => card.children[0].textContent === 'Alpha');
-const barcode = alphaCard.children.find(child => child.attrs && child.attrs.class === 'scan-barcode');
+const alphaCard = elements.scanProductCards.children.map(column => column.children[0]).find(card => card.children[0].children[0].textContent === 'Alpha');
+const barcode = alphaCard.children[0].children[1].children[0];
 assert(barcode, 'operation card shows the item barcode');
 assert.strictEqual(barcode.attrs.viewBox, '0 0 10 4');
 assert.strictEqual(barcode.children.length, 3, 'title plus one rect per bar');
 delete products.get(1).barcode;
 context.renderProducts();
-assert(!elements.scanProductCards.children.some(column => column.children[0].children.some(child => child.attrs && child.attrs.class === 'scan-barcode')), 'no barcode when none is supplied');
+assert.strictEqual(elements.scanProductCards.children[0].children[0].children[0].children.length, 1, 'no barcode when none is supplied');
 console.log('Fullscreen scanner progression and Enter checks passed');
