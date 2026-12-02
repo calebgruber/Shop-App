@@ -6,7 +6,10 @@ require_once APP_ROOT . '/modules/assets/_lib.php';
 require_once APP_ROOT . '/modules/assets/_tag_rebuild.php';
 require_once APP_ROOT . '/app/lib/ProductionCalendar.php';
 
-$tab = enum_in('tab', ['business', 'appearance', 'security'], 'business', 'get');
+$tab = enum_in('tab', ['business', 'appearance', 'security', 'danger'], 'business', 'get');
+if ($tab === 'danger' && !is_admin()) {
+    abort(403, 'Only administrators can reset all products.');
+}
 $defaults = require APP_ROOT . '/app/config/modules.php';
 $dateFormats = [
     'd M Y'  => date('d M Y') . '  (d M Y)',
@@ -37,7 +40,29 @@ $save = function (array $values): array {
 };
 
 if (is_post()) {
-    $section = enum_in('section', ['business', 'appearance', 'logo', 'logo_remove', 'background', 'background_remove', 'rebuild_tags', 'production_calendar', 'production_calendar_remove', 'audit_retention', 'audit_prune'], '');
+    $section = enum_in('section', ['business', 'appearance', 'logo', 'logo_remove', 'background', 'background_remove', 'rebuild_tags', 'production_calendar', 'production_calendar_remove', 'audit_retention', 'audit_prune', 'reset_products'], '');
+    if ($section === 'reset_products') {
+        if (!is_admin()) {
+            abort(403, 'Only administrators can reset all products.');
+        }
+        if (!csrf_valid()) {
+            abort(419, 'Your form expired. Refresh the page and try again.');
+        }
+        if (($_POST['confirm_reset'] ?? null) !== 'DELETE ALL PRODUCTS'
+            || ($_POST['acknowledge_reset'] ?? null) !== '1') {
+            flash('danger', 'Type DELETE ALL PRODUCTS exactly and acknowledge the irreversible loss of inventory and show product history.');
+            redirect('admin/settings', ['tab' => 'danger']);
+        }
+        try {
+            $counts = admin_reset_products();
+            flash('success', 'Permanently deleted ' . number_format($counts['asset_types']) . ' products and '
+                . number_format($counts['assets']) . ' stock records. Product history was cleared from every show.');
+        } catch (Throwable $ex) {
+            error_log('Product reset failed: ' . $ex->getMessage());
+            flash('danger', 'Nothing changed. Product reset failed; check the server log and database migrations before retrying.');
+        }
+        redirect('admin/settings', ['tab' => 'danger']);
+    }
     if ($section === 'audit_retention') {
         $days = int_in('audit_retention_days');
         if ($days === null || $days < 1 || $days > 3650) {
@@ -242,7 +267,9 @@ $cfg = (array) config('security', []);
             'business'   => ['label' => 'Business', 'url' => url('admin/settings', ['tab' => 'business']), 'icon' => 'building-store'],
             'appearance' => ['label' => 'Appearance', 'url' => url('admin/settings', ['tab' => 'appearance']), 'icon' => 'palette'],
             'security'   => ['label' => 'Security', 'url' => url('admin/settings', ['tab' => 'security']), 'icon' => 'lock'],
-        ], $tab) ?>
+        ] + (is_admin() ? [
+            'danger' => ['label' => 'Danger zone', 'url' => url('admin/settings', ['tab' => 'danger']), 'icon' => 'alert-triangle'],
+        ] : []), $tab) ?>
     </div>
 
 <?php if ($tab === 'business'): ?>
@@ -415,6 +442,33 @@ $cfg = (array) config('security', []);
         </div>
     </form>
 
+<?php elseif ($tab === 'danger'): ?>
+    <div class="card-body">
+        <h3 class="text-danger">Permanently delete all products</h3>
+        <div class="alert alert-danger">
+            <div>
+                <strong>Irreversible. Back up the database first. This affects every show, not just the current show.</strong>
+                <p class="mt-2">Deletes every product in every category and all stock (including archived and deleted stock), stock barcodes,
+                    component recipes, package contents, maintenance-to-stock links, show allocations and stock counters,
+                    order lines and all revision snapshots, scan/operation history and session receipts including retry keys.
+                    All show orders become empty drafts; their existing barcodes are kept. Product hire totals become zero.</p>
+                <p class="mb-0">Keeps shows (including dates, status and notes), payments, users, roles, settings, categories, manufacturers,
+                    locations and their barcodes, empty packages, maintenance jobs/messages, files, audit history, workflows, report definitions and templates.
+                    This is an inventory reset, not a full database wipe. Current-session import previews will be cleared.
+                    Stop other testing/import activity and reload open order editors afterwards.</p>
+            </div>
+        </div>
+        <form method="post" action="<?= e(url('admin/settings', ['tab' => 'danger'])) ?>" data-confirm="Permanently erase ALL products and their history from EVERY show? This cannot be undone.">
+            <?= csrf_field() ?>
+            <input type="hidden" name="section" value="reset_products">
+            <?= form_input('confirm_reset', 'Type DELETE ALL PRODUCTS exactly', '', ['required' => true, 'autocomplete' => 'off']) ?>
+            <label class="form-check mb-3">
+                <input type="checkbox" class="form-check-input" name="acknowledge_reset" value="1" required>
+                <span class="form-check-label">I understand that all inventory and show product history will be permanently deleted and cannot be recovered without a backup.</span>
+            </label>
+            <button type="submit" class="btn btn-danger"><?= icon('trash') ?> Permanently delete all products</button>
+        </form>
+    </div>
 <?php else: ?>
     <div class="card-body">
         <div class="alert alert-info">

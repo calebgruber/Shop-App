@@ -1,6 +1,84 @@
 <?php
 defined('APP_ROOT') || exit;
 
+/**
+ * Irreversible inventory reset, deliberately separate from safe product deletion.
+ * The identifier mutex precedes the normal project → order → product/stock locks.
+ */
+function admin_reset_products(): array
+{
+    if (!is_admin()) {
+        throw new DomainException('Only administrators can reset all products.');
+    }
+    require_once APP_ROOT . '/modules/assets/_lib.php';
+    $counts = DB::transaction(function (): array {
+        $driver = DB::pdo()->getAttribute(PDO::ATTR_DRIVER_NAME);
+        $foreignKeys = $driver === 'mysql'
+            ? DB::value('SELECT @@FOREIGN_KEY_CHECKS')
+            : ($driver === 'sqlite' ? DB::value('PRAGMA foreign_keys') : 0);
+        if ((int) $foreignKeys !== 1) {
+            throw new RuntimeException('Product reset requires enabled foreign key constraints.');
+        }
+        $tables = [
+            'project_operation_session_scans', 'project_operation_sessions',
+            'project_asset_operations', 'project_order_revisions', 'project_order_lines',
+            'project_assets', 'maintenance_job_assets', 'asset_group_items',
+            'asset_group_products', 'asset_type_components', 'assets', 'asset_types',
+        ];
+        $transactionTables = array_merge($tables, ['asset_barcodes', 'project_orders', 'projects', 'settings', 'audit_log']);
+        // Do not silently skip missing migrations or non-transactional legacy tables.
+        foreach ($transactionTables as $table) {
+            DB::run("SELECT * FROM `$table` WHERE 1=0");
+            if ($driver === 'mysql' && strtolower((string) DB::value(
+                'SELECT ENGINE FROM information_schema.TABLES WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME=?',
+                [$table]
+            )) !== 'innodb') {
+                throw new RuntimeException('Product reset requires InnoDB tables: ' . $table);
+            }
+        }
+        DB::run('SELECT version, latest_revision_id, initial_revision_id, created_at, barcode FROM project_orders WHERE 1=0');
+        DB::run('SELECT snapshot_json FROM project_order_revisions WHERE 1=0');
+        DB::run('SELECT receipt_json FROM project_asset_operations WHERE 1=0');
+        DB::run('SELECT receipt_json FROM project_operation_sessions WHERE 1=0');
+        assets_lock_identifiers();
+        DB::all('SELECT id FROM projects ORDER BY id FOR UPDATE');
+        DB::all('SELECT project_id FROM project_orders ORDER BY project_id FOR UPDATE');
+        DB::all('SELECT id FROM asset_types ORDER BY id FOR UPDATE');
+        DB::all('SELECT id FROM assets ORDER BY id FOR UPDATE');
+
+        // Keep versions monotonic so open editors/import previews cannot replay old drafts.
+        $counts = ['orders_reset' => DB::run(
+            'UPDATE project_orders SET version=version+1, latest_revision_id=NULL, initial_revision_id=NULL, created_at=NULL'
+        )->rowCount()];
+        foreach ($tables as $table) {
+            if ($table === 'assets') {
+                DB::run('UPDATE assets SET linked_asset_id=NULL');
+                $counts['asset_barcodes'] = DB::run('DELETE FROM asset_barcodes WHERE asset_id IS NOT NULL')->rowCount();
+            }
+            $counts[$table] = DB::run("DELETE FROM `$table`")->rowCount();
+        }
+        // audit() is intentionally best-effort; this destructive operation must roll
+        // back if its success record cannot be persisted in the same transaction.
+        DB::insert('audit_log', [
+            'user_id' => auth_id(),
+            'action' => 'inventory.reset',
+            'entity_type' => 'asset_type',
+            'entity_id' => null,
+            'details' => json_encode(['deleted' => $counts], JSON_THROW_ON_ERROR),
+            'ip' => client_ip(),
+        ]);
+        return $counts;
+    });
+    foreach (array_keys($_SESSION ?? []) as $key) {
+        if (in_array($key, ['assets_csv_upload', 'assets_csv_preview'], true)
+            || str_starts_with((string) $key, 'projects_order_import_upload_')
+            || str_starts_with((string) $key, 'projects_order_import_preview_')) {
+            unset($_SESSION[$key]);
+        }
+    }
+    return $counts;
+}
+
 /** Decoded permission list of a role row. */
 function admin_role_perms(?array $role): array
 {

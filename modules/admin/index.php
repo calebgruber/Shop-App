@@ -28,7 +28,7 @@ foreach (module_menu('admin') as $m) {
 $descriptions = [
     'users'    => 'Invite people, reset passwords, deactivate accounts.',
     'roles'    => 'Group permissions into roles and assign them to users.',
-    'settings' => 'Business details, branding, module names and colours.',
+    'settings' => 'Business details, branding, module names and colours.' . (is_admin() ? ' Inventory reset danger zone.' : ''),
     'audit'    => 'Who changed what, and when.',
     'system'   => 'Server health, versions, storage and cache.',
 ];

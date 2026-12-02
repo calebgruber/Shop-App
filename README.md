@@ -439,6 +439,35 @@ The app detects the local copy automatically. You can force either source with `
    (or a sub-folder of it). Don't upload the files nested one level deeper (e.g. `public_html/Shop-App/`) unless you
    browse to that sub-folder.
 
+## Resetting test inventory
+
+Administrators (a role with `*`, not just `admin.settings`) can use **Admin › Settings › Danger zone**
+(`/admin/settings?tab=danger`) to permanently delete **all products from every category and every show**.
+Back up first, stop concurrent testing/imports, type `DELETE ALL PRODUCTS` exactly, and check the acknowledgement.
+This is **not a full database wipe**. Normal single/bulk product deletion still protects historical references.
+
+The reset deletes all products and stock, including archived/soft-deleted stock; product components;
+package contents; stock barcodes and maintenance-to-stock links; every show's allocations/counters,
+order lines and revision JSON snapshots; scan operations, session scan links, session JSON receipts and retry keys.
+Order headers keep their barcodes, advance their draft versions (invalidating stale editors/import previews),
+and lose their initial/latest revision pointers and creation dates so new initial orders can be created.
+Product hire totals become zero; show payments are **not** erased. Current-session inventory/order import uploads
+and previews are cleared; reload other open editors after resetting.
+
+Shows, dates, status, notes, payments, users, roles, settings, categories, manufacturers, locations and location-only
+barcodes, empty package containers, maintenance jobs/messages, workflows, files, existing audit history,
+custom report definitions and document templates are kept. Historical audit text and retained files are not scrubbed.
+Deletion and its success audit record are one transaction with foreign keys enabled; missing schema or any failure
+rolls everything back. IDs/sequences are not reset.
+
+Run `php tests/admin-product-reset.php` for the isolated, in-memory SQLite foreign-key regression suite.
+It never loads the configured database. Do not run inventory reset against a live database to validate it.
+For an explicitly provisioned **disposable MySQL server**, set `SHOP_PRODUCT_RESET_TEST_DSN` to a
+`mysql:host=...;port=...` or `mysql:unix_socket=...` DSN **without `dbname`**, optionally set
+`SHOP_PRODUCT_RESET_TEST_USER` / `SHOP_PRODUCT_RESET_TEST_PASSWORD`, and run
+`php tests/admin-product-reset.php --mysql`. It creates and drops its own random database and requires
+`CREATE DATABASE` / `DROP DATABASE`; it does not read application database credentials.
+
 ## Project layout
 ```
 index.php               Entry point: checks PHP version + extensions, then loads app/front.php
@@ -484,6 +513,7 @@ node tests/scan-fullscreen.js                        # scanner fullscreen progre
 node tests/scan-search.js                            # operation stock search and selection
 php tests/operation-revision.php                    # current-order revision labels (requires PDO SQLite)
 php tests/bulk-delete.php                           # admin-only bulk delete of packages/stock/products (requires PDO SQLite)
+php tests/admin-product-reset.php                   # atomic all-show inventory reset, permissions, confirmations and rollback (isolated PDO SQLite)
 php tests/category-bulk.php                         # bulk category colour/icon editing and permissions (requires PDO SQLite)
 php tests/show-delete-return.php                    # admin show delete auto-returns stock; non-admins blocked
 php tests/operation-card-barcodes.php               # operation card tag barcodes and their setting
