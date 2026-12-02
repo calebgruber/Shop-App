@@ -1,7 +1,7 @@
 <?php
 /**
  * POST {_csrf, definition_json, kind, show_id, report_source, report_filters_json} → JSON preview.
- * Renders the editor preview server-side with document_render() so it matches print and PDF exactly.
+ * Renders editor content server-side with document_render(), shared with print and PDF.
  */
 defined('APP_ROOT') || exit;
 require_once __DIR__ . '/../_documents.php';

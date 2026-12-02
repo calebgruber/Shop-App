@@ -1,5 +1,6 @@
 <?php
 defined('APP_ROOT') || exit;
+require_once APP_ROOT . '/modules/assets/_lib.php';
 require_once __DIR__ . '/_operation_status.php';
 
 function projects_operation_labels(): array
@@ -82,36 +83,43 @@ function projects_operation_card_barcodes_enabled(): bool
 }
 
 /**
- * Small Code 128 geometry for operation cards, drawn client-side as SVG.
- * Only numeric bar positions leave the server, so no markup is injected.
+ * Extract numeric geometry from the shared renderer for safe client-side SVG drawing.
  */
 function projects_operation_barcode(string $value): ?array
 {
     static $cache = [];
-    if ($value === '' || strlen($value) > 80 || preg_match('/[^\x20-\x7e]/', $value)) {
-        return null;
-    }
-    if (array_key_exists($value, $cache)) {
-        return $cache[$value];
-    }
-    $autoload = APP_ROOT . '/vendor/autoload.php';
-    if (!class_exists(\Com\Tecnick\Barcode\Barcode::class)) {
-        if (!is_file($autoload)) {
-            return $cache[$value] = null;
-        }
-        require_once $autoload;
+    $format = assets_barcode_format();
+    $key = $format . "\0" . $value;
+    if (array_key_exists($key, $cache)) {
+        return $cache[$key];
     }
     try {
-        $barcode = (new \Com\Tecnick\Barcode\Barcode())->getBarcodeObj('C128', $value, -1, 24, 'black', [0, 0, 0, 0]);
-        $size = $barcode->getArray();
-        $bars = [];
-        foreach ($barcode->getBarsArrayXYWH() as $bar) {
-            $bars[] = [round((float) $bar[0], 3), round((float) $bar[1], 3), round((float) $bar[2], 3), round((float) $bar[3], 3)];
+        // Codabar's encoder adds its own start/stop characters; embedded markers
+        // cannot reliably scan back to the original identifier.
+        if (!preg_match('//u', $value) || assets_barcode_value_problem($value, $format) !== null
+            || ($format === 'CODABAR' && preg_match('/[A-D]/', $value))) {
+            return $cache[$key] = null;
         }
-        return $cache[$value] = ['value' => $value, 'width' => round((float) $size['full_width'], 3), 'height' => round((float) $size['full_height'], 3), 'bars' => $bars];
+        require_once APP_ROOT . '/modules/assets/barcodes/_render.php';
+        $document = new DOMDocument();
+        if (!$document->loadXML(assets_barcode_svg($value, $format), LIBXML_NONET)) {
+            return $cache[$key] = null;
+        }
+        $svg = $document->documentElement;
+        $width = (float) $svg->getAttribute('width');
+        $height = (float) $svg->getAttribute('height');
+        $bars = [];
+        foreach ($svg->getElementsByTagName('g') as $group) {
+            if ($group->getAttribute('id') !== 'bars') { continue; }
+            foreach ($group->getElementsByTagName('rect') as $bar) {
+                $bars[] = array_map(fn ($attribute) => (float) $bar->getAttribute($attribute), ['x', 'y', 'width', 'height']);
+            }
+        }
+        if ($width <= 0 || $height <= 0 || !$bars) { return $cache[$key] = null; }
+        return $cache[$key] = ['value' => $value, 'width' => $width, 'height' => $height, 'bars' => $bars,
+            'matrix' => in_array($format, ['QR_CODE', 'DATA_MATRIX', 'AZTEC'], true)];
     } catch (\Throwable $ex) {
-        error_log('Operation card barcode failed: ' . $ex->getMessage());
-        return $cache[$value] = null;
+        return $cache[$key] = null;
     }
 }
 

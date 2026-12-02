@@ -39,6 +39,10 @@ own sub-menu, and pages inside a module use tabs.
 * **Number pickers**: Tabler-styled minus/plus controls preserve field limits and decimal steps, including dynamically
   rendered order rows; keyboard entry remains available. Order drafts, operation counters and document previews
   update live without replacing unsaved edits.
+* **Document previews** in Documents, custom reports and the template editor flow across letter-sized (8.5 × 11 in)
+  sheets. Scroll sideways between sheets and vertically to see each sheet, including on narrow screens. This screen
+  preview uses browser column flow and is an approximation: page breaks and repeated table headers can differ from
+  browser printing or server PDFs, which retain their own paper settings.
 * **Live updates**: open pages quietly poll `/live` (every ~2.5 s while visible, ~20 s in the background) and reload
   themselves when someone — on any device — changes something relevant to that page (the same record on detail pages,
   anything in the module on list pages; scans only refresh the show they belong to). Reloads wait until no modal,

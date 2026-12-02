@@ -124,7 +124,7 @@ page(['title' => 'Operations settings', 'pretitle' => 'Operations']);
             <form method="post" class="card-body">
                 <?= csrf_field() ?><input type="hidden" name="action" value="card_barcodes"><input type="hidden" name="card_barcodes" value="0">
                 <label class="form-check form-switch mb-2"><input class="form-check-input" type="checkbox" name="card_barcodes" value="1"<?= projects_operation_card_barcodes_enabled() ? ' checked' : '' ?>><span class="form-check-label">Show item barcodes on operation cards</span></label>
-                <p class="text-secondary small">Adds a small Code 128 barcode of each product’s stock tag or SKU to the Pull / Pick / Dispatch / Return / QC cards, so a scanner can be tested straight from the screen.</p>
+                <p class="text-secondary small">Adds a small barcode of each product’s stock tag or SKU to the Pull / Pick / Dispatch / Return / QC cards using the organisation’s default barcode type. Values that cannot be encoded in that type are shown without a barcode. Screen size, symbol density and scanner settings can affect scanning; use the stock label or type the identifier if needed.</p>
                 <button class="btn btn-primary" type="submit">Save</button>
             </form>
         </div>

@@ -62,5 +62,7 @@ page(['title' => $report['name'], 'pretitle' => 'Custom reports', 'menu' => 'cus
 <?php if ($template['kind'] !== 'report'): ?><p class="small text-secondary">Save the Report layout, then choose it in this custom report's definition. The existing template is unchanged.</p><?php endif; ?>
 <?php endif; ?>
 <style><?= file_get_contents(__DIR__ . '/../documents.css') ?></style>
-<?= document_render($template['definition'], $data) ?>
+<p class="small text-secondary">Scroll sideways through the letter-sized preview pages.</p>
+<div class="document-preview-viewport" role="region" aria-label="Document preview; scroll sideways through pages" tabindex="0"><div class="document-preview-pages"><?= document_render($template['definition'], $data) ?></div></div>
+<script nonce="<?= e(csp_nonce()) ?>"><?= file_get_contents(__DIR__ . '/../preview-pages.js') ?></script>
 <?php endif; ?>

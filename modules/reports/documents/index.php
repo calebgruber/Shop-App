@@ -62,5 +62,7 @@ page(['title' => 'Documents', 'pretitle' => 'Reports', 'actions' => btn('Templat
 </div></form></div>
 <?php if ($data): ?>
     <?php if (can('reports.export')): ?><form method="post" class="btn-list mb-3" target="_blank" data-no-loader><?= csrf_field() ?><?php if (document_pdf_available()): ?><button class="btn btn-primary" name="action" value="pdf" type="submit">Download PDF</button><?php endif; ?><button class="btn" name="action" value="print" type="submit">Print / save as PDF (browser)</button><button class="btn" name="action" value="csv" type="submit">Export grouped CSV</button></form><?php if (!document_pdf_available()): ?><p class="text-secondary small">Server PDF downloads require Composer dependencies. Browser print/save-as-PDF is available.</p><?php endif; ?><?php endif; ?>
-    <?= document_render($template['definition'], $data) ?>
+    <p class="small text-secondary">Scroll sideways through the letter-sized preview pages.</p>
+    <div class="document-preview-viewport" role="region" aria-label="Document preview; scroll sideways through pages" tabindex="0"><div class="document-preview-pages"><?= document_render($template['definition'], $data) ?></div></div>
+    <script nonce="<?= e(csp_nonce()) ?>"><?= file_get_contents(__DIR__ . '/../preview-pages.js') ?></script>
 <?php else: ?><div class="card"><div class="card-body">Choose a show and template to preview an equipment document. Built-in templates are ready to use; custom templates can be edited visually.</div></div><?php endif; ?>

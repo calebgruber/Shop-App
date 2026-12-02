@@ -148,7 +148,7 @@ $blockIcons = ['heading' => 'layout-navbar', 'text' => 'align-left', 'details' =
     </aside>
     <section class="doc-editor-stage" aria-label="Live preview">
         <div class="doc-stage-toolbar">
-            <div class="doc-stage-selection" id="document-selection-label" aria-live="polite">Click a block or a piece of text on the page to edit it.</div>
+            <div><div class="doc-stage-selection" id="document-selection-label" aria-live="polite">Click a block or a piece of text on the page to edit it.</div><div class="doc-stage-selection">Scroll sideways for more pages.</div></div>
             <div class="btn-group btn-group-sm" role="group" aria-label="Selected block actions">
                 <button type="button" class="btn btn-sm" data-block-action="up" aria-label="Move selected block up" title="Move up (Alt+↑)">↑</button>
                 <button type="button" class="btn btn-sm" data-block-action="down" aria-label="Move selected block down" title="Move down (Alt+↓)">↓</button>
@@ -159,7 +159,7 @@ $blockIcons = ['heading' => 'layout-navbar', 'text' => 'align-left', 'details' =
         </div>
         <div class="doc-stage-status small" id="document-preview-status" role="status" aria-live="polite"></div>
         <div class="doc-stage-scroll" id="document-stage">
-            <div id="document-live-preview" class="doc-live-preview" aria-label="Document page. Drag blocks to reorder; drag text to reposition."><?= document_render($definition, $sample, ['editor' => true]) ?></div>
+            <div id="document-live-preview" class="doc-live-preview document-preview-pages" aria-label="Document pages. Scroll sideways through pages; drag blocks to reorder or text to reposition."><?= document_render($definition, $sample, ['editor' => true]) ?></div>
         </div>
     </section>
     <aside class="doc-editor-inspector" aria-label="Template settings">
@@ -261,4 +261,5 @@ $blockIcons = ['heading' => 'layout-navbar', 'text' => 'align-left', 'details' =
 </div>
 </form>
 <script nonce="<?= e(csp_nonce()) ?>" type="application/json" id="document-editor-data"><?= json_encode(['definition' => $definition, 'finance' => $finance, 'presets' => document_appearance_presets(), 'blockTypes' => document_block_types(), 'elementKeys' => document_element_keys(), 'elementDefaults' => array_filter(array_combine(array_keys(document_element_keys()), array_map('document_element_defaults', array_keys(document_element_keys())))), 'blockDefaults' => document_block_defaults()], JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT | JSON_THROW_ON_ERROR) ?></script>
+<script nonce="<?= e(csp_nonce()) ?>"><?= file_get_contents(__DIR__ . '/../preview-pages.js') ?></script>
 <script nonce="<?= e(csp_nonce()) ?>"><?= file_get_contents(__DIR__ . '/../editor.js') ?></script>

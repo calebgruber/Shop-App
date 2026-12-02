@@ -1,7 +1,7 @@
 /* Visual document template editor.
  * DocumentEditorCore holds the template definition and every edit operation (pure, testable in Node).
  * The DOM layer renders nothing itself: the preview is rendered by the server (document_render) so it
- * always matches print and PDF; drags update the page optimistically until the next preview arrives. */
+ * shares their content and styles; screen pagination is approximate. Drags update it optimistically. */
 (function (root) {
     'use strict';
 
@@ -472,9 +472,11 @@
                 const holder = focused.closest('[data-block-index]');
                 restore = {block: holder ? holder.dataset.blockIndex : null, element: focused.dataset ? focused.dataset.elementKey || null : null};
             }
-            const scroll = stage.scrollTop;
+            const scroll = stage.scrollTop, scrollLeft = stage.scrollLeft;
             preview.innerHTML = html;
+            preview.dispatchEvent(new Event('document-preview-refresh'));
             stage.scrollTop = scroll;
+            stage.scrollLeft = scrollLeft;
             decorate();
             renderColumns();
             if (restore && restore.block !== null) {
@@ -632,15 +634,21 @@
             event.stopPropagation();
             select(index, key);
             const node = elementNode(index, key);
-            const rect = area.getBoundingClientRect();
-            drag = {index, key, node, startX: event.clientX, startY: event.clientY, origin: Object.assign({}, el), rect,
+            const areaStyle = getComputedStyle(area), paper = article(), paperStyle = getComputedStyle(paper);
+            const stride = paper.getBoundingClientRect().width + (parseFloat(getComputedStyle(preview).getPropertyValue('--sheet-gap')) || 0);
+            const columnHeight = paper.clientHeight - parseFloat(paperStyle.paddingTop) - parseFloat(paperStyle.paddingBottom);
+            const pageAt = x => Math.floor((x - paper.getBoundingClientRect().left) / stride);
+            const rect = {width: parseFloat(areaStyle.width), height: parseFloat(areaStyle.height)};
+            drag = {index, key, node, startX: event.clientX, startY: event.clientY, origin: Object.assign({}, el), rect, stride, columnHeight, pageAt,
+                startPage: pageAt(event.clientX), startScrollLeft: stage.scrollLeft, startScrollTop: stage.scrollTop,
                 resize: !!event.target.closest('.doc-resize-handle'), moved: false, pointer: event.pointerId};
             if (node && node.setPointerCapture) node.setPointerCapture(event.pointerId);
         }, true);
         preview.addEventListener('pointermove', event => {
             if (!drag || event.pointerId !== drag.pointer) return;
-            const dx = (event.clientX - drag.startX) / Math.max(1, drag.rect.width) * 100;
-            const dy = (event.clientY - drag.startY) / Math.max(1, drag.rect.height) * 100;
+            const pageDelta = drag.pageAt(event.clientX) - drag.startPage;
+            const dx = (event.clientX - drag.startX + stage.scrollLeft - drag.startScrollLeft - pageDelta * drag.stride) / Math.max(1, drag.rect.width) * 100;
+            const dy = (event.clientY - drag.startY + stage.scrollTop - drag.startScrollTop + pageDelta * drag.columnHeight) / Math.max(1, drag.rect.height) * 100;
             if (Math.abs(dx) + Math.abs(dy) < .5 && !drag.moved) return;
             drag.moved = true;
             const o = drag.origin;

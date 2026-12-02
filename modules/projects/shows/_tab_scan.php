@@ -20,8 +20,9 @@ $canExportReceipts = can('reports.view') && can('reports.export');
 .scan-product .scan-category { margin: 0 0 .55rem; }
 .scan-product .scan-identifier { color: var(--tblr-secondary-color, #667085); font-size: .9rem; overflow-wrap: anywhere; margin: 0 0 .75rem; }
 .scan-product .scan-count { display: block; font-size: 1.5rem; font-weight: 700; line-height: 1.2; margin-bottom: .35rem; }
-.scan-barcode { display: block; width: 100%; max-width: 12rem; height: 2rem; margin: -.4rem 0 .75rem; padding: .2rem .35rem; background: #fff; border-radius: .25rem; fill: #000; }
-.scan-single-barcode { max-width: 18rem; height: 3rem; margin: .35rem 0 0; }
+.scan-barcode { display: block; width: 6rem; max-width: 100%; height: 1.5rem; margin: -.4rem 0 .75rem; background: #fff; fill: #000; }
+.scan-barcode.scan-barcode-matrix { width: 3.5rem; height: 3.5rem; }
+.scan-single-barcode { margin: .35rem 0 0; }
 .scan-product .scan-detail { margin: 0; color: var(--tblr-secondary-color, #667085); font-size: .9rem; overflow-wrap: anywhere; }
 #scanFullscreenHeading, #scanViewControls, #scanSingleProduct { display: none; }
 #showScanPanel:fullscreen { overflow: auto; padding: clamp(1rem, 2vw, 2rem); background: var(--tblr-body-bg, #f6f8fb); }
@@ -204,8 +205,8 @@ html[data-bs-theme="dark"] #showScanPanel:fullscreen #scanSingleProduct .scan-si
         if (!code || !Array.isArray(code.bars) || !code.bars.length || !(Number(code.width) > 0) || !(Number(code.height) > 0)) return null;
         const ns='http://www.w3.org/2000/svg', svg=document.createElementNS(ns,'svg'), title=document.createElementNS(ns,'title');
         svg.setAttribute('viewBox','0 0 '+Number(code.width)+' '+Number(code.height));
-        svg.setAttribute('preserveAspectRatio','none'); svg.setAttribute('role','img');
-        svg.setAttribute('aria-label','Barcode '+code.value); svg.setAttribute('class',className);
+        svg.setAttribute('preserveAspectRatio','xMinYMid meet'); svg.setAttribute('role','img');
+        svg.setAttribute('aria-label','Barcode '+code.value); svg.setAttribute('class',className+(code.matrix ? ' scan-barcode-matrix' : ''));
         title.textContent='Barcode '+code.value; svg.append(title);
         code.bars.forEach(bar=>{
             const rect=document.createElementNS(ns,'rect');

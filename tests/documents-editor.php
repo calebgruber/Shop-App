@@ -32,6 +32,15 @@ $css = file_get_contents($root . '/modules/reports/documents.css');
 $check(str_contains($css, '.doc-editor-grid{display:grid;') && str_contains($css, 'position:sticky;top:.5rem;height:calc(100vh - 1rem)'), 'desktop editor grid is pinned to the viewport');
 $check((bool) preg_match('/\.doc-editor-palette,\.doc-editor-inspector\{overflow:auto/', $css), 'palette and inspector scroll independently');
 $check(str_contains($css, '.doc-editor-stage{order:-1;position:sticky;top:0;z-index:20;height:45vh'), 'small screens pin the preview above the settings');
+$check(str_contains($css, '--sheet-width:8.5in;--sheet-height:11in')
+    && str_contains($css, 'column-fill:auto') && str_contains($css, '@media screen{'), 'screen previews flow through letter-sized sheets without changing print');
+$check(str_contains($html, 'doc-live-preview document-preview-pages') && str_contains($html, 'Scroll sideways through pages'), 'editor uses the shared paged preview');
+foreach (['modules/reports/documents/index.php', 'modules/reports/custom/run.php'] as $path) {
+    $source = file_get_contents($root . '/' . $path);
+    $check(substr_count($source, 'class="document-preview-viewport"') === 1
+        && str_contains($source, "file_get_contents(__DIR__ . '/../preview-pages.js')")
+        && str_contains($source, 'class="document-print"'), $path . ' uses screen-only pages and keeps the separate print view');
+}
 foreach (['id="document-editor"', 'data-preview-url=', 'id="document-palette"', 'data-add-block="text"', 'data-add-block="logo"', 'data-add-block="spacer"',
     'id="document-live-preview"', 'id="document-stage"', 'id="document-preview-status"', 'role="status"', 'id="document-sample-show"', '>Example data (with changes',
     'data-tab="page"', 'data-tab="header"', 'data-tab="table"', 'data-tab="changes"', 'data-tab="selected"', 'role="tablist"',
@@ -52,6 +61,10 @@ $check(str_contains($editorSource, "direction: 'horizontal'") && str_contains($e
     && str_contains($editorSource, "core.reorderColumns(table.dataset.columnKind, keys)")
     && !str_contains($editorSource, 'confirm(') && !preg_match('/\balert\(/', $editorSource)
     && str_contains($editorSource, 'core.applyPreset(button.dataset.appearancePreset)'), 'horizontal header drags, nested drag isolation, aligned optimistic updates and popup-free layout switching are wired');
+$check(str_contains($editorSource, "preview.dispatchEvent(new Event('document-preview-refresh'))")
+    && str_contains($editorSource, 'stage.scrollLeft = scrollLeft')
+    && str_contains($editorSource, 'width: parseFloat(areaStyle.width), height: parseFloat(areaStyle.height)')
+    && str_contains($editorSource, 'pageDelta * drag.columnHeight'), 'live previews repaginate and retain scroll; positioned drags account for fragments');
 $check(str_contains($editorSource, "['input', 'change'].forEach(type => input.addEventListener(type, onStyle(input)))")
     && str_contains($editorSource, "['input', 'change'].forEach(type => input.addEventListener(type, onArray(input)))")
     && str_contains($editorSource, 'core.setWidth(field, index, typed, adjustable, widthBase[field])')
