@@ -82,6 +82,11 @@ function projects_operation_card_barcodes_enabled(): bool
     return (string) setting('operations.card_barcodes', '1') !== '0';
 }
 
+function projects_operation_kds_enabled(): bool
+{
+    return (string) setting('operations.kds_view', '0') === '1';
+}
+
 /**
  * Extract numeric geometry from the shared renderer for safe client-side SVG drawing.
  */

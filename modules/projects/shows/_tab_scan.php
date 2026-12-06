@@ -10,6 +10,7 @@ $scanProducts = projects_operation_products($pid);
 $enabledSteps = projects_operation_steps($pid);
 $lastOperationId = (int)DB::value('SELECT COALESCE(MAX(id),0) FROM project_asset_operations WHERE project_id=?', [$pid]);
 $canExportReceipts = can('reports.view') && can('reports.export');
+$kdsView = $scanOperation === 'pick' && projects_operation_kds_enabled();
 ?>
 <style>
 .scan-product { border-left: .3rem solid var(--scan-color); border-radius: .6rem; box-shadow: 0 2px 8px rgba(20,35,55,.05); }
@@ -49,100 +50,86 @@ $canExportReceipts = can('reports.view') && can('reports.export');
 #showScanPanel:fullscreen .scan-product { padding: 1.2rem 1.35rem; }
 #showScanPanel:fullscreen .scan-product h4 { font-size: clamp(1.4rem,1.8vw,1.75rem); }
 #showScanPanel:fullscreen .scan-product .scan-count { font-size: clamp(1.8rem,2.6vw,2.5rem); }
-#showScanPanel:fullscreen.scan-view-single { min-height: 100vh; display: flex; flex-direction: column; }
-#showScanPanel:fullscreen.scan-view-single #scanSingleProduct { flex: 1; display: flex; min-height: 0; }
-#showScanPanel:fullscreen #scanSingleProduct .scan-single-stage {
-    width: 100%; flex: 1; min-height: clamp(22rem,55vh,42rem); display: grid;
-    grid-template-columns: minmax(0,1.45fr) minmax(16rem,.8fr); gap: clamp(1.5rem,5vw,5rem);
-    align-items: center; padding: clamp(2rem,6vw,6rem); position: relative; overflow: hidden;
-    border: 1px solid var(--tblr-border-color,rgba(120,135,155,.2)); border-top: .5rem solid var(--scan-color);
-    border-radius: 1rem; background: var(--tblr-bg-surface,#fff);
-    box-shadow: 0 1.25rem 3.5rem rgba(20,35,55,.1);
-}
-#showScanPanel:fullscreen #scanSingleProduct .scan-single-stage::after {
-    content: ''; position: absolute; width: 28rem; height: 28rem; right: -14rem; top: -15rem;
-    border-radius: 50%; background: color-mix(in srgb,var(--scan-color) 8%,transparent); pointer-events: none;
-}
-#showScanPanel:fullscreen #scanSingleProduct .scan-single-main,
-#showScanPanel:fullscreen #scanSingleProduct .scan-single-progress { position: relative; z-index: 1; }
-#showScanPanel:fullscreen #scanSingleProduct .scan-single-category {
-    color: var(--tblr-secondary-color,#667085); text-transform: uppercase; letter-spacing: .12em;
-    font-size: clamp(.85rem,1.15vw,1.05rem); font-weight: 700; margin: 0 0 1rem;
-}
-#showScanPanel:fullscreen #scanSingleProduct .scan-single-name {
-    font-size: clamp(2.4rem,6.6vw,6.5rem); line-height: 1.02; letter-spacing: -.045em;
-    font-weight: 750; margin: 0 0 1.6rem; overflow-wrap: anywhere;
-}
-#showScanPanel:fullscreen #scanSingleProduct .scan-single-identifier {
-    display: inline-flex; flex-direction: column; gap: .3rem; max-width: 100%;
-    padding: .8rem 1rem; border: 1px solid var(--tblr-border-color,rgba(120,135,155,.25)); border-radius: .65rem;
-    background: var(--tblr-bg-surface-secondary,var(--tblr-bg-surface,#fff)); color: var(--tblr-secondary-color,#667085);
-}
-#showScanPanel:fullscreen #scanSingleProduct .scan-single-identifier strong {
-    color: var(--tblr-body-color,#182433); font-family: var(--tblr-font-monospace,monospace);
-    font-size: clamp(1.1rem,2vw,1.8rem); overflow-wrap: anywhere;
-}
-#showScanPanel:fullscreen #scanSingleProduct .scan-single-progress {
-    border-left: 1px solid var(--tblr-border-color,rgba(120,135,155,.25)); padding-left: clamp(1.5rem,4vw,4rem);
-}
-#showScanPanel:fullscreen #scanSingleProduct .scan-single-label {
-    color: var(--tblr-secondary-color,#667085); text-transform: uppercase; letter-spacing: .1em;
-    font-size: .9rem; font-weight: 700; margin: 0 0 .5rem;
-}
-#showScanPanel:fullscreen #scanSingleProduct .scan-single-count {
-    font-size: clamp(3rem,7vw,7rem); line-height: .95; letter-spacing: -.05em; font-weight: 750;
-    margin: 0 0 1rem; font-variant-numeric: tabular-nums;
-}
-#showScanPanel:fullscreen #scanSingleProduct .scan-single-detail {
-    display: inline-flex; align-items: center; gap: .55rem; font-size: clamp(1rem,1.5vw,1.35rem);
-    font-weight: 600; margin: 0; overflow-wrap: anywhere;
-}
-#showScanPanel:fullscreen #scanSingleProduct .scan-single-state {
-    display: inline-grid; place-items: center; flex: 0 0 2rem; width: 2rem; height: 2rem;
-    border-radius: 50%; background: color-mix(in srgb,var(--scan-color) 16%,var(--tblr-bg-surface,#fff)); color: var(--scan-color);
-}
+.scan-card-meter { height: .45rem; border-radius: 999px; background: color-mix(in srgb,var(--scan-color) 16%,transparent); overflow: hidden; margin-top: .85rem; }
+.scan-card-meter span { display: block; height: 100%; width: var(--scan-done,0%); background: var(--scan-color); }
+#scanKds { display: none; }
+#showScanPanel:fullscreen.scan-view-single, #showScanPanel:fullscreen.scan-view-kds { min-height: 100vh; display: flex; flex-direction: column; }
+#showScanPanel:fullscreen.scan-view-single #scanSingleProduct { flex: 1; display: flex; flex-direction: column; min-height: 0; }
+#showScanPanel:fullscreen #scanSingleProduct .scan-single-stage,
 #showScanPanel:fullscreen #scanSingleProduct .scan-single-complete {
-    display: grid; place-items: center; align-content: center; text-align: center;
-    width: 100%; flex: 1; min-height: clamp(22rem,55vh,42rem); padding: 3rem;
-    border: 1px solid color-mix(in srgb,#2fb344 35%,var(--tblr-border-color,transparent)); border-radius: 1rem;
-    background: var(--tblr-bg-surface,#fff); box-shadow: 0 1.25rem 3.5rem rgba(20,35,55,.1);
+    flex: 1; display: flex; flex-direction: column; gap: clamp(1rem,2.5vh,2rem); min-height: clamp(20rem,55vh,44rem);
+    padding: clamp(1.25rem,3vw,2.75rem); border: 1px solid var(--tblr-border-color,rgba(120,135,155,.25));
+    border-left: .75rem solid var(--scan-color); border-radius: .75rem; background: var(--tblr-bg-surface,#fff);
 }
-#showScanPanel:fullscreen #scanSingleProduct .scan-single-complete h3 {
-    font-size: clamp(2.4rem,6vw,5rem); font-weight: 750; letter-spacing: -.04em; margin: 0 0 .75rem;
+#showScanPanel:fullscreen #scanSingleProduct .scan-single-top { display: flex; align-items: center; gap: 1rem; font-size: clamp(1rem,1.4vw,1.25rem); font-weight: 600; }
+#showScanPanel:fullscreen #scanSingleProduct .scan-single-meter { flex: 1; height: .75rem; border-radius: 999px; background: var(--tblr-border-color,#e6e9ef); overflow: hidden; }
+#showScanPanel:fullscreen #scanSingleProduct .scan-single-meter span { display: block; height: 100%; width: var(--scan-done,0%); background: #2fb344; }
+#showScanPanel:fullscreen #scanSingleProduct .scan-single-body {
+    flex: 1; display: grid; grid-template-columns: minmax(0,1.5fr) minmax(15rem,.75fr); gap: clamp(1.5rem,4vw,4rem); align-items: center;
 }
-#showScanPanel:fullscreen #scanSingleProduct .scan-single-complete p {
-    font-size: clamp(1rem,1.5vw,1.3rem); color: var(--tblr-secondary-color,#667085); margin: 0;
+#showScanPanel:fullscreen #scanSingleProduct .scan-single-step {
+    display: inline-block; padding: .35rem .8rem; border-radius: 999px; margin: 0 0 1rem;
+    background: var(--scan-color); color: #fff; font-size: clamp(.95rem,1.3vw,1.2rem); font-weight: 700;
 }
+#showScanPanel:fullscreen #scanSingleProduct .scan-single-category { color: var(--tblr-secondary-color,#667085); font-size: clamp(1rem,1.5vw,1.35rem); font-weight: 600; margin: 0 0 .25rem; }
+#showScanPanel:fullscreen #scanSingleProduct .scan-single-name { font-size: clamp(2.25rem,5.5vw,5.5rem); line-height: 1.05; font-weight: 750; margin: 0 0 1.25rem; overflow-wrap: anywhere; }
+#showScanPanel:fullscreen #scanSingleProduct .scan-single-identifier {
+    display: inline-flex; flex-direction: column; gap: .3rem; max-width: 100%; padding: .75rem 1rem;
+    border: 1px solid var(--tblr-border-color,rgba(120,135,155,.25)); border-radius: .5rem; color: var(--tblr-secondary-color,#667085);
+}
+#showScanPanel:fullscreen #scanSingleProduct .scan-single-identifier strong { color: var(--tblr-body-color,#182433); font-family: var(--tblr-font-monospace,monospace); font-size: clamp(1.1rem,2vw,1.75rem); overflow-wrap: anywhere; }
+#showScanPanel:fullscreen #scanSingleProduct .scan-single-progress { text-align: center; padding: clamp(1rem,2vw,2rem); border-radius: .75rem; background: color-mix(in srgb,var(--scan-color) 10%,transparent); }
+#showScanPanel:fullscreen #scanSingleProduct .scan-single-label { color: var(--tblr-secondary-color,#667085); font-size: clamp(.95rem,1.3vw,1.15rem); font-weight: 600; margin: 0 0 .25rem; }
+#showScanPanel:fullscreen #scanSingleProduct .scan-single-count { font-size: clamp(3.5rem,8vw,7.5rem); line-height: 1; font-weight: 800; margin: 0 0 .75rem; font-variant-numeric: tabular-nums; }
+#showScanPanel:fullscreen #scanSingleProduct .scan-single-detail { display: flex; justify-content: center; align-items: center; gap: .5rem; font-size: clamp(1.15rem,1.9vw,1.75rem); font-weight: 700; margin: 0; overflow-wrap: anywhere; color: var(--scan-color); }
+#showScanPanel:fullscreen #scanSingleProduct .scan-single-state { display: inline-grid; place-items: center; flex: 0 0 2.2rem; width: 2.2rem; height: 2.2rem; border-radius: 50%; background: var(--scan-color); color: #fff; }
+#showScanPanel:fullscreen #scanSingleProduct .scan-single-next { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem; margin: 0; padding: 0; list-style: none; font-size: clamp(.95rem,1.2vw,1.1rem); }
+#showScanPanel:fullscreen #scanSingleProduct .scan-single-next li { padding: .3rem .7rem; border-radius: .4rem; border: 1px solid var(--tblr-border-color,rgba(120,135,155,.25)); border-left: .3rem solid var(--scan-color); }
+#showScanPanel:fullscreen #scanSingleProduct .scan-single-next li:first-child { border: 0; padding-left: 0; font-weight: 700; color: var(--tblr-secondary-color,#667085); }
+#showScanPanel:fullscreen #scanSingleProduct .scan-single-complete { --scan-color: #2fb344; align-items: center; justify-content: center; text-align: center; }
+#showScanPanel:fullscreen #scanSingleProduct .scan-single-complete h3 { font-size: clamp(2.4rem,6vw,5rem); font-weight: 750; margin: 0; }
+#showScanPanel:fullscreen #scanSingleProduct .scan-single-complete p { font-size: clamp(1.05rem,1.6vw,1.4rem); color: var(--tblr-secondary-color,#667085); margin: 0; }
 html[data-bs-theme="dark"] #showScanPanel:fullscreen { background: var(--tblr-body-bg,#182433); color: var(--tblr-body-color,#f8fafc); }
 html[data-bs-theme="dark"] #showScanPanel:fullscreen #scanSingleProduct .scan-single-stage,
-html[data-bs-theme="dark"] #showScanPanel:fullscreen #scanSingleProduct .scan-single-complete {
-    background: var(--tblr-bg-surface,#1f2937); box-shadow: 0 1.25rem 3.5rem rgba(0,0,0,.28);
-}
-html[data-bs-theme="dark"] #showScanPanel:fullscreen #scanSingleProduct .scan-single-identifier {
-    background: var(--tblr-bg-surface-secondary,#263445);
-}
-html[data-bs-theme="dark"] #showScanPanel:fullscreen #scanSingleProduct .scan-single-identifier strong {
-    color: var(--tblr-body-color,#f8fafc);
-}
-html[data-bs-theme="dark"] #showScanPanel:fullscreen #scanSingleProduct .scan-single-state {
-    background: color-mix(in srgb,var(--scan-color) 24%,var(--tblr-bg-surface,#1f2937));
-}
+html[data-bs-theme="dark"] #showScanPanel:fullscreen #scanSingleProduct .scan-single-complete { background: var(--tblr-bg-surface,#1f2937); }
+html[data-bs-theme="dark"] #showScanPanel:fullscreen #scanSingleProduct .scan-single-identifier strong { color: var(--tblr-body-color,#f8fafc); }
+html[data-bs-theme="dark"] #showScanPanel:fullscreen #scanSingleProduct .scan-single-progress { background: color-mix(in srgb,var(--scan-color) 18%,transparent); }
 @media (max-width: 760px) {
-    #showScanPanel:fullscreen #scanSingleProduct .scan-single-stage { grid-template-columns: 1fr; gap: 1.5rem; padding: 1.5rem; }
-    #showScanPanel:fullscreen #scanSingleProduct .scan-single-name { font-size: clamp(2.1rem,11vw,4rem); }
-    #showScanPanel:fullscreen #scanSingleProduct .scan-single-progress { border-left: 0; border-top: 1px solid rgba(120,135,155,.25); padding: 1.25rem 0 0; }
-    #showScanPanel:fullscreen #scanSingleProduct .scan-single-count { font-size: clamp(3rem,15vw,5rem); }
+    #showScanPanel:fullscreen #scanSingleProduct .scan-single-body { grid-template-columns: 1fr; gap: 1.25rem; }
+    #showScanPanel:fullscreen #scanSingleProduct .scan-single-name { font-size: clamp(2rem,10vw,3.5rem); }
 }
-@media (prefers-reduced-motion: no-preference) {
-    #showScanPanel:fullscreen #scanSingleProduct .scan-single-stage,
-    #showScanPanel:fullscreen #scanSingleProduct .scan-single-complete {
-        animation: scan-stage-in .24s ease-out both;
-    }
-}
-@keyframes scan-stage-in {
-    from { opacity: 0; transform: translateY(8px); }
-    to { opacity: 1; transform: translateY(0); }
-}
+/* Hidden kitchen-display view for experienced crew; presentation only. */
+#showScanPanel:fullscreen.scan-view-kds { background: #0d0f12 !important; color: #e9ecef; }
+#showScanPanel:fullscreen.scan-view-kds #scanProductCards, #showScanPanel:fullscreen.scan-view-kds #scanSingleProduct { display: none; }
+#showScanPanel:fullscreen.scan-view-kds #scanKds { display: flex; flex-direction: column; flex: 1; min-height: 0; order: -1; }
+#showScanPanel:fullscreen.scan-view-kds #scanFullscreenHeading, #showScanPanel:fullscreen.scan-view-kds #scanRevision { display: none; }
+#showScanPanel:fullscreen.scan-view-kds .text-secondary, #showScanPanel:fullscreen.scan-view-kds .form-label { color: #adb5bd !important; }
+#showScanPanel:fullscreen.scan-view-kds #showScanForm .form-control { background: #1b1f24; color: #fff; border-color: #343a40; }
+#scanKds .kds-bar { display: flex; flex-wrap: wrap; align-items: stretch; gap: .5rem; padding: .5rem; background: #1b1f24; border-bottom: .25rem solid #fab005; font-family: var(--tblr-font-monospace,monospace); text-transform: uppercase; }
+#scanKds .kds-title { display: flex; align-items: center; padding: 0 1rem; background: #fab005; color: #111; font-size: 1.6rem; font-weight: 900; letter-spacing: .08em; }
+#scanKds .kds-stat { display: flex; flex-direction: column; justify-content: center; padding: .25rem 1rem; border-left: 1px solid #343a40; font-size: .8rem; color: #adb5bd; }
+#scanKds .kds-stat strong { color: #fff; font-size: 1.6rem; line-height: 1.1; font-variant-numeric: tabular-nums; }
+#scanKds .kds-recall { margin-left: auto; align-self: center; font-family: inherit; font-weight: 800; text-transform: uppercase; }
+#scanKds .kds-rail { flex: 1; display: grid; grid-auto-flow: column; grid-auto-columns: minmax(16rem,1fr); gap: .6rem; padding: .6rem 0; overflow-x: auto; align-items: start; }
+#scanKds .kds-ticket { --kds-head: #2b8a3e; display: flex; flex-direction: column; min-height: 16rem; background: #f8f9fa; color: #111; border-radius: .25rem; overflow: hidden; font-family: var(--tblr-font-monospace,monospace); }
+#scanKds .kds-ticket-aging { --kds-head: #e67700; }
+#scanKds .kds-ticket-late { --kds-head: #c92a2a; }
+#scanKds .kds-ticket-bumped { --kds-head: #495057; opacity: .6; }
+#scanKds .kds-ticket-current { box-shadow: 0 0 0 .3rem #fab005; }
+#scanKds .kds-ticket-head { display: flex; justify-content: space-between; gap: .5rem; padding: .45rem .65rem; background: var(--kds-head); color: #fff; font-size: 1.2rem; font-weight: 800; }
+#scanKds .kds-ticket-name { padding: .35rem .65rem; background: #212529; color: #fff; font-weight: 700; text-transform: uppercase; overflow-wrap: anywhere; }
+#scanKds .kds-line { display: grid; grid-template-columns: 2.6rem minmax(0,1fr) auto; gap: .4rem; align-items: baseline; padding: .4rem .65rem; border-bottom: 1px dashed #ced4da; font-size: 1.15rem; }
+#scanKds .kds-line-qty { font-size: 1.45rem; font-weight: 900; }
+#scanKds .kds-line-name { font-weight: 700; overflow-wrap: anywhere; }
+#scanKds .kds-line-note { grid-column: 2 / 4; font-size: .9rem; font-weight: 700; color: #c92a2a; text-transform: uppercase; }
+#scanKds .kds-line-count { font-weight: 800; font-variant-numeric: tabular-nums; }
+#scanKds .kds-line-done { color: #868e96; }
+#scanKds .kds-line-done .kds-line-name { text-decoration: line-through; }
+#scanKds .kds-line-warn { background: #fff3bf; }
+#scanKds .kds-line-last { box-shadow: inset .35rem 0 0 #1c7ed6; }
+#scanKds .kds-ticket-foot { margin-top: auto; padding: .4rem .65rem; background: #e9ecef; font-size: .85rem; font-weight: 700; text-transform: uppercase; }
+#scanKds .kds-empty { flex: 1; display: grid; place-items: center; text-align: center; font-family: var(--tblr-font-monospace,monospace); text-transform: uppercase; }
+#scanKds .kds-empty h3 { font-size: clamp(2rem,5vw,4rem); font-weight: 900; color: #51cf66; margin: 0 0 .5rem; }
 </style>
 <div id="showScanPanel" class="card-body scan-view-single">
     <div class="d-flex flex-wrap align-items-center gap-3 mb-3">
@@ -156,6 +143,7 @@ html[data-bs-theme="dark"] #showScanPanel:fullscreen #scanSingleProduct .scan-si
     <div id="scanViewControls" role="group" aria-label="Fullscreen view">
         <button type="button" id="scanViewSingle" class="btn btn-primary" aria-pressed="true">One item</button>
         <button type="button" id="scanViewCards" class="btn" aria-pressed="false">All cards</button>
+        <?php if ($kdsView): ?><button type="button" id="scanViewKds" class="btn" aria-pressed="false" title="Kitchen display view for experienced crew">KDS</button><?php endif; ?>
     </div>
     <ol class="text-secondary scan-normal-only ps-3 mb-3">
         <li>Scan an item barcode (or type a tag / serial) and press Enter — or search for a product below and click it. Either way counts as one scan; nothing is added to the product order.</li>
@@ -190,6 +178,7 @@ html[data-bs-theme="dark"] #showScanPanel:fullscreen #scanSingleProduct .scan-si
     <button type="button" class="btn btn-warning mb-3" id="scanClearWarnings" hidden>Acknowledge scan warnings</button>
     <?php if (can('operations.manage')): ?><button type="button" class="btn btn-success mb-3" id="scanFinish">Finish partial session<?= $canExportReceipts ? ' & print receipt' : '' ?></button><a id="scanSessionReceipt" class="btn mb-3" hidden>Print finished session receipt</a><?php endif; ?>
     <p class="text-secondary small scan-normal-only">Red: not scanned · Yellow: partly scanned or a warning · Green ✓: done. Unfinished products stay at the top.</p>
+    <?php if ($kdsView): ?><div id="scanKds" aria-label="Kitchen display tickets"></div><?php endif; ?>
     <div id="scanSingleProduct" aria-live="polite"></div>
     <div id="scanProductCards" class="row g-3" aria-live="polite"></div>
     <details class="mt-3 scan-normal-only"><summary>Physical stock counters</summary><div class="table-responsive"><table class="table table-sm"><thead><tr><th>Item</th><th>Product</th><th>Allocated</th><th>Prepared</th><th>Picked</th><th>Dispatched</th><th>Returned</th><th>QC passed</th></tr></thead><tbody id="scanAllocationRows"><?php foreach($scanLines as $line): ?><tr data-asset="<?= (int)$line['asset_id'] ?>"><td><?= e($line['tag']) ?></td><td><?= e($line['name']) ?></td><?php foreach(['quantity','prepared_quantity','picked_quantity','dispatched_quantity','returned_quantity','qc_quantity'] as $field): ?><td data-counter="<?= e($field) ?>"><?= (int)$line[$field] ?></td><?php endforeach; ?></tr><?php endforeach; ?></tbody></table></div></details>
@@ -229,6 +218,28 @@ html[data-bs-theme="dark"] #showScanPanel:fullscreen #scanSingleProduct .scan-si
         wrapper.setAttribute('aria-label','Scrollable barcode '+code.value); wrapper.append(svg);
         return wrapper;
     }
+    let lastRenderKey = '', lastScanned = 0, kdsRecall = false, kdsLoaded = false, kdsTimes = {start:{},bumped:{}};
+    const percent = r => r.target>0 ? Math.min(100,Math.round(r.actual/r.target*100)) : 100;
+    const clock = ms => { const total=Math.max(0,Math.floor(ms/1000)); return String(Math.floor(total/60)).padStart(2,'0')+':'+String(total%60).padStart(2,'0'); };
+    const kdsAge = ms => ms>=600000 ? 'late' : ms>=300000 ? 'aging' : 'fresh';
+    function rowMessage(r) {
+        if(r.warning) return r.warning;
+        if(r.color==='green') return r.target===0 ? 'Nothing needed at this step' : 'Done';
+        if(r.actual===0) return 'Scan '+r.target+(r.target===1 ? ' item' : ' items');
+        if(r.actual<r.target) return 'Scan '+(r.target-r.actual)+' more';
+        return (r.actual-r.target)+' too many scanned — check with a supervisor';
+    }
+    function element(tag, className, text) {
+        const node=document.createElement(tag);
+        if(className) node.className=className;
+        if(text!==undefined) node.textContent=String(text);
+        return node;
+    }
+    function meter(className, value) {
+        const bar=element('div',className), fill=element('span');
+        fill.style.setProperty('--scan-done',value+'%'); bar.append(fill);
+        return bar;
+    }
     function renderProducts() {
         const op=operation(), cards=document.getElementById('scanProductCards');
         const ordered=[...products.values()].map(p=>{
@@ -240,16 +251,19 @@ html[data-bs-theme="dark"] #showScanPanel:fullscreen #scanSingleProduct .scan-si
         const ranked=[...ordered].sort((a,b)=>({red:0,yellow:1,green:2}[a.color]-{red:0,yellow:1,green:2}[b.color]));
         allComplete=ordered.length>0 && ordered.every(r=>r.color==='green');
         if(!allComplete) finishedComplete=false;
-        const makeCard=({p,target,actual,color,warning})=>{
-            const card=document.createElement('div'), heading=document.createElement('div'), title=document.createElement('h4'), category=document.createElement('p'), identifier=document.createElement('p'), count=document.createElement('strong'), detail=document.createElement('p');
-            card.className='card card-body h-100 scan-product scan-product-'+color;
-            title.textContent=p.name;
-            category.className='scan-category text-secondary small'; category.textContent=p.category;
-            identifier.className='scan-identifier'; identifier.textContent=p.identifier ? p.identifier.label+': '+p.identifier.value : 'No stock tag or SKU available';
-            count.className='scan-count';
-            count.textContent=actual+' / '+target+' scanned';
-            detail.className='scan-detail'; detail.textContent=warning || (color==='green' ? '✓ Complete'+(target===0 ? ' — no stock at this stage' : '') : actual===0 ? 'Not scanned' : actual<target ? (target-actual)+' remaining' : 'Too many scanned');
-            heading.className='scan-product-heading'; heading.append(title);
+        document.getElementById('scanClearWarnings').hidden=warnings.size===0;
+        // Live polling calls this every few seconds; only touch the DOM when something visible changed.
+        const key=JSON.stringify([op,allComplete,finishedComplete,lastScanned,kdsRecall,ordered.map(r=>[r.p.asset_type_id,r.p.name,r.p.category,r.p.identifier?.label,r.p.identifier?.value,r.p.barcode?.value,r.target,r.actual,r.color,r.warning || ''])]);
+        if(key===lastRenderKey) return;
+        lastRenderKey=key;
+        const makeCard=r=>{
+            const {p,target,actual,color}=r;
+            const card=element('div','card card-body h-100 scan-product scan-product-'+color), heading=element('div','scan-product-heading'), title=element('h4','',p.name);
+            const category=element('p','scan-category text-secondary small',p.category);
+            const identifier=element('p','scan-identifier',p.identifier ? p.identifier.label+': '+p.identifier.value : 'No stock tag or SKU available');
+            const count=element('strong','scan-count',actual+' / '+target+' scanned');
+            const detail=element('p','scan-detail',(color==='green' ? '✓ ' : '')+rowMessage(r));
+            heading.append(title);
             const code=barcodeGraphic(p.barcode,'scan-barcode');
             if(code) {
                 code.classList.add('scan-card-barcode');
@@ -257,49 +271,128 @@ html[data-bs-theme="dark"] #showScanPanel:fullscreen #scanSingleProduct .scan-si
                 code.title='Focus or click to enlarge barcode';
                 heading.append(code);
             }
-            card.append(heading,category,identifier,count,detail);
+            card.append(heading,category,identifier,count,detail,meter('scan-card-meter',percent(r)));
             return card;
         };
-        cards.replaceChildren();
-        ranked.forEach(item=>{
-            const column=document.createElement('div');
-            column.className='col-md-6 col-xl-4'; column.append(makeCard(item)); cards.append(column);
-        });
+        cards.replaceChildren(...ranked.map(item=>{
+            const column=element('div','col-md-6 col-xl-4');
+            column.append(makeCard(item));
+            return column;
+        }));
         const single=document.getElementById('scanSingleProduct');
-        single.replaceChildren();
-        const current=ordered.find(item=>item.color!=='green');
+        const done=ordered.filter(r=>r.color==='green').length;
+        const index=ordered.findIndex(item=>item.color!=='green'), current=ordered[index];
         if(current) {
-            const stage=document.createElement('section'), main=document.createElement('div'), progress=document.createElement('div');
-            const category=document.createElement('p'), title=document.createElement('h3'), identifier=document.createElement('div');
-            const identifierLabel=document.createElement('span'), identifierValue=document.createElement('strong');
-            const countLabel=document.createElement('p'), count=document.createElement('p'), detail=document.createElement('p'), state=document.createElement('span');
-            stage.className='scan-single-stage scan-product-'+current.color; stage.setAttribute('aria-label','Current product');
-            main.className='scan-single-main'; progress.className='scan-single-progress';
-            category.className='scan-single-category'; category.textContent=current.p.category;
-            title.className='scan-single-name'; title.textContent=current.p.name;
-            identifier.className='scan-single-identifier';
-            identifierLabel.textContent=current.p.identifier?.label || 'Identifier unavailable';
-            identifierValue.textContent=current.p.identifier?.value || 'Scan the stock label';
-            identifier.append(identifierLabel,identifierValue);
+            const stage=element('section','scan-single-stage scan-product-'+current.color), top=element('div','scan-single-top');
+            const body=element('div','scan-single-body'), main=element('div','scan-single-main'), progress=element('div','scan-single-progress');
+            const over=current.actual>current.target;
+            const step=element('p','scan-single-step',current.warning || over ? 'Check this item' : current.actual===0 ? 'Find and scan this item' : 'Keep scanning this item');
+            const category=element('p','scan-single-category',current.p.category), title=element('h3','scan-single-name',current.p.name);
+            const identifier=element('div','scan-single-identifier');
+            identifier.append(element('span','',current.p.identifier?.label || 'Identifier unavailable'),element('strong','',current.p.identifier?.value || 'Scan the stock label'));
             const singleCode=barcodeGraphic(current.p.barcode,'scan-barcode scan-single-barcode');
             if(singleCode) identifier.append(singleCode);
-            countLabel.className='scan-single-label'; countLabel.textContent='Scanned / required';
-            count.className='scan-single-count'; count.textContent=current.actual+' / '+current.target;
-            detail.className='scan-single-detail'; state.className='scan-single-state';
+            const detail=element('p','scan-single-detail'), state=element('span','scan-single-state',current.color==='yellow' ? '!' : '•');
             state.setAttribute('aria-hidden','true');
-            const message=current.warning || (current.color==='green' ? 'Complete' : current.actual===0 ? 'Ready to scan' : current.actual<current.target ? current.target-current.actual+' remaining' : 'Too many scanned');
-            state.textContent=current.color==='green' ? '✓' : current.color==='yellow' ? '!' : '•';
-            detail.append(state,document.createTextNode(message));
-            main.append(category,title,identifier); progress.append(countLabel,count,detail); stage.append(main,progress); single.append(stage);
+            detail.append(state,document.createTextNode(rowMessage(current)));
+            stage.setAttribute('aria-label','Current product');
+            top.append(element('span','',done+' of '+ordered.length+' products done'),meter('scan-single-meter',Math.round(done/ordered.length*100)));
+            main.append(step,category,title,identifier);
+            progress.append(element('p','scan-single-label','Scanned / required'),element('p','scan-single-count',current.actual+' / '+current.target),detail);
+            body.append(main,progress); stage.append(top,body);
+            const upcoming=ordered.slice(index+1).filter(r=>r.color!=='green').slice(0,4);
+            if(upcoming.length) {
+                const next=element('ul','scan-single-next');
+                next.setAttribute('aria-label','Up next');
+                next.append(element('li','','Up next'),...upcoming.map(r=>element('li','scan-product-'+r.color,r.p.name+' · '+r.actual+'/'+r.target)));
+                stage.append(next);
+            }
+            single.replaceChildren(stage);
         }
         else {
-            const message=document.createElement('section'), title=document.createElement('h3'), detail=document.createElement('p');
-            message.className='scan-single-complete';
-            title.textContent=allComplete ? (finishedComplete ? 'Session complete' : 'All items are ready') : 'No items in this order';
-            detail.textContent=finishedComplete ? 'This session has been finished.' : allComplete && form ? 'Press Enter in the empty scan box to finish this session, or use Finish partial session.' : 'You can finish a partial session when ready.';
-            message.append(title,detail); single.append(message);
+            const message=element('section','scan-single-complete');
+            message.append(
+                element('h3','',allComplete ? (finishedComplete ? '✓ Session complete' : '✓ All items are ready') : 'No items in this order'),
+                element('p','',finishedComplete ? 'This session has been finished.' : allComplete && form ? 'Press Enter in the empty scan box to finish this session, or use Finish partial session.' : 'You can finish a partial session when ready.'));
+            single.replaceChildren(message);
         }
-        document.getElementById('scanClearWarnings').hidden=warnings.size===0;
+        const kds=document.getElementById('scanKds');
+        if(kds) renderKds(kds,ordered);
+    }
+    function renderKds(root, ordered) {
+        if(!kdsLoaded) {
+            kdsLoaded=true;
+            try { const saved=JSON.parse(sessionStorage.getItem(sessionStorageKey+':kds') || '{}'); kdsTimes={start:{...(saved.start || {})},bumped:{...(saved.bumped || {})}}; } catch(error) {}
+        }
+        const now=Date.now(), groups=new Map();
+        ordered.forEach(r=>{
+            const key='t:'+r.p.category;
+            if(!groups.has(key)) groups.set(key,{key,name:r.p.category,rows:[]});
+            groups.get(key).rows.push(r);
+        });
+        let number=100;
+        const tickets=[...groups.values()].map(ticket=>{
+            ticket.number=++number;
+            ticket.complete=ticket.rows.every(r=>r.color==='green');
+            ticket.start=Number(kdsTimes.start[ticket.key]) || (kdsTimes.start[ticket.key]=now);
+            if(ticket.complete) ticket.bumped=Number(kdsTimes.bumped[ticket.key]) || (kdsTimes.bumped[ticket.key]=now);
+            else delete kdsTimes.bumped[ticket.key];
+            return ticket;
+        });
+        try { sessionStorage.setItem(sessionStorageKey+':kds',JSON.stringify(kdsTimes)); } catch(error) {}
+        const active=tickets.filter(t=>!t.complete).sort((a,b)=>a.start-b.start || a.number-b.number);
+        const bumped=tickets.filter(t=>t.complete).sort((a,b)=>b.bumped-a.bumped);
+        const bar=element('div','kds-bar'), stat=(label,value,since)=>{
+            const box=element('div','kds-stat'), strong=element('strong','',value);
+            if(since) strong.dataset.kdsSince=String(since);
+            box.append(element('span','',label),strong); return box;
+        };
+        const left=active.reduce((sum,t)=>sum+t.rows.reduce((total,r)=>total+Math.max(0,r.target-r.actual),0),0);
+        const average=bumped.length ? clock(bumped.reduce((sum,t)=>sum+t.bumped-t.start,0)/bumped.length) : '--:--';
+        const recall=element('button','btn btn-warning kds-recall',kdsRecall ? 'Back to rail' : 'Recall ('+bumped.length+')');
+        recall.type='button';
+        recall.addEventListener('click',()=>{ kdsRecall=!kdsRecall; lastRenderKey=''; renderProducts(); focus(); });
+        bar.append(element('div','kds-title','Pick'),stat('Tickets',active.length),stat('Items left',left),
+            stat('Oldest',active.length ? clock(now-active[0].start) : '--:--',active.length ? active[0].start : 0),stat('Avg bump',average),recall);
+        const shown=kdsRecall ? bumped : active;
+        let rail;
+        if(shown.length) {
+            rail=element('div','kds-rail');
+            shown.forEach((ticket,position)=>{
+                const age=ticket.complete ? 'bumped' : kdsAge(now-ticket.start);
+                const card=element('article','kds-ticket kds-ticket-'+age+(!kdsRecall && position===0 ? ' kds-ticket-current' : ''));
+                const head=element('div','kds-ticket-head'), timer=element('span','',clock((ticket.bumped || now)-ticket.start));
+                if(!ticket.complete) { timer.dataset.kdsSince=String(ticket.start); card.dataset.kdsStart=String(ticket.start); }
+                head.append(element('span','','#'+ticket.number),timer);
+                card.append(head,element('div','kds-ticket-name',ticket.name));
+                ticket.rows.forEach(r=>{
+                    const line=element('div','kds-line'+(r.color==='green' ? ' kds-line-done' : r.color==='yellow' ? ' kds-line-warn' : '')+(r.p.asset_type_id===lastScanned ? ' kds-line-last' : ''));
+                    line.append(element('span','kds-line-qty',r.target),element('span','kds-line-name',r.p.name),element('span','kds-line-count',(r.color==='green' ? '✓ ' : '')+r.actual+'/'+r.target));
+                    if(r.warning || r.actual>r.target) line.append(element('span','kds-line-note',r.warning || 'Over by '+(r.actual-r.target)));
+                    card.append(line);
+                });
+                const finished=ticket.rows.filter(r=>r.color==='green').length;
+                card.append(element('div','kds-ticket-foot',ticket.complete ? 'Bumped · '+finished+'/'+ticket.rows.length+' lines' : finished+'/'+ticket.rows.length+' lines done'));
+                rail.append(card);
+            });
+        }
+        else {
+            rail=element('div','kds-empty');
+            const box=element('div');
+            box.append(element('h3','',kdsRecall ? 'No bumped tickets' : tickets.length ? 'All tickets bumped' : 'No tickets'),
+                element('p','',kdsRecall ? 'Completed tickets appear here.' : tickets.length ? 'Press Finish to print the receipt.' : 'This show has nothing to pick.'));
+            rail.append(box);
+        }
+        root.replaceChildren(bar,rail);
+    }
+    function kdsTick() {
+        if(!panel.classList.contains('scan-view-kds')) return;
+        const now=Date.now();
+        document.querySelectorAll('#scanKds [data-kds-since]').forEach(node=>{ node.textContent=clock(now-Number(node.dataset.kdsSince)); });
+        document.querySelectorAll('#scanKds [data-kds-start]').forEach(card=>{
+            const age=kdsAge(now-Number(card.dataset.kdsStart));
+            ['fresh','aging','late'].forEach(name=>card.classList.toggle('kds-ticket-'+name,name===age));
+        });
     }
     const receiptIds = new Set();
     let lastOperation = <?= $lastOperationId ?>;
@@ -370,6 +463,7 @@ html[data-bs-theme="dark"] #showScanPanel:fullscreen #scanSingleProduct .scan-si
         element.textContent=message; element.classList.toggle('scan-live-error',failed);
     }
     setInterval(poll,2500);
+    if(document.getElementById('scanKds')) setInterval(kdsTick,1000);
     document.addEventListener('visibilitychange',()=>{ if(!document.hidden) poll(); });
     async function send() {
         if(busy || !pending) return; busy = true; retry.hidden = true; document.getElementById('scanSubmit').disabled = true; status.textContent = 'Recording…';
@@ -381,7 +475,8 @@ html[data-bs-theme="dark"] #showScanPanel:fullscreen #scanSingleProduct .scan-si
             if(result.operation_id) {
                 const ids=sessionScans[pending.operation] ||= [];
                 if(!ids.includes(result.operation_id)) ids.push(result.operation_id);
-                warnings.delete(Number(result.receipt.asset_type_id)); saveSession(); renderProducts();
+                lastScanned=Number(result.receipt.asset_type_id);
+                warnings.delete(lastScanned); saveSession(); renderProducts();
             }
             feedback(result.level,result.message); pending = null; box.value = '';
             if(result.redirect_url) window.location.assign(result.redirect_url);
@@ -466,16 +561,23 @@ html[data-bs-theme="dark"] #showScanPanel:fullscreen #scanSingleProduct .scan-si
     retry.addEventListener('click',() => { unlockAudio(); send(); }); document.getElementById('scanFocus').addEventListener('click',focus);
     document.getElementById('scanClearWarnings').addEventListener('click',() => { warnings.clear(); renderProducts(); focus(); });
     document.getElementById('scanAudio').addEventListener('change',unlockAudio);
-    function setScanView(single) {
-        panel.classList.toggle('scan-view-single',single);
-        for(const [id,active] of [['scanViewSingle',single],['scanViewCards',!single]]) {
+    function setScanView(mode) {
+        if(mode==='kds' && !document.getElementById('scanViewKds')) mode='single';
+        panel.classList.toggle('scan-view-single',mode==='single');
+        panel.classList.toggle('scan-view-kds',mode==='kds');
+        for(const [id,active] of [['scanViewSingle',mode==='single'],['scanViewCards',mode==='cards'],['scanViewKds',mode==='kds']]) {
             const button=document.getElementById(id);
+            if(!button) continue;
             button.setAttribute('aria-pressed',String(active)); button.classList.toggle('btn-primary',active);
         }
+        try { localStorage.setItem('scan-fullscreen-view',mode); } catch(error) {}
+        if(mode==='kds') kdsTick();
         focus();
     }
-    document.getElementById('scanViewSingle').addEventListener('click',()=>setScanView(true));
-    document.getElementById('scanViewCards').addEventListener('click',()=>setScanView(false));
+    document.getElementById('scanViewSingle').addEventListener('click',()=>setScanView('single'));
+    document.getElementById('scanViewCards').addEventListener('click',()=>setScanView('cards'));
+    document.getElementById('scanViewKds')?.addEventListener('click',()=>setScanView('kds'));
+    try { const saved=localStorage.getItem('scan-fullscreen-view'); if(saved==='cards' || saved==='kds') setScanView(saved); } catch(error) {}
     document.getElementById('scanFinish')?.addEventListener('click',async()=>{
         if(busy || pending || finishing) { feedback('warning','Resolve the pending scan before finishing.'); return; }
         const op=operation();

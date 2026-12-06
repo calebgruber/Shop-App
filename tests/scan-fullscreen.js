@@ -5,7 +5,7 @@ const assert = require('assert');
 const source = fs.readFileSync(__dirname + '/../modules/projects/shows/_tab_scan.php', 'utf8');
 const renderSource = source.slice(source.indexOf('    function barcodeGraphic(code, className) {'), source.indexOf('    const receiptIds ='));
 const keySource = source.slice(source.indexOf("    box?.addEventListener('keydown'"), source.indexOf("    retry.addEventListener"));
-const viewSource = source.slice(source.indexOf('    function setScanView(single)'), source.indexOf("    document.getElementById('scanFinish')?.addEventListener"));
+const viewSource = source.slice(source.indexOf('    function setScanView(mode)'), source.indexOf("    document.getElementById('scanFinish')?.addEventListener"));
 assert(renderSource.includes('function barcodeGraphic(') && renderSource.includes('function renderProducts()') && keySource.includes("addEventListener('keydown'"));
 
 class Element {
@@ -28,7 +28,9 @@ const document = {fullscreenElement: panel, getElementById(id) { return elements
 const product = (id, name, actual) => ({asset_type_id: id, name, category: 'Audio', expected: 2, identifier: id === 1 ? {label: 'SKU', value: '<123>'} : {label: 'Example stock tag (verify stock)', value: 'TAG-2'}, state: {picked_quantity: actual}});
 const products = new Map([[2, product(2, 'Beta', 0)], [1, product(1, 'Alpha', 1)]]);
 const warnings = new Map(), fields = {pick: 'picked_quantity'}, operation = () => 'pick', form = {};
-const context = vm.createContext({document, panel, box, products, warnings, fields, operation, form, allComplete: false, finishedComplete: false});
+const localStorageWrites = [];
+const localStorage = {getItem() { return null; }, setItem(key, value) { localStorageWrites.push(value); }};
+const context = vm.createContext({document, panel, box, products, warnings, fields, operation, form, localStorage, localStorageWrites, allComplete: false, finishedComplete: false});
 context.focus = () => {};
 vm.runInContext(renderSource + '\nthis.renderProducts = renderProducts;', context);
 vm.runInContext(keySource, context);
@@ -36,12 +38,14 @@ const clearListener = source.match(/    document\.getElementById\('scanClearWarn
 assert(clearListener);
 vm.runInContext(clearListener[0], context);
 
+const stageMain = () => elements.scanSingleProduct.children[0].children[1].children[0];
+const stageProgress = () => elements.scanSingleProduct.children[0].children[1].children[1];
 context.renderProducts();
 assert.strictEqual(elements.scanSingleProduct.children[0].className, 'scan-single-stage scan-product-yellow');
-assert.match(elements.scanSingleProduct.children[0].children[0].children[1].textContent, /Alpha/);
-assert.strictEqual(elements.scanSingleProduct.children[0].children[0].children[2].children[1].textContent, '<123>');
-assert.strictEqual(elements.scanSingleProduct.children[0].children[1].children[1].textContent, '1 / 2');
-assert.strictEqual(elements.scanSingleProduct.children[0].children[1].children[0].textContent, 'Scanned / required');
+assert.match(stageMain().children[2].textContent, /Alpha/);
+assert.strictEqual(stageMain().children[3].children[1].textContent, '<123>');
+assert.strictEqual(stageProgress().children[1].textContent, '1 / 2');
+assert.strictEqual(stageProgress().children[0].textContent, 'Scanned / required');
 assert.match(elements.scanProductCards.children[0].children[0].children[0].children[0].textContent, /Beta/);
 assert.strictEqual(elements.scanProductCards.children[0].children[0].children[2].textContent, 'Example stock tag (verify stock): TAG-2');
 products.get(2).barcode = {value: 'TAG-2', width: 120, height: 84, bars: [[10, 8, 2, 20]]};
@@ -56,7 +60,7 @@ assert(source.includes('html[data-bs-theme="dark"] #showScanPanel:fullscreen'), 
 assert(source.includes('var(--tblr-bg-surface'), 'stage surfaces use theme-aware Tabler variables');
 products.get(1).state.picked_quantity = 2;
 context.renderProducts();
-assert.match(elements.scanSingleProduct.children[0].children[0].children[1].textContent, /Beta/);
+assert.match(stageMain().children[2].textContent, /Beta/);
 products.get(2).state.picked_quantity = 2;
 context.renderProducts();
 assert.match(elements.scanSingleProduct.children[0].children[0].textContent, /All items are ready/);
@@ -78,7 +82,7 @@ warnings.set(2, 'Scan warning');
 context.renderProducts();
 assert.strictEqual(elements.scanClearWarnings.hidden, false);
 keyHandler({key: 'Enter', preventDefault() { throw new Error('warning was ignored'); }});
-assert.match(elements.scanSingleProduct.children[0].children[0].children[1].textContent, /Beta/);
+assert.match(stageMain().children[2].textContent, /Beta/);
 document.fullscreenElement = null;
 elements.scanClearWarnings.callback();
 assert.strictEqual(warnings.size, 0);
@@ -96,6 +100,7 @@ for (const id of ['scanViewSingle', 'scanViewCards']) {
 context.focus = () => {};
 vm.runInContext(viewSource, context);
 elements.scanViewCards.callback();
+assert.strictEqual(context.localStorageWrites.at(-1), 'cards', 'chosen view is remembered');
 assert.strictEqual(singleView, false);
 assert.strictEqual(elements.scanViewCards.attributes['aria-pressed'], 'true');
 document.fullscreenElement = panel;
@@ -120,4 +125,12 @@ assert.strictEqual(barcode.children.length, 3, 'title plus one rect per bar');
 delete products.get(1).barcode;
 context.renderProducts();
 assert.strictEqual(elements.scanProductCards.children[0].children[0].children[0].children.length, 1, 'no barcode when none is supplied');
+const stableStage = elements.scanSingleProduct.children[0], stableCard = elements.scanProductCards.children[0];
+context.renderProducts();
+assert.strictEqual(elements.scanSingleProduct.children[0], stableStage, 'unchanged live polls keep the single-item stage (no flicker)');
+assert.strictEqual(elements.scanProductCards.children[0], stableCard, 'unchanged live polls keep the cards');
+products.get(1).state.picked_quantity = 0;
+context.renderProducts();
+assert.notStrictEqual(elements.scanSingleProduct.children[0], stableStage, 'count changes re-render');
+assert(!/scan-stage-in|scan-single-stage::after/.test(source), 'no replayed entrance animation or decorative overlay');
 console.log('Fullscreen scanner progression and Enter checks passed');

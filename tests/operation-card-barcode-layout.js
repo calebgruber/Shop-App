@@ -4,7 +4,7 @@ const fs = require('node:fs');
 const vm = require('node:vm');
 
 const source = fs.readFileSync('modules/projects/shows/_tab_scan.php', 'utf8');
-const match = source.match(/    function barcodeGraphic\(code, className\) \{[\s\S]*?\n    \}\n    function renderProducts/);
+const match = source.match(/    function barcodeGraphic\(code, className\) \{[\s\S]*?\n    \}\n    let lastRenderKey/);
 assert.ok(match, 'barcode renderer exists');
 
 function element(name) {
@@ -24,7 +24,7 @@ const context = {
     },
 };
 vm.createContext(context);
-vm.runInContext(match[0].replace(/\n    function renderProducts$/, ''), context);
+vm.runInContext(match[0].replace(/\n    let lastRenderKey$/, ''), context);
 
 function render(width, height, matrix, className) {
     const wrapper = context.barcodeGraphic({

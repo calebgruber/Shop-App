@@ -33,6 +33,13 @@ if (is_post()) {
             flash('success', $enabled ? 'Item barcodes are shown on operation cards.' : 'Item barcodes are hidden on operation cards.');
             redirect('operations/settings', $pid ? ['show_id' => $pid] : []);
         }
+        if (input('action') === 'kds_view') {
+            $enabled = input('kds_view') === '1';
+            setting_set('operations.kds_view', $enabled ? '1' : '0');
+            audit('settings.operations_kds_view', 'setting', null, ['enabled' => $enabled]);
+            flash('success', $enabled ? 'The kitchen display (KDS) view is available on the fullscreen Pick screen.' : 'The kitchen display (KDS) view is hidden.');
+            redirect('operations/settings', $pid ? ['show_id' => $pid] : []);
+        }
         if (input('action') === 'show_steps') {
             $pid = id_in('show_id');
             if (!$pid) {
@@ -125,6 +132,17 @@ page(['title' => 'Operations settings', 'pretitle' => 'Operations']);
                 <?= csrf_field() ?><input type="hidden" name="action" value="card_barcodes"><input type="hidden" name="card_barcodes" value="0">
                 <label class="form-check form-switch mb-2"><input class="form-check-input" type="checkbox" name="card_barcodes" value="1"<?= projects_operation_card_barcodes_enabled() ? ' checked' : '' ?>><span class="form-check-label">Show item barcodes on operation cards</span></label>
                 <p class="text-secondary small">Adds a small barcode of each product’s stock tag or SKU to the Pull / Pick / Dispatch / Return / QC cards using the organisation’s default barcode type. Dense barcodes may extend beyond the card; scroll horizontally or use the fullscreen single-product view. Values that cannot be encoded in that type are shown without a barcode. Screen size, symbol density and scanner settings can affect scanning; use the stock label or type the identifier if needed.</p>
+                <button class="btn btn-primary" type="submit">Save</button>
+            </form>
+        </div>
+    </div>
+    <div class="col-12">
+        <div class="card">
+            <div class="card-header"><h3 class="card-title">Kitchen display (KDS) view</h3></div>
+            <form method="post" class="card-body">
+                <?= csrf_field() ?><input type="hidden" name="action" value="kds_view"><input type="hidden" name="kds_view" value="0">
+                <label class="form-check form-switch mb-2"><input class="form-check-input" type="checkbox" name="kds_view" value="1"<?= projects_operation_kds_enabled() ? ' checked' : '' ?>><span class="form-check-label">Offer a hidden KDS view on the fullscreen Pick screen</span></label>
+                <p class="text-secondary small">For crew who have worked on a fast-food kitchen display. Each category becomes a ticket with a running timer; tickets bump off the rail when every line is picked and can be recalled. It is only a different way of showing the same pick: scanning, counts, receipts and stock are unchanged. Off by default so new students see the simpler One item and All cards views.</p>
                 <button class="btn btn-primary" type="submit">Save</button>
             </form>
         </div>
