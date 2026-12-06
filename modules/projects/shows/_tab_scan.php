@@ -106,8 +106,8 @@ html[data-bs-theme="dark"] #showScanPanel:fullscreen #scanSingleProduct .scan-si
 #scanKdsTickets { flex: 1; overflow: auto; }
 #scanKds .kds-keys { padding: .6rem 1rem; color: #ccc; text-align: center; }
 #scanKds .kds-keys span { display: inline-block; margin: .15rem .5rem; }
-#scanKds .kds-rail { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(16rem,1fr); gap: .8rem; padding: .6rem; align-items: start; }
-#scanKds .kds-ticket { --kds-head: #2b8a3e; display: flex; flex-direction: column; min-height: 16rem; background: #f8f9fa; color: #111; border-radius: .25rem; overflow: hidden; font-family: var(--tblr-font-monospace,monospace); }
+#scanKds .kds-rail { display: grid; grid-auto-flow: column; grid-auto-columns: 16rem; gap: .8rem; padding: .6rem; align-items: start; }
+#scanKds .kds-ticket { --kds-head: #2b8a3e; display: flex; flex-direction: column; min-height: 16rem; background: #f8f9fa; color: #111; border-radius: 1px; overflow: hidden; font-family: var(--tblr-font-monospace,monospace); }
 #scanKds .kds-ticket-aging { --kds-head: #e67700; }
 #scanKds .kds-ticket-late { --kds-head: #c92a2a; }
 #scanKds .kds-ticket-current { box-shadow: 0 0 0 .3rem #fab005; }
@@ -176,8 +176,8 @@ html[data-bs-theme="dark"] #showScanPanel:fullscreen #scanSingleProduct .scan-si
         <div id="scanKdsTickets"></div>
         <footer class="kds-keys">
             <div id="scanKdsError" role="status"></div>
-            <span><kbd>←</kbd> <kbd>→</kbd> Select</span><span><kbd>F2</kbd> Bump</span><span><kbd>F3</kbd> Recall last</span>
-            <span><kbd>F4</kbd> Scanner controls</span><span><kbd>Esc</kbd> Exit fullscreen</span>
+            <span><kbd>←</kbd> <kbd>→</kbd> Select</span><span><kbd>↑</kbd> Bump</span><span><kbd>↓</kbd> Recall last</span>
+            <span><kbd>Home</kbd> Scanner controls</span><span><kbd>Esc</kbd> Exit fullscreen</span>
         </footer>
     </div>
     <?php endif; ?>
@@ -377,14 +377,13 @@ html[data-bs-theme="dark"] #showScanPanel:fullscreen #scanSingleProduct .scan-si
     const inKds = () => document.fullscreenElement === panel && panel.classList.contains('scan-view-kds');
     function kdsKeydown(event) {
         if(!inKds() || event.defaultPrevented || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey || event.isComposing) return;
-        if(!['ArrowLeft','ArrowRight','F2','F3','F4'].includes(event.key)) return;
-        if(event.key.startsWith('Arrow') && box?.value) return;
+        if(!['ArrowLeft','ArrowRight','ArrowUp','ArrowDown','Home'].includes(event.key) || box?.value) return;
         event.preventDefault();
         if(event.repeat) return;
-        if(event.key==='F4') { setScanView('single'); return; }
+        if(event.key==='Home') { setScanView('single'); return; }
         const selected=kdsActive.findIndex(t=>t.key===kdsSelected);
-        if(event.key==='F2' || event.key==='F3') {
-            const bump=event.key==='F2';
+        if(event.key==='ArrowUp' || event.key==='ArrowDown') {
+            const bump=event.key==='ArrowUp';
             const ticket=bump ? kdsActive[selected] : kdsBumped.get(kdsState?.history.at(-1));
             if(!ticket) return;
             kdsState.overrides[ticket.key]={signature:ticket.signature,bumped:bump};
