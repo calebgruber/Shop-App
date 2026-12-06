@@ -1,0 +1,353 @@
+/* RMS tweaks on top of Tabler. Keep this small – Tabler does the heavy lifting. */
+
+/* ---------- Page loader ---------- */
+.app-loader {
+    position: fixed;
+    inset: 0;
+    z-index: 2000;
+    background: rgba(var(--tblr-body-bg-rgb, 255, 255, 255), .65);
+    backdrop-filter: blur(2px);
+    transition: opacity .2s ease, visibility .2s ease;
+    opacity: 1;
+    visibility: visible;
+}
+.app-loader.is-hidden {
+    opacity: 0;
+    visibility: hidden;
+    pointer-events: none;
+}
+.app-loader-bar {
+    position: absolute;
+    top: 0;
+    left: 0;
+    right: 0;
+    border-radius: 0;
+}
+.app-loader-center {
+    position: absolute;
+    top: 50%;
+    left: 50%;
+    transform: translate(-50%, -50%);
+}
+
+/* ---------- Brand & module colour coding ---------- */
+.app-brand-mark {
+    background: var(--tblr-primary);
+    color: #fff;
+}
+.app-modules .nav-item {
+    --mc: var(--tblr-primary);
+}
+.app-modules .app-module-icon {
+    width: 1.75rem;
+    height: 1.75rem;
+    border-radius: var(--tblr-border-radius);
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    color: var(--mc);
+    background: color-mix(in srgb, var(--mc) 14%, transparent);
+    margin-right: .5rem;
+}
+.app-modules .app-module-icon .icon {
+    margin: 0;
+}
+.app-modules .nav-item.active .app-module-icon {
+    color: #fff;
+    background: var(--mc);
+}
+.app-modules .nav-item.active .nav-link {
+    color: var(--mc);
+}
+.app-modules .nav-item.active .nav-link::after {
+    border-color: var(--mc) !important;
+}
+.app-submenu .navbar {
+    min-height: 3rem;
+    border-top: 3px solid var(--module-color, var(--tblr-primary));
+}
+.app-submenu .nav-item.active .nav-link {
+    color: var(--tblr-primary);
+    font-weight: var(--tblr-font-weight-bold);
+}
+.app-pretitle {
+    color: var(--tblr-primary) !important;
+}
+
+/* ---------- Number pickers & navigation ---------- */
+.app-number-picker { flex-wrap: nowrap; min-width: 7rem; }
+.app-number-picker > .form-control { min-width: 2.5rem; text-align: center; padding-left: .25rem; padding-right: .25rem; }
+.app-number-picker > .btn { padding: .25rem .5rem; min-width: 2rem; }
+.app-number-picker input::-webkit-inner-spin-button, .app-number-picker input::-webkit-outer-spin-button { appearance: none; margin: 0; }
+.app-number-picker input[type="number"] { appearance: textfield; }
+.app-topbar > .container-xl { flex-wrap: wrap; gap: .5rem; }
+.app-nav-search { flex: 1 1 18rem; min-width: 0; margin: 0 .75rem; order: 1; }
+.app-nav-search[hidden] { display: none !important; }
+.app-nav-actions { order: 3; flex-shrink: 0; margin-left: auto; }
+.app-nav-search .form-control { padding-right: 3rem; }
+.app-search-close { position: absolute; right: .15rem; top: 50%; transform: translateY(-50%); }
+.app-topbar.is-searching .app-module-row, .app-topbar.is-searching .navbar-toggler { display: none !important; }
+.app-search-shortcut { position: absolute; right: .75rem; top: 50%; transform: translateY(-50%); pointer-events: none; }
+.app-module-row { flex: 1 1 auto; order: 1; min-width: 0; }
+.app-modules { width: 100%; justify-content: center; gap: .25rem; }
+.app-module-row .nav-link { padding-left: .5rem; padding-right: .5rem; }
+@media (min-width: 768px) {
+    .app-topbar > .container-xl { flex-wrap: nowrap; }
+    .app-module-row { flex-basis: 0; overflow-x: auto; }
+    .app-modules { width: max-content; min-width: 100%; }
+}
+.app-neutral-modules .app-module-icon { background: transparent; }
+.app-topbar { box-shadow: 0 1px 8px rgba(0, 0, 0, .03); }
+.app-submenu .navbar { border-top-width: 1px; }
+.page-header { margin-top: 1.25rem; }
+.page-body { margin-top: 1.25rem; }
+.card { box-shadow: 0 2px 6px rgba(0, 0, 0, .025); }
+.app-auth-background { position: fixed; inset: 0; z-index: -1; width: 100%; height: 100%; object-fit: cover; opacity: .3; }
+#showScanPanel:fullscreen { padding: clamp(1rem, 3vw, 3rem); background: var(--tblr-body-bg); }
+#showScanPanel:fullscreen #scanStatus { font-size: clamp(1.25rem, 2vw, 2rem); font-weight: 600; }
+#showScanPanel:fullscreen table { font-size: clamp(1rem, 1.4vw, 1.5rem); }
+#showScanPanel svg { max-width: 100%; }
+@media (max-width: 767.98px) {
+    .app-nav-search { order: 4; flex-basis: 100%; margin: 0 0 .5rem; }
+    .app-topbar .navbar-nav.flex-row { margin-left: auto; }
+    .app-modules { gap: 0; align-items: stretch; }
+    .app-module-row { flex-basis: 100%; order: 5; }
+    .app-module-row .nav-link { padding: .65rem .5rem; }
+    .app-submenu .navbar-nav { flex-wrap: nowrap !important; overflow-x: auto; width: 100%; }
+    .app-submenu .nav-link { white-space: nowrap; }
+    .page-header .btn-list { flex-wrap: wrap; }
+    .app-search-shortcut { display: none; }
+    .app-nav-search .form-control { padding-right: 3rem; }
+}
+
+.sortable-handle {
+    cursor: grab;
+    color: var(--tblr-secondary);
+}
+.sortable-chosen {
+    background: var(--tblr-primary-lt, rgba(var(--tblr-primary-rgb), .08));
+}
+.sortable-ghost {
+    opacity: .4;
+}
+
+/* ---------- Misc ---------- */
+.color-swatch {
+    display: inline-block;
+    width: .75rem;
+    height: .75rem;
+    border-radius: 50%;
+    vertical-align: middle;
+}
+.ts-dropdown {
+    z-index: 1060;
+}
+.clr-picker {
+    z-index: 1070;
+}
+.table td.text-nowrap-actions {
+    white-space: nowrap;
+    width: 1%;
+}
+.card-gradient .avatar {
+    backdrop-filter: blur(4px);
+}
+.wiki-content img {
+    max-width: 100%;
+    height: auto;
+}
+@media print {
+    .app-loader, .app-topbar, .app-submenu, .footer {
+        display: none !important;
+    }
+}
+
+/* ---------------------------------------------------------------------
+ * Identifier-first login: steps slide/fade open (grid-rows trick).
+ * Without JS (.login-js absent) every step is simply visible.
+ * ------------------------------------------------------------------- */
+.login-js .login-step {
+    display: grid;
+    grid-template-rows: 0fr;
+    opacity: 0;
+    transform: translateY(-6px);
+    transition: grid-template-rows .32s ease, opacity .25s ease, transform .32s ease;
+}
+.login-js .login-step.is-active {
+    grid-template-rows: 1fr;
+    opacity: 1;
+    transform: none;
+}
+.login-js .login-step-inner { overflow: hidden; min-height: 0; }
+.login-flow:not(.login-js) [data-login-panel="identify"],
+.login-flow:not(.login-js) [data-login-panel="passkey"],
+.login-flow .login-change { display: none; }
+.login-js[data-step="passkey"] .login-change,
+.login-js[data-step="password"] .login-change { display: flex; }
+@media (prefers-reduced-motion: reduce) {
+    .login-js .login-step { transition: none; }
+}
+
+/* Uploaded logo (Admin › Settings › Appearance) */
+.app-brand-logo { display: inline-block; width: auto; object-fit: contain; }
+.app-brand-logo-sm { height: 2rem; max-width: 9rem; }
+.app-brand-logo-lg { height: 4rem; max-width: 16rem; }
+.app-brand-logo-xl { height: 5rem; max-width: 14rem; }
+.app-logo-preview {
+    min-width: 6rem; min-height: 6rem; padding: .5rem;
+    display: flex; align-items: center; justify-content: center;
+    border: 1px dashed var(--tblr-border-color); border-radius: var(--tblr-border-radius);
+    background: var(--tblr-bg-surface-secondary);
+}
+
+/* The availability grid keeps its own scrollbars while expanded. */
+#availability-panel .availability-filter-toggle { display: none; }
+#availability-panel tbody td:first-child { max-width: 260px; overflow-wrap: anywhere; }
+#availability-panel.availability-expanded {
+    display: flex;
+    flex-direction: column;
+    width: 100%;
+    height: 100%;
+    padding: .75rem;
+    background: var(--tblr-body-bg, #f1f5f9);
+    overflow: auto;
+}
+#availability-panel.availability-fullscreen-fallback {
+    position: fixed;
+    inset: 0;
+    height: 100dvh;
+    z-index: 1090;
+}
+body.development-site #availability-panel.availability-fullscreen-fallback { padding-top: 3rem; }
+#availability-panel.availability-expanded .availability-toolbar { flex-shrink: 0; }
+#availability-panel .availability-toolbar { flex-wrap: wrap; }
+#availability-panel.availability-expanded .availability-content { display: flex; flex-direction: column; flex: 1; min-height: 0; overflow: auto; }
+#availability-panel.availability-expanded #availability-status { flex-shrink: 0; }
+#availability-panel.availability-expanded .availability-filter-toggle { display: inline-flex; }
+#availability-panel.availability-expanded .availability-filters { display: none; flex-shrink: 0; max-height: 45vh; overflow: auto; }
+#availability-panel.availability-expanded.availability-show-filters .availability-filters { display: block; }
+#availability-panel.availability-expanded .availability-grid { flex: 1; min-height: 200px; overflow: hidden; }
+#availability-panel.availability-expanded .availability-grid > .table-responsive { flex: 1; overflow: auto; }
+#availability-panel.availability-expanded .availability-grid .card-footer { flex-shrink: 0; flex-wrap: wrap; gap: .5rem; }
+#availability-panel.availability-expanded .availability-legend { max-height: 25vh; overflow: auto; flex-shrink: 0; }
+#availability-panel.availability-expanded .pagination { flex-wrap: wrap; }
+#availability-panel.availability-expanded thead th {
+    position: sticky;
+    top: 0;
+    z-index: 2;
+    background: var(--tblr-bg-surface, #fff);
+}
+#availability-panel.availability-expanded tbody td:first-child {
+    position: sticky;
+    left: 0;
+    z-index: 1;
+    min-width: 180px;
+    background: var(--tblr-bg-surface, #fff);
+}
+#availability-panel.availability-expanded thead th:first-child { left: 0; z-index: 3; }
+@media print {
+    #availability-panel.availability-expanded {
+        display: block; position: static; height: auto; overflow: visible; padding: 0;
+    }
+    #availability-panel .availability-toolbar { display: none; }
+    #availability-panel.availability-expanded .availability-grid,
+    #availability-panel.availability-expanded .availability-content,
+    #availability-panel.availability-expanded .availability-grid > .table-responsive { overflow: visible; }
+}
+
+/* CLI-enabled development sites only; never decorate printed/exported output. */
+body.development-site::after,
+body.development-site :fullscreen::after {
+    content: "";
+    position: fixed;
+    inset: 0;
+    border: 4px solid transparent;
+    border-image: repeating-linear-gradient(45deg, #facc15 0, #facc15 6px, #111827 6px, #111827 12px) 4;
+    pointer-events: none;
+    z-index: 10000;
+}
+.development-site .development-banner {
+    position: sticky;
+    top: 0;
+    z-index: 10001;
+    display: flex;
+    flex-shrink: 0;
+    align-items: center;
+    justify-content: center;
+    gap: .5rem;
+    min-height: 2.5rem;
+    padding: .375rem .75rem;
+    background: repeating-linear-gradient(45deg, #facc15 0, #facc15 10px, #111827 10px, #111827 20px);
+    color: #111827;
+    font-size: .875rem;
+    border-bottom: 4px solid transparent;
+    border-image: repeating-linear-gradient(45deg, #facc15 0, #facc15 6px, #111827 6px, #111827 12px) 4;
+}
+.development-site .development-banner .icon { flex-shrink: 0; }
+.development-site .development-banner-label {
+    display: inline-flex;
+    align-items: center;
+    gap: .5rem;
+    padding: .125rem .5rem;
+    background: #facc15;
+    border-radius: 2px;
+}
+/* Fullscreen's top layer hides the body banner, so mark that viewport too. */
+body.development-site :fullscreen { padding-top: 3rem !important; }
+body.development-site :fullscreen::before {
+    content: "Development site";
+    position: fixed;
+    top: 0;
+    left: 0;
+    right: 0;
+    z-index: 10001;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    min-height: 2.5rem;
+    background: linear-gradient(#facc15, #facc15) center / 11rem 1.75rem no-repeat,
+        repeating-linear-gradient(45deg, #facc15 0, #facc15 10px, #111827 10px, #111827 20px);
+    color: #111827;
+    font: 600 .875rem var(--tblr-font-sans-serif, system-ui, sans-serif);
+    border-bottom: 4px solid transparent;
+    border-image: repeating-linear-gradient(45deg, #facc15 0, #facc15 6px, #111827 6px, #111827 12px) 4;
+}
+@media print {
+    body.development-site::after,
+    body.development-site :fullscreen::before,
+    body.development-site :fullscreen::after,
+    .development-site .development-banner { display: none !important; }
+}
+
+/* Products list: expandable stock rows */
+[data-stock-toggle] .stock-toggle-icon { transition: transform .15s ease; }
+[data-stock-toggle][aria-expanded="true"] .stock-toggle-icon { transform: rotate(180deg); }
+.stock-row > td { border-bottom-width: 2px; }
+.stock-subtable { background: transparent; }
+.stock-subtable thead th { font-size: .7rem; }
+
+/* Flash messages: compact stack in the corner instead of full-width banners */
+.flash-stack {
+    position: fixed; top: 4.5rem; right: 1rem; z-index: 1085;
+    display: flex; flex-direction: column; gap: .5rem;
+    width: min(24rem, calc(100vw - 2rem)); pointer-events: none;
+}
+.flash-stack .flash-message {
+    pointer-events: auto; margin: 0; padding: .5rem 2.25rem .5rem .75rem;
+    font-size: .8125rem; box-shadow: var(--tblr-box-shadow-dropdown, 0 .5rem 1rem rgba(0,0,0,.1));
+    background: var(--tblr-bg-surface); transition: opacity .2s ease, transform .2s ease;
+}
+.flash-stack .flash-message:not(.show) { opacity: 0; transform: translateY(-.25rem); }
+.flash-stack .flash-message .alert-icon { margin-right: .5rem; }
+.flash-stack .flash-message .btn-close { padding: .65rem; }
+
+/* Live-update hint: small, unobtrusive pill */
+.live-notice {
+    position: fixed; left: 1rem; bottom: 1rem; z-index: 1080;
+    display: inline-flex; align-items: center; gap: .5rem;
+    padding: .25rem .5rem .25rem .75rem; border-radius: 999px; font-size: .75rem;
+    color: var(--tblr-secondary); background: var(--tblr-bg-surface);
+    border: 1px solid var(--tblr-border-color); box-shadow: 0 .125rem .5rem rgba(0,0,0,.08);
+}
+.live-notice .btn-close { width: .5rem; height: .5rem; padding: .25rem; background-size: .5rem; }
+@media print { .flash-stack, .live-notice { display: none !important; } }
