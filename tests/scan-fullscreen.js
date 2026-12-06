@@ -138,4 +138,30 @@ products.get(1).state.picked_quantity = 0;
 context.renderProducts();
 assert.notStrictEqual(elements.scanSingleProduct.children[0], stableStage, 'count changes re-render');
 assert(!/scan-stage-in|scan-single-stage::after/.test(source), 'no replayed entrance animation or decorative overlay');
+
+// A remembered KDS preference must not steal focus on the ordinary scanner page.
+elements.scanKds = new Element();
+const events = {};
+panel.addEventListener = (name, callback) => { events['panel:' + name] = callback; };
+panel.classList.contains = name => name === 'scan-view-kds';
+document.addEventListener = () => {};
+box.addEventListener = (name, callback) => { events['box:' + name] = callback; };
+box.focus = options => { assert(options.preventScroll); document.activeElement = box; };
+const focusSource = source.slice(source.indexOf('    function keepScannerFocused()'), source.indexOf('    function unlockAudio()'));
+context.window = {addEventListener(name, callback) { events['window:' + name] = callback; }};
+context.requestAnimationFrame = callback => callback();
+vm.runInContext(focusSource, context);
+for (const event of ['window:focus', 'panel:click', 'box:blur']) {
+    document.activeElement = null;
+    events[event]();
+    assert.strictEqual(document.activeElement, box, event + ' restores scanner focus in KDS');
+}
+vm.runInContext('syncScannerSuggestions()', context);
+assert.strictEqual(box.list, undefined, 'the hidden scan input does not open a datalist popup');
+document.fullscreenElement = null;
+document.activeElement = null;
+events['box:blur']();
+assert.strictEqual(document.activeElement, null, 'leaving fullscreen releases the focus lock');
+vm.runInContext('syncScannerSuggestions()', context);
+assert.strictEqual(box.list, 'scanManualItems', 'ordinary scanner suggestions are restored');
 console.log('Fullscreen scanner progression and Enter checks passed');
