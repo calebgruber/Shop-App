@@ -190,8 +190,8 @@ with restricted financial predicates cannot run or reveal those predicates until
    is a numbered ticket with a running timer (green, amber after 5 minutes, red after 10), item lines show the
    quantity, picked/required and warnings, the last scanned line is marked, and a ticket bumps off the rail when every
    line is picked without warnings. The bottom legend lists the fullscreen controls: with the scan box empty, use
-   **← / →** to select a ticket. **F2** bumps the selected ticket off the rail, and **F3** puts the most recently
-   bumped ticket back on the active rail. **F4** switches to the single-item view without leaving fullscreen;
+   **← / →** to select a ticket. **↑** bumps the selected ticket off the rail, and **↓** puts the most recently
+   bumped ticket back on the active rail. **Home** switches to the single-item view without leaving fullscreen;
    **Esc** exits fullscreen using the browser’s normal behavior. A manual bump or recall survives a reload in
    the same tab until a picked count, required quantity or warning changes in that category. Bumping changes only
    what the crew sees: it never records a scan, clears a warning, finishes the session or prints a receipt.

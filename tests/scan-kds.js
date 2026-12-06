@@ -30,7 +30,10 @@ const elements = Object.fromEntries(['scanProductCards', 'scanSingleProduct', 's
 const kdsMarkup = source.slice(source.indexOf('id="scanKds"')).split('<?php endif;')[0];
 assert(kdsMarkup.includes('id="scanKdsTickets"'), 'tickets have a dedicated mount in the KDS template');
 const legendMarkup = kdsMarkup.split('id="scanKdsTickets"')[1];
-for (const key of ['←', '→', 'F2', 'F3', 'F4', 'Esc']) assert(legendMarkup.includes(key), 'static bottom legend lists ' + key);
+for (const key of ['←', '→', '↑', '↓', 'Home', 'Esc']) assert(legendMarkup.includes(key), 'static bottom legend lists ' + key);
+assert.match(source, /grid-auto-columns:\s*16rem\s*;/, 'tickets keep a fixed width regardless of ticket count');
+assert.match(source, /\.kds-ticket\s*\{[^}]*border-radius:\s*1px\s*;/, 'tickets have sharp corners');
+assert.match(source, /#scanKdsTickets\s*\{[^}]*overflow:\s*auto\s*;/, 'overflow remains scrollable');
 const legend = new Element('footer');
 elements.scanKds.append(elements.scanKdsTickets, legend);
 const storage = {};
@@ -111,18 +114,19 @@ function ignore(key, options) {
     assert.deepStrictEqual(selected().map(card => card.text), selection);
 }
 document.fullscreenElement = null;
-ignore('F2');
+ignore('ArrowUp');
 document.fullscreenElement = panel;
 panel.className = 'scan-view-single';
-ignore('F3');
+ignore('ArrowDown');
 panel.className = 'scan-view-kds';
-for (const flag of ['shiftKey', 'ctrlKey', 'altKey', 'metaKey', 'isComposing']) ignore('F2', {[flag]: true});
-press('F2', {repeat: true});
-assert.strictEqual(activeRail().children.length, 2, 'holding F2 must not bump more tickets');
+for (const flag of ['shiftKey', 'ctrlKey', 'altKey', 'metaKey', 'isComposing']) ignore('ArrowUp', {[flag]: true});
+press('ArrowUp', {repeat: true});
+assert.strictEqual(activeRail().children.length, 2, 'holding ↑ must not bump more tickets');
 box.value = 'barcode';
-ignore('ArrowRight');
+for (const key of ['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'Home', 'Enter']) ignore(key);
 assert.strictEqual(box.value, 'barcode');
 box.value = '';
+for (const key of ['F2', 'F3', 'F4', 'Enter']) ignore(key);
 ignore('Escape');
 assert.strictEqual(panel.className, 'scan-view-kds');
 
@@ -132,21 +136,21 @@ assert.match(selected()[0].text, /XLR/);
 assert(press('ArrowLeft'));
 assert.match(selected()[0].text, /Console/);
 press('ArrowRight');
-assert(press('F2'));
+assert(press('ArrowUp'));
 assert.strictEqual(activeRail().children.length, 1);
-assert.match(activeRail().text, /Console/, 'F2 bumps the selected category, not the first one');
+assert.match(activeRail().text, /Console/, '↑ bumps the selected category, not the first one');
 now += 1000;
-press('F2');
+press('ArrowUp');
 assert.strictEqual(activeRail().children.length, 0, 'all bumped leaves the rail empty');
 context = load();
 assert.strictEqual(activeRail().children.length, 0, 'manual bumps survive a same-tab reload');
-assert(press('F3'));
+assert(press('ArrowDown'));
 assert.strictEqual(activeRail().children.length, 1);
-assert.match(activeRail().text, /Console/, 'F3 returns the latest bump to the active rail');
-press('F3');
+assert.match(activeRail().text, /Console/, '↓ returns the latest bump to the active rail');
+press('ArrowDown');
 assert.match(activeRail().text, /XLR/);
-press('F3');
-assert.match(activeRail().text, /Speaker/, 'F3 can also recall an automatically completed ticket');
+press('ArrowDown');
+assert.match(activeRail().text, /Speaker/, '↓ can also recall an automatically completed ticket');
 assert.strictEqual(snapshot(), before, 'controls leave picked counts, targets, warnings and completion unchanged');
 context = load();
 assert.match(activeRail().text, /Speaker/, 'a manually recalled completed ticket stays active after reload');
@@ -156,7 +160,7 @@ context.setLast(1);
 context.renderProducts();
 assert.doesNotMatch(activeRail().text, /Console/, 'completing a category bumps it automatically');
 assert.match(activeRail().text, /Speaker/, 'a different category changing does not cancel manual recall');
-press('F3');
+press('ArrowDown');
 assert(all(activeRail()).some(node => node.classList.contains('kds-line-last')), 'last scanned line is highlighted');
 
 // An unfinished, manually hidden ticket reappears on each kind of line change.
@@ -164,7 +168,7 @@ function bumpXlr() {
     for (let i = 0; i < activeRail().children.length && !selected()[0].text.includes('XLR'); i++) press('ArrowLeft');
     for (let i = 0; i < activeRail().children.length && !selected()[0].text.includes('XLR'); i++) press('ArrowRight');
     assert.match(selected()[0].text, /XLR/);
-    press('F2');
+    press('ArrowUp');
     assert.doesNotMatch(activeRail().text, /XLR/);
 }
 for (const change of [() => warnings.clear(), () => products.get(2).expected++, () => products.get(2).state.picked_quantity++]) {
@@ -173,7 +177,7 @@ for (const change of [() => warnings.clear(), () => products.get(2).expected++, 
     context.renderProducts();
     assert.match(activeRail().text, /XLR/);
 }
-assert(press('F4'));
+assert(press('Home'));
 assert.strictEqual(panel.className, 'scan-view-single');
 assert.strictEqual(document.fullscreenElement, panel);
 
