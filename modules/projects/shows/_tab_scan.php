@@ -561,8 +561,8 @@ html[data-bs-theme="dark"] #showScanPanel:fullscreen #scanSingleProduct .scan-si
     retry.addEventListener('click',() => { unlockAudio(); send(); }); document.getElementById('scanFocus').addEventListener('click',focus);
     document.getElementById('scanClearWarnings').addEventListener('click',() => { warnings.clear(); renderProducts(); focus(); });
     document.getElementById('scanAudio').addEventListener('change',unlockAudio);
-    function setScanView(mode) {
-        if(mode==='kds' && !document.getElementById('scanViewKds')) mode='single';
+    function setScanView(mode, remember = true) {
+        if(mode==='kds' && !document.getElementById('scanViewKds')) { mode='single'; remember=false; }
         panel.classList.toggle('scan-view-single',mode==='single');
         panel.classList.toggle('scan-view-kds',mode==='kds');
         for(const [id,active] of [['scanViewSingle',mode==='single'],['scanViewCards',mode==='cards'],['scanViewKds',mode==='kds']]) {
@@ -570,14 +570,14 @@ html[data-bs-theme="dark"] #showScanPanel:fullscreen #scanSingleProduct .scan-si
             if(!button) continue;
             button.setAttribute('aria-pressed',String(active)); button.classList.toggle('btn-primary',active);
         }
-        try { localStorage.setItem('scan-fullscreen-view',mode); } catch(error) {}
+        if(remember) try { localStorage.setItem('scan-fullscreen-view',mode); } catch(error) {}
         if(mode==='kds') kdsTick();
         focus();
     }
     document.getElementById('scanViewSingle').addEventListener('click',()=>setScanView('single'));
     document.getElementById('scanViewCards').addEventListener('click',()=>setScanView('cards'));
     document.getElementById('scanViewKds')?.addEventListener('click',()=>setScanView('kds'));
-    try { const saved=localStorage.getItem('scan-fullscreen-view'); if(saved==='cards' || saved==='kds') setScanView(saved); } catch(error) {}
+    try { const saved=localStorage.getItem('scan-fullscreen-view'); if(saved==='cards' || saved==='kds') setScanView(saved,false); } catch(error) {}
     document.getElementById('scanFinish')?.addEventListener('click',async()=>{
         if(busy || pending || finishing) { feedback('warning','Resolve the pending scan before finishing.'); return; }
         const op=operation();

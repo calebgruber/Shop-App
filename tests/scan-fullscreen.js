@@ -5,7 +5,7 @@ const assert = require('assert');
 const source = fs.readFileSync(__dirname + '/../modules/projects/shows/_tab_scan.php', 'utf8');
 const renderSource = source.slice(source.indexOf('    function barcodeGraphic(code, className) {'), source.indexOf('    const receiptIds ='));
 const keySource = source.slice(source.indexOf("    box?.addEventListener('keydown'"), source.indexOf("    retry.addEventListener"));
-const viewSource = source.slice(source.indexOf('    function setScanView(mode)'), source.indexOf("    document.getElementById('scanFinish')?.addEventListener"));
+const viewSource = source.slice(source.indexOf('    function setScanView(mode, remember = true)'), source.indexOf("    document.getElementById('scanFinish')?.addEventListener"));
 assert(renderSource.includes('function barcodeGraphic(') && renderSource.includes('function renderProducts()') && keySource.includes("addEventListener('keydown'"));
 
 class Element {
@@ -101,6 +101,11 @@ context.focus = () => {};
 vm.runInContext(viewSource, context);
 elements.scanViewCards.callback();
 assert.strictEqual(context.localStorageWrites.at(-1), 'cards', 'chosen view is remembered');
+const writes = localStorageWrites.length;
+vm.runInContext("setScanView('kds', false); setScanView('kds');", context);
+assert.strictEqual(localStorageWrites.length, writes, 'a saved KDS choice survives screens without the KDS button');
+assert.strictEqual(singleView, true);
+elements.scanViewCards.callback();
 assert.strictEqual(singleView, false);
 assert.strictEqual(elements.scanViewCards.attributes['aria-pressed'], 'true');
 document.fullscreenElement = panel;
