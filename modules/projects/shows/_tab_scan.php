@@ -99,22 +99,17 @@ html[data-bs-theme="dark"] #showScanPanel:fullscreen #scanSingleProduct .scan-si
     #showScanPanel:fullscreen #scanSingleProduct .scan-single-name { font-size: clamp(2rem,10vw,3.5rem); }
 }
 /* Hidden kitchen-display view for experienced crew; presentation only. */
-#showScanPanel:fullscreen.scan-view-kds { background: #0d0f12 !important; color: #e9ecef; }
-#showScanPanel:fullscreen.scan-view-kds #scanProductCards, #showScanPanel:fullscreen.scan-view-kds #scanSingleProduct { display: none; }
-#showScanPanel:fullscreen.scan-view-kds #scanKds { display: flex; flex-direction: column; flex: 1; min-height: 0; order: -1; }
-#showScanPanel:fullscreen.scan-view-kds #scanFullscreenHeading, #showScanPanel:fullscreen.scan-view-kds #scanRevision { display: none; }
-#showScanPanel:fullscreen.scan-view-kds .text-secondary, #showScanPanel:fullscreen.scan-view-kds .form-label { color: #adb5bd !important; }
-#showScanPanel:fullscreen.scan-view-kds #showScanForm .form-control { background: #1b1f24; color: #fff; border-color: #343a40; }
-#scanKds .kds-bar { display: flex; flex-wrap: wrap; align-items: stretch; gap: .5rem; padding: .5rem; background: #1b1f24; border-bottom: .25rem solid #fab005; font-family: var(--tblr-font-monospace,monospace); text-transform: uppercase; }
-#scanKds .kds-title { display: flex; align-items: center; padding: 0 1rem; background: #fab005; color: #111; font-size: 1.6rem; font-weight: 900; letter-spacing: .08em; }
-#scanKds .kds-stat { display: flex; flex-direction: column; justify-content: center; padding: .25rem 1rem; border-left: 1px solid #343a40; font-size: .8rem; color: #adb5bd; }
-#scanKds .kds-stat strong { color: #fff; font-size: 1.6rem; line-height: 1.1; font-variant-numeric: tabular-nums; }
-#scanKds .kds-recall { margin-left: auto; align-self: center; font-family: inherit; font-weight: 800; text-transform: uppercase; }
-#scanKds .kds-rail { flex: 1; display: grid; grid-auto-flow: column; grid-auto-columns: minmax(16rem,1fr); gap: .6rem; padding: .6rem 0; overflow-x: auto; align-items: start; }
+#showScanPanel:fullscreen.scan-view-kds { background: #000 !important; color: #fff; padding: 0; }
+#showScanPanel:fullscreen.scan-view-kds > :not(#scanKds):not(#showScanForm) { display: none !important; }
+#showScanPanel:fullscreen.scan-view-kds #showScanForm { position: fixed; left: -10000px; top: 0; width: 1px; height: 1px; overflow: hidden; }
+#showScanPanel:fullscreen.scan-view-kds #scanKds { display: flex; flex-direction: column; flex: 1; min-height: 0; }
+#scanKdsTickets { flex: 1; overflow: auto; }
+#scanKds .kds-keys { padding: .6rem 1rem; color: #ccc; text-align: center; }
+#scanKds .kds-keys span { display: inline-block; margin: .15rem .5rem; }
+#scanKds .kds-rail { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(16rem,1fr); gap: .8rem; padding: .6rem; align-items: start; }
 #scanKds .kds-ticket { --kds-head: #2b8a3e; display: flex; flex-direction: column; min-height: 16rem; background: #f8f9fa; color: #111; border-radius: .25rem; overflow: hidden; font-family: var(--tblr-font-monospace,monospace); }
 #scanKds .kds-ticket-aging { --kds-head: #e67700; }
 #scanKds .kds-ticket-late { --kds-head: #c92a2a; }
-#scanKds .kds-ticket-bumped { --kds-head: #495057; opacity: .6; }
 #scanKds .kds-ticket-current { box-shadow: 0 0 0 .3rem #fab005; }
 #scanKds .kds-ticket-head { display: flex; justify-content: space-between; gap: .5rem; padding: .45rem .65rem; background: var(--kds-head); color: #fff; font-size: 1.2rem; font-weight: 800; }
 #scanKds .kds-ticket-name { padding: .35rem .65rem; background: #212529; color: #fff; font-weight: 700; text-transform: uppercase; overflow-wrap: anywhere; }
@@ -128,8 +123,6 @@ html[data-bs-theme="dark"] #showScanPanel:fullscreen #scanSingleProduct .scan-si
 #scanKds .kds-line-warn { background: #fff3bf; }
 #scanKds .kds-line-last { box-shadow: inset .35rem 0 0 #1c7ed6; }
 #scanKds .kds-ticket-foot { margin-top: auto; padding: .4rem .65rem; background: #e9ecef; font-size: .85rem; font-weight: 700; text-transform: uppercase; }
-#scanKds .kds-empty { flex: 1; display: grid; place-items: center; text-align: center; font-family: var(--tblr-font-monospace,monospace); text-transform: uppercase; }
-#scanKds .kds-empty h3 { font-size: clamp(2rem,5vw,4rem); font-weight: 900; color: #51cf66; margin: 0 0 .5rem; }
 </style>
 <div id="showScanPanel" class="card-body scan-view-single">
     <div class="d-flex flex-wrap align-items-center gap-3 mb-3">
@@ -178,7 +171,16 @@ html[data-bs-theme="dark"] #showScanPanel:fullscreen #scanSingleProduct .scan-si
     <button type="button" class="btn btn-warning mb-3" id="scanClearWarnings" hidden>Acknowledge scan warnings</button>
     <?php if (can('operations.manage')): ?><button type="button" class="btn btn-success mb-3" id="scanFinish">Finish partial session<?= $canExportReceipts ? ' & print receipt' : '' ?></button><a id="scanSessionReceipt" class="btn mb-3" hidden>Print finished session receipt</a><?php endif; ?>
     <p class="text-secondary small scan-normal-only">Red: not scanned · Yellow: partly scanned or a warning · Green ✓: done. Unfinished products stay at the top.</p>
-    <?php if ($kdsView): ?><div id="scanKds" aria-label="Kitchen display tickets"></div><?php endif; ?>
+    <?php if ($kdsView): ?>
+    <div id="scanKds" aria-label="Kitchen display tickets">
+        <div id="scanKdsTickets"></div>
+        <footer class="kds-keys">
+            <div id="scanKdsError" role="status"></div>
+            <span><kbd>←</kbd> <kbd>→</kbd> Select</span><span><kbd>F2</kbd> Bump</span><span><kbd>F3</kbd> Recall last</span>
+            <span><kbd>F4</kbd> Scanner controls</span><span><kbd>Esc</kbd> Exit fullscreen</span>
+        </footer>
+    </div>
+    <?php endif; ?>
     <div id="scanSingleProduct" aria-live="polite"></div>
     <div id="scanProductCards" class="row g-3" aria-live="polite"></div>
     <details class="mt-3 scan-normal-only"><summary>Physical stock counters</summary><div class="table-responsive"><table class="table table-sm"><thead><tr><th>Item</th><th>Product</th><th>Allocated</th><th>Prepared</th><th>Picked</th><th>Dispatched</th><th>Returned</th><th>QC passed</th></tr></thead><tbody id="scanAllocationRows"><?php foreach($scanLines as $line): ?><tr data-asset="<?= (int)$line['asset_id'] ?>"><td><?= e($line['tag']) ?></td><td><?= e($line['name']) ?></td><?php foreach(['quantity','prepared_quantity','picked_quantity','dispatched_quantity','returned_quantity','qc_quantity'] as $field): ?><td data-counter="<?= e($field) ?>"><?= (int)$line[$field] ?></td><?php endforeach; ?></tr><?php endforeach; ?></tbody></table></div></details>
@@ -396,7 +398,21 @@ html[data-bs-theme="dark"] #showScanPanel:fullscreen #scanSingleProduct .scan-si
     }
     const receiptIds = new Set();
     let lastOperation = <?= $lastOperationId ?>;
-    const focus = () => { if(box) { box.focus(); box.select(); } };
+    const focus = () => { if(box) { box.focus({preventScroll:true}); box.select(); } };
+    const inKds = () => document.fullscreenElement === panel && panel.classList.contains('scan-view-kds');
+    function keepScannerFocused() {
+        if(inKds() && box && document.activeElement !== box) box.focus({preventScroll:true});
+    }
+    if(document.getElementById('scanKds')) {
+        box?.addEventListener('blur',()=>requestAnimationFrame(keepScannerFocused));
+        window.addEventListener('focus',keepScannerFocused);
+        panel.addEventListener('click',keepScannerFocused);
+    }
+    function syncScannerSuggestions() {
+        if(!box) return;
+        if(inKds()) box.removeAttribute('list');
+        else box.setAttribute('list','scanManualItems');
+    }
     function unlockAudio() {
         if(!document.getElementById('scanAudio').checked) return;
         try { audio ||= new (window.AudioContext || window.webkitAudioContext)(); audio.resume().catch(()=>{}); } catch(error) {}
@@ -416,6 +432,8 @@ html[data-bs-theme="dark"] #showScanPanel:fullscreen #scanSingleProduct .scan-si
     }
     function feedback(level,message) {
         status.className = 'alert mt-3 alert-' + ({success:'success',warning:'warning',error:'danger'}[level] || 'info'); status.textContent = message; tone(level);
+        const kdsError=document.getElementById('scanKdsError');
+        if(kdsError) kdsError.textContent=level==='error' || level==='warning' ? message : '';
     }
     function receipt(result) {
         if(!result.receipt) return;
@@ -571,6 +589,7 @@ html[data-bs-theme="dark"] #showScanPanel:fullscreen #scanSingleProduct .scan-si
             button.setAttribute('aria-pressed',String(active)); button.classList.toggle('btn-primary',active);
         }
         if(remember) try { localStorage.setItem('scan-fullscreen-view',mode); } catch(error) {}
+        syncScannerSuggestions();
         if(mode==='kds') kdsTick();
         focus();
     }
@@ -615,7 +634,7 @@ html[data-bs-theme="dark"] #showScanPanel:fullscreen #scanSingleProduct .scan-si
         try { if(document.fullscreenElement) await document.exitFullscreen(); else await panel.requestFullscreen(); focus(); }
         catch(error) { feedback('warning','Fullscreen is unavailable in this browser. Scanning still works here.'); }
     });
-    document.addEventListener('fullscreenchange',() => { panel.style.overflow = document.fullscreenElement ? 'auto' : ''; panel.style.background = 'var(--tblr-body-bg, white)'; document.getElementById('scanFullscreen').textContent=document.fullscreenElement?'Exit fullscreen':'Fullscreen'; focus(); });
+    document.addEventListener('fullscreenchange',() => { syncScannerSuggestions(); document.getElementById('scanFullscreen').textContent=document.fullscreenElement?'Exit fullscreen':'Fullscreen'; focus(); });
     renderProducts(); focus();
 })();
 </script>
