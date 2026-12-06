@@ -5,7 +5,7 @@ const assert = require('assert');
 
 const source = fs.readFileSync(__dirname + '/../modules/projects/shows/_tab_scan.php', 'utf8');
 const renderSource = source.slice(source.indexOf('    function barcodeGraphic(code, className) {'), source.indexOf('    const receiptIds ='));
-assert(renderSource.includes('function renderKds(') && renderSource.includes('function kdsTick()'));
+assert(renderSource.includes('function renderKds(') && renderSource.includes('function kdsTick()') && renderSource.includes('function kdsKeydown('));
 
 class Element {
     constructor(tag) {
@@ -21,14 +21,23 @@ class Element {
     replaceChildren(...children) { this.children = children; }
     setAttribute(name, value) { (this.attrs ||= {})[name] = value; }
     addEventListener(name, callback) { this.listeners[name] = callback; }
+    querySelector(selector) { return all(this).find(node => node.classList.contains(selector.slice(1))) || null; }
+    scrollIntoView() {}
     get text() { return this.textContent + this.children.map(child => child.text).join(' '); }
 }
 const all = node => [node, ...node.children.flatMap(all)];
-const elements = Object.fromEntries(['scanProductCards', 'scanSingleProduct', 'scanClearWarnings', 'scanKds'].map(id => [id, new Element('div')]));
+const elements = Object.fromEntries(['scanProductCards', 'scanSingleProduct', 'scanClearWarnings', 'scanKds', 'scanKdsTickets'].map(id => [id, new Element('div')]));
+const kdsMarkup = source.slice(source.indexOf('id="scanKds"')).split('<?php endif;')[0];
+assert(kdsMarkup.includes('id="scanKdsTickets"'), 'tickets have a dedicated mount in the KDS template');
+const legendMarkup = kdsMarkup.split('id="scanKdsTickets"')[1];
+for (const key of ['←', '→', 'F2', 'F3', 'F4', 'Esc']) assert(legendMarkup.includes(key), 'static bottom legend lists ' + key);
+const legend = new Element('footer');
+elements.scanKds.append(elements.scanKdsTickets, legend);
 const storage = {};
 const sessionStorage = {getItem: key => storage[key] ?? null, setItem: (key, value) => { storage[key] = value; }};
 const panel = new Element('div'); panel.className = 'scan-view-kds';
 const document = {
+    fullscreenElement: panel,
     getElementById: id => elements[id], createElement: tag => new Element(tag), createElementNS: (ns, tag) => new Element(tag),
     createTextNode: text => { const node = new Element('#text'); node.textContent = text; return node; },
     querySelectorAll(selector) {
@@ -45,16 +54,33 @@ const products = new Map([
     [3, product(3, 'UPJunior', 'Speaker', 2, 2)],
 ]);
 const warnings = new Map();
-const context = vm.createContext({document, panel, products, warnings, sessionStorage, sessionStorageKey: 'k', Date: DateMock, JSON, Math, Number, String, fields: {pick: 'picked_quantity'}, operation: () => 'pick', form: {}, allComplete: false, finishedComplete: false, focus() {}});
-vm.runInContext(renderSource + '\nthis.renderProducts = renderProducts; this.kdsTick = kdsTick; this.setLast = id => { lastScanned = id; };', context);
+const box = {value: ''};
+function load() {
+    elements.scanKdsTickets.replaceChildren();
+    const context = vm.createContext({document, panel, box, products, warnings, sessionStorage, sessionStorageKey: 'k', Date: DateMock, JSON, Math, Number, String, fields: {pick: 'picked_quantity'}, operation: () => 'pick', form: {}, allComplete: false, finishedComplete: false, focus() {},
+        setScanView(mode) { panel.className = 'scan-view-' + mode; }});
+    vm.runInContext(renderSource + '\nthis.setLast = id => { lastScanned = id; };', context);
+    context.renderProducts();
+    return context;
+}
+let context = load();
+function activeRail() {
+    assert.strictEqual(elements.scanKds.children.at(-1), legend, 'render leaves the bottom legend in place');
+    assert(elements.scanKds.children.includes(elements.scanKdsTickets));
+    const [rail] = elements.scanKdsTickets.children;
+    assert.strictEqual(elements.scanKdsTickets.children.length, 1);
+    assert(rail.classList.contains('kds-rail'));
+    return rail;
+}
+function press(key, options = {}) {
+    const event = {key, target: box, preventDefault() { this.defaultPrevented = true; }, ...options};
+    context.kdsKeydown(event);
+    return !!event.defaultPrevented;
+}
+const selected = () => activeRail().children.filter(card => card.classList.contains('kds-ticket-current'));
+const snapshot = () => JSON.stringify([[...products], [...warnings], context.allComplete, context.finishedComplete]);
 
-context.renderProducts();
-const [bar, rail] = elements.scanKds.children;
-assert.match(bar.text, /Pick/);
-assert.match(bar.text, /Tickets 2/, 'only unfinished categories are on the rail');
-assert.match(bar.text, /Items left 7/);
-assert.match(bar.text, /Recall \(1\)/, 'finished tickets are bumped into recall');
-assert.strictEqual(rail.className, 'kds-rail');
+const rail = activeRail();
 assert.strictEqual(rail.children.length, 2);
 assert.match(rail.children[0].className, /kds-ticket-fresh/);
 assert.match(rail.children[0].className, /kds-ticket-current/);
@@ -74,35 +100,82 @@ assert.match(rail.children[0].className, /kds-ticket-late/, 'timers escalate to 
 
 warnings.set(2, 'Not on this order');
 context.renderProducts();
-const xlr = elements.scanKds.children[1].children[1];
+const xlr = activeRail().children[1];
 assert.match(xlr.text, /Not on this order/, 'scan warnings show on the ticket line');
 assert(all(xlr).some(node => /kds-line-warn/.test(node.className)));
-warnings.clear();
+const before = snapshot();
+function ignore(key, options) {
+    const prior = activeRail().text, selection = selected().map(card => card.text);
+    assert.strictEqual(press(key, options), false, key + ' should pass through');
+    assert.strictEqual(activeRail().text, prior);
+    assert.deepStrictEqual(selected().map(card => card.text), selection);
+}
+document.fullscreenElement = null;
+ignore('F2');
+document.fullscreenElement = panel;
+panel.className = 'scan-view-single';
+ignore('F3');
+panel.className = 'scan-view-kds';
+for (const flag of ['shiftKey', 'ctrlKey', 'altKey', 'metaKey', 'isComposing']) ignore('F2', {[flag]: true});
+press('F2', {repeat: true});
+assert.strictEqual(activeRail().children.length, 2, 'holding F2 must not bump more tickets');
+box.value = 'barcode';
+ignore('ArrowRight');
+assert.strictEqual(box.value, 'barcode');
+box.value = '';
+ignore('Escape');
+assert.strictEqual(panel.className, 'scan-view-kds');
+
+assert(press('ArrowRight'));
+assert.strictEqual(selected().length, 1);
+assert.match(selected()[0].text, /XLR/);
+assert(press('ArrowLeft'));
+assert.match(selected()[0].text, /Console/);
+press('ArrowRight');
+assert(press('F2'));
+assert.strictEqual(activeRail().children.length, 1);
+assert.match(activeRail().text, /Console/, 'F2 bumps the selected category, not the first one');
+now += 1000;
+press('F2');
+assert.strictEqual(activeRail().children.length, 0, 'all bumped leaves the rail empty');
+context = load();
+assert.strictEqual(activeRail().children.length, 0, 'manual bumps survive a same-tab reload');
+assert(press('F3'));
+assert.strictEqual(activeRail().children.length, 1);
+assert.match(activeRail().text, /Console/, 'F3 returns the latest bump to the active rail');
+press('F3');
+assert.match(activeRail().text, /XLR/);
+press('F3');
+assert.match(activeRail().text, /Speaker/, 'F3 can also recall an automatically completed ticket');
+assert.strictEqual(snapshot(), before, 'controls leave picked counts, targets, warnings and completion unchanged');
+context = load();
+assert.match(activeRail().text, /Speaker/, 'a manually recalled completed ticket stays active after reload');
 
 products.get(1).state.picked_quantity = 1;
 context.setLast(1);
 context.renderProducts();
-assert.match(elements.scanKds.children[0].text, /Tickets 1/, 'completing a ticket bumps it');
-assert.match(elements.scanKds.children[0].text, /Recall \(2\)/);
-assert.match(elements.scanKds.children[0].text, /Avg bump/);
-const recall = elements.scanKds.children[0].children.at(-1);
-recall.listeners.click();
-assert.match(elements.scanKds.children[1].text, /Console/, 'recall shows bumped tickets');
-assert.match(elements.scanKds.children[1].children[0].className, /kds-ticket-bumped/);
-assert(all(elements.scanKds.children[1]).some(node => /kds-line-last/.test(node.className)), 'last scanned line is highlighted');
-elements.scanKds.children[0].children.at(-1).listeners.click();
+assert.doesNotMatch(activeRail().text, /Console/, 'completing a category bumps it automatically');
+assert.match(activeRail().text, /Speaker/, 'a different category changing does not cancel manual recall');
+press('F3');
+assert(all(activeRail()).some(node => node.classList.contains('kds-line-last')), 'last scanned line is highlighted');
 
-products.get(2).state.picked_quantity = 10;
-context.renderProducts();
-assert.strictEqual(elements.scanKds.children[1].className, 'kds-empty');
-assert.match(elements.scanKds.children[1].text, /All tickets bumped/);
-const saved = JSON.parse(storage['k:kds']);
-assert(saved.start['t:Console'] && saved.bumped['t:Console'], 'ticket times survive reloads in this browser tab');
-
-products.get(1).state.picked_quantity = 0;
-context.renderProducts();
-assert.match(elements.scanKds.children[1].text, /Console/, 'a reopened ticket returns to the rail');
-assert(!JSON.parse(storage['k:kds']).bumped['t:Console']);
+// An unfinished, manually hidden ticket reappears on each kind of line change.
+function bumpXlr() {
+    for (let i = 0; i < activeRail().children.length && !selected()[0].text.includes('XLR'); i++) press('ArrowLeft');
+    for (let i = 0; i < activeRail().children.length && !selected()[0].text.includes('XLR'); i++) press('ArrowRight');
+    assert.match(selected()[0].text, /XLR/);
+    press('F2');
+    assert.doesNotMatch(activeRail().text, /XLR/);
+}
+for (const change of [() => warnings.clear(), () => products.get(2).expected++, () => products.get(2).state.picked_quantity++]) {
+    bumpXlr();
+    change();
+    context.renderProducts();
+    assert.match(activeRail().text, /XLR/);
+}
+assert(press('F4'));
+assert.strictEqual(panel.className, 'scan-view-single');
+assert.strictEqual(document.fullscreenElement, panel);
 
 assert(source.includes("$scanOperation === 'pick' && projects_operation_kds_enabled()"), 'KDS is only offered on Pick when enabled');
 assert(!source.includes('innerHTML'));

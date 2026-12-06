@@ -22,7 +22,7 @@ const elements = Object.fromEntries(['scanProductCards', 'scanSingleProduct', 's
 elements.scanClearWarnings.addEventListener = function (name, callback) { this.callback = callback; };
 let finishClicks = 0, keyHandler;
 elements.scanFinish = {click() { finishClicks++; }};
-const box = {value: '', addEventListener(name, handler) { keyHandler = handler; }};
+const box = {value: '', setAttribute(name, value) { this[name] = value; }, removeAttribute(name) { delete this[name]; }, addEventListener(name, handler) { keyHandler = handler; }};
 const panel = {classList: {contains(name) { return name === 'scan-view-single'; }}};
 const document = {fullscreenElement: panel, getElementById(id) { return elements[id]; }, createElement() { return new Element(); }, createElementNS() { return new Element(); }, createTextNode(text) { const node = new Element(); node.textContent = text; return node; }};
 const product = (id, name, actual) => ({asset_type_id: id, name, category: 'Audio', expected: 2, identifier: id === 1 ? {label: 'SKU', value: '<123>'} : {label: 'Example stock tag (verify stock)', value: 'TAG-2'}, state: {picked_quantity: actual}});

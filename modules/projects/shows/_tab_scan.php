@@ -220,7 +220,8 @@ html[data-bs-theme="dark"] #showScanPanel:fullscreen #scanSingleProduct .scan-si
         wrapper.setAttribute('aria-label','Scrollable barcode '+code.value); wrapper.append(svg);
         return wrapper;
     }
-    let lastRenderKey = '', lastScanned = 0, kdsRecall = false, kdsLoaded = false, kdsTimes = {start:{},bumped:{}};
+    let lastRenderKey = '', lastScanned = 0, kdsSelected = null;
+    let kdsState, kdsActive = [], kdsRows = [], kdsBumped = new Map();
     const percent = r => r.target>0 ? Math.min(100,Math.round(r.actual/r.target*100)) : 100;
     const clock = ms => { const total=Math.max(0,Math.floor(ms/1000)); return String(Math.floor(total/60)).padStart(2,'0')+':'+String(total%60).padStart(2,'0'); };
     const kdsAge = ms => ms>=600000 ? 'late' : ms>=300000 ? 'aging' : 'fresh';
@@ -255,7 +256,7 @@ html[data-bs-theme="dark"] #showScanPanel:fullscreen #scanSingleProduct .scan-si
         if(!allComplete) finishedComplete=false;
         document.getElementById('scanClearWarnings').hidden=warnings.size===0;
         // Live polling calls this every few seconds; only touch the DOM when something visible changed.
-        const key=JSON.stringify([op,allComplete,finishedComplete,lastScanned,kdsRecall,ordered.map(r=>[r.p.asset_type_id,r.p.name,r.p.category,r.p.identifier?.label,r.p.identifier?.value,r.p.barcode?.value,r.target,r.actual,r.color,r.warning || ''])]);
+        const key=JSON.stringify([op,allComplete,finishedComplete,lastScanned,ordered.map(r=>[r.p.asset_type_id,r.p.name,r.p.category,r.p.identifier?.label,r.p.identifier?.value,r.p.barcode?.value,r.target,r.actual,r.color,r.warning || ''])]);
         if(key===lastRenderKey) return;
         lastRenderKey=key;
         const makeCard=r=>{
@@ -318,14 +319,16 @@ html[data-bs-theme="dark"] #showScanPanel:fullscreen #scanSingleProduct .scan-si
                 element('p','',finishedComplete ? 'This session has been finished.' : allComplete && form ? 'Press Enter in the empty scan box to finish this session, or use Finish partial session.' : 'You can finish a partial session when ready.'));
             single.replaceChildren(message);
         }
-        const kds=document.getElementById('scanKds');
+        const kds=document.getElementById('scanKdsTickets');
         if(kds) renderKds(kds,ordered);
     }
     function renderKds(root, ordered) {
-        if(!kdsLoaded) {
-            kdsLoaded=true;
-            try { const saved=JSON.parse(sessionStorage.getItem(sessionStorageKey+':kds') || '{}'); kdsTimes={start:{...(saved.start || {})},bumped:{...(saved.bumped || {})}}; } catch(error) {}
+        if(!kdsState) {
+            let saved;
+            try { saved=JSON.parse(sessionStorage.getItem(sessionStorageKey+':kds')); } catch(error) {}
+            kdsState={start:{...saved?.start}, overrides:{...saved?.overrides}, history:Array.isArray(saved?.history) ? saved.history : []};
         }
+        kdsRows=ordered;
         const now=Date.now(), groups=new Map();
         ordered.forEach(r=>{
             const key='t:'+r.p.category;
@@ -335,57 +338,65 @@ html[data-bs-theme="dark"] #showScanPanel:fullscreen #scanSingleProduct .scan-si
         let number=100;
         const tickets=[...groups.values()].map(ticket=>{
             ticket.number=++number;
-            ticket.complete=ticket.rows.every(r=>r.color==='green');
-            ticket.start=Number(kdsTimes.start[ticket.key]) || (kdsTimes.start[ticket.key]=now);
-            if(ticket.complete) ticket.bumped=Number(kdsTimes.bumped[ticket.key]) || (kdsTimes.bumped[ticket.key]=now);
-            else delete kdsTimes.bumped[ticket.key];
+            ticket.start=Number(kdsState.start[ticket.key]) || (kdsState.start[ticket.key]=now);
+            // Manual bump/recall applies to this version of the ticket, not to inventory.
+            ticket.signature=JSON.stringify(ticket.rows.map(r=>[r.p.asset_type_id,r.target,r.actual,r.warning || '']));
+            if(kdsState.overrides[ticket.key]?.signature!==ticket.signature) delete kdsState.overrides[ticket.key];
+            ticket.bumped=kdsState.overrides[ticket.key]?.bumped ?? ticket.rows.every(r=>r.color==='green');
             return ticket;
         });
-        try { sessionStorage.setItem(sessionStorageKey+':kds',JSON.stringify(kdsTimes)); } catch(error) {}
-        const active=tickets.filter(t=>!t.complete).sort((a,b)=>a.start-b.start || a.number-b.number);
-        const bumped=tickets.filter(t=>t.complete).sort((a,b)=>b.bumped-a.bumped);
-        const bar=element('div','kds-bar'), stat=(label,value,since)=>{
-            const box=element('div','kds-stat'), strong=element('strong','',value);
-            if(since) strong.dataset.kdsSince=String(since);
-            box.append(element('span','',label),strong); return box;
-        };
-        const left=active.reduce((sum,t)=>sum+t.rows.reduce((total,r)=>total+Math.max(0,r.target-r.actual),0),0);
-        const average=bumped.length ? clock(bumped.reduce((sum,t)=>sum+t.bumped-t.start,0)/bumped.length) : '--:--';
-        const recall=element('button','btn btn-warning kds-recall',kdsRecall ? 'Back to rail' : 'Recall ('+bumped.length+')');
-        recall.type='button';
-        recall.addEventListener('click',()=>{ kdsRecall=!kdsRecall; lastRenderKey=''; renderProducts(); focus(); });
-        bar.append(element('div','kds-title','Pick'),stat('Tickets',active.length),stat('Items left',left),
-            stat('Oldest',active.length ? clock(now-active[0].start) : '--:--',active.length ? active[0].start : 0),stat('Avg bump',average),recall);
-        const shown=kdsRecall ? bumped : active;
-        let rail;
-        if(shown.length) {
-            rail=element('div','kds-rail');
-            shown.forEach((ticket,position)=>{
-                const age=ticket.complete ? 'bumped' : kdsAge(now-ticket.start);
-                const card=element('article','kds-ticket kds-ticket-'+age+(!kdsRecall && position===0 ? ' kds-ticket-current' : ''));
-                const head=element('div','kds-ticket-head'), timer=element('span','',clock((ticket.bumped || now)-ticket.start));
-                if(!ticket.complete) { timer.dataset.kdsSince=String(ticket.start); card.dataset.kdsStart=String(ticket.start); }
-                head.append(element('span','','#'+ticket.number),timer);
-                card.append(head,element('div','kds-ticket-name',ticket.name));
-                ticket.rows.forEach(r=>{
-                    const line=element('div','kds-line'+(r.color==='green' ? ' kds-line-done' : r.color==='yellow' ? ' kds-line-warn' : '')+(r.p.asset_type_id===lastScanned ? ' kds-line-last' : ''));
-                    line.append(element('span','kds-line-qty',r.target),element('span','kds-line-name',r.p.name),element('span','kds-line-count',(r.color==='green' ? '✓ ' : '')+r.actual+'/'+r.target));
-                    if(r.warning || r.actual>r.target) line.append(element('span','kds-line-note',r.warning || 'Over by '+(r.actual-r.target)));
-                    card.append(line);
-                });
-                const finished=ticket.rows.filter(r=>r.color==='green').length;
-                card.append(element('div','kds-ticket-foot',ticket.complete ? 'Bumped · '+finished+'/'+ticket.rows.length+' lines' : finished+'/'+ticket.rows.length+' lines done'));
-                rail.append(card);
+        const bumped=new Map(tickets.filter(t=>t.bumped).map(t=>[t.key,t]));
+        kdsState.history=kdsState.history.filter(key=>bumped.has(key));
+        for(const key of bumped.keys()) if(!kdsState.history.includes(key)) kdsState.history.push(key);
+        for(const key of Object.keys(kdsState.start)) {
+            if(!groups.has(key)) { delete kdsState.start[key]; delete kdsState.overrides[key]; }
+        }
+        try { sessionStorage.setItem(sessionStorageKey+':kds',JSON.stringify(kdsState)); } catch(error) {}
+        kdsActive=tickets.filter(t=>!t.bumped).sort((a,b)=>a.start-b.start || a.number-b.number);
+        if(!kdsActive.some(t=>t.key===kdsSelected)) kdsSelected=kdsActive[0]?.key;
+        const rail=element('div','kds-rail');
+        kdsActive.forEach(ticket=>{
+            const card=element('article','kds-ticket kds-ticket-'+kdsAge(now-ticket.start)+(ticket.key===kdsSelected ? ' kds-ticket-current' : ''));
+            const head=element('div','kds-ticket-head'), timer=element('span','',clock(now-ticket.start));
+            timer.dataset.kdsSince=String(ticket.start); card.dataset.kdsStart=String(ticket.start);
+            head.append(element('span','','#'+ticket.number),timer);
+            card.append(head,element('div','kds-ticket-name',ticket.name));
+            ticket.rows.forEach(r=>{
+                const line=element('div','kds-line'+(r.color==='green' ? ' kds-line-done' : r.color==='yellow' ? ' kds-line-warn' : '')+(r.p.asset_type_id===lastScanned ? ' kds-line-last' : ''));
+                line.append(element('span','kds-line-qty',r.target),element('span','kds-line-name',r.p.name),element('span','kds-line-count',(r.color==='green' ? '✓ ' : '')+r.actual+'/'+r.target));
+                if(r.warning || r.actual>r.target) line.append(element('span','kds-line-note',r.warning || 'Over by '+(r.actual-r.target)));
+                card.append(line);
             });
+            const finished=ticket.rows.filter(r=>r.color==='green').length;
+            card.append(element('div','kds-ticket-foot',finished+'/'+ticket.rows.length+' lines done'));
+            rail.append(card);
+        });
+        root.replaceChildren(rail);
+        kdsBumped=bumped;
+    }
+    const inKds = () => document.fullscreenElement === panel && panel.classList.contains('scan-view-kds');
+    function kdsKeydown(event) {
+        if(!inKds() || event.defaultPrevented || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey || event.isComposing) return;
+        if(!['ArrowLeft','ArrowRight','F2','F3','F4'].includes(event.key)) return;
+        if(event.key.startsWith('Arrow') && box?.value) return;
+        event.preventDefault();
+        if(event.repeat) return;
+        if(event.key==='F4') { setScanView('single'); return; }
+        const selected=kdsActive.findIndex(t=>t.key===kdsSelected);
+        if(event.key==='F2' || event.key==='F3') {
+            const bump=event.key==='F2';
+            const ticket=bump ? kdsActive[selected] : kdsBumped.get(kdsState?.history.at(-1));
+            if(!ticket) return;
+            kdsState.overrides[ticket.key]={signature:ticket.signature,bumped:bump};
+            kdsSelected=bump ? (kdsActive[selected+1] || kdsActive[selected-1])?.key : ticket.key;
+        } else {
+            const next=kdsActive[selected+(event.key==='ArrowRight' ? 1 : -1)];
+            if(!next) return;
+            kdsSelected=next.key;
         }
-        else {
-            rail=element('div','kds-empty');
-            const box=element('div');
-            box.append(element('h3','',kdsRecall ? 'No bumped tickets' : tickets.length ? 'All tickets bumped' : 'No tickets'),
-                element('p','',kdsRecall ? 'Completed tickets appear here.' : tickets.length ? 'Press Finish to print the receipt.' : 'This show has nothing to pick.'));
-            rail.append(box);
-        }
-        root.replaceChildren(bar,rail);
+        const root=document.getElementById('scanKdsTickets');
+        renderKds(root,kdsRows);
+        root.querySelector('.kds-ticket-current')?.scrollIntoView({block:'nearest',inline:'nearest'});
     }
     function kdsTick() {
         if(!panel.classList.contains('scan-view-kds')) return;
@@ -399,19 +410,14 @@ html[data-bs-theme="dark"] #showScanPanel:fullscreen #scanSingleProduct .scan-si
     const receiptIds = new Set();
     let lastOperation = <?= $lastOperationId ?>;
     const focus = () => { if(box) { box.focus({preventScroll:true}); box.select(); } };
-    const inKds = () => document.fullscreenElement === panel && panel.classList.contains('scan-view-kds');
     function keepScannerFocused() {
         if(inKds() && box && document.activeElement !== box) box.focus({preventScroll:true});
     }
     if(document.getElementById('scanKds')) {
+        document.addEventListener('keydown',kdsKeydown);
         box?.addEventListener('blur',()=>requestAnimationFrame(keepScannerFocused));
         window.addEventListener('focus',keepScannerFocused);
         panel.addEventListener('click',keepScannerFocused);
-    }
-    function syncScannerSuggestions() {
-        if(!box) return;
-        if(inKds()) box.removeAttribute('list');
-        else box.setAttribute('list','scanManualItems');
     }
     function unlockAudio() {
         if(!document.getElementById('scanAudio').checked) return;
@@ -592,6 +598,11 @@ html[data-bs-theme="dark"] #showScanPanel:fullscreen #scanSingleProduct .scan-si
         syncScannerSuggestions();
         if(mode==='kds') kdsTick();
         focus();
+    }
+    function syncScannerSuggestions() {
+        if(!box) return;
+        if(inKds()) box.removeAttribute('list');
+        else box.setAttribute('list','scanManualItems');
     }
     document.getElementById('scanViewSingle').addEventListener('click',()=>setScanView('single'));
     document.getElementById('scanViewCards').addEventListener('click',()=>setScanView('cards'));
